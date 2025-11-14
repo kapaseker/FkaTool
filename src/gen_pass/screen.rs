@@ -1,8 +1,9 @@
+use crate::alias::{iced_column, iced_row};
 use crate::gen_pass::gen_pass_process::process_gen_pass;
-use iced::Color;
 use iced::alignment::Vertical;
-use iced::widget::{button, center, checkbox, image, row, svg};
-use iced::widget::{column, text};
+use iced::widget::text;
+use iced::widget::{button, center, checkbox, svg};
+use iced::Color;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -84,23 +85,24 @@ impl RandPass {
         }
     }
     pub fn view(&self) -> iced::Element<'_, Message> {
-        // let button = button("Generate").on_press(Message::Generate);
-        center(
-            column![
-                self.back_image(),
-                self.password_text(),
-                self.score_text(),
-                self.type_check_box(),
-                self.len_slider(),
-                self.operations_button(),
-            ]
-            .spacing(20),
-        )
-        .into()
+        let main_view = iced_column![
+            self.back_image(),
+            center(
+                iced_column![
+                    self.password_text(),
+                    self.score_text(),
+                    self.type_check_box(),
+                    self.len_slider(),
+                    self.operations_button(),
+                ]
+                .spacing(20),
+            )
+        ];
+        main_view.into()
     }
 
     fn operations_button(&self) -> iced::Element<'_, Message> {
-        row![
+        iced_row![
             button("Generate").on_press(Message::Generate),
             // Space::with_width(100),
             // button("Copy").on_press(Message::Copy),
@@ -109,7 +111,7 @@ impl RandPass {
     }
 
     fn password_text(&self) -> iced::Element<'_, Message> {
-        column![text("Password").size(14), text(&self.pass_word),].into()
+        iced_column![text("Password").size(14), text(&self.pass_word),].into()
     }
 
     fn score_text(&self) -> iced::Element<'_, Message> {
@@ -119,7 +121,7 @@ impl RandPass {
             text(self.score.to_string())
         };
 
-        column![
+        iced_column![
             text("Security Score(higher is better)").size(14),
             score_text,
         ]
@@ -127,7 +129,7 @@ impl RandPass {
     }
 
     fn type_check_box(&self) -> iced::Element<'_, Message> {
-        row![
+        iced_row![
             checkbox("Uppercase", self.uppercase).on_toggle(Message::ToggleUppercase),
             checkbox("Lowercase", self.lowercase).on_toggle(Message::ToggleLowercase),
             checkbox("Number", self.number).on_toggle(Message::ToggleNumber),
@@ -138,7 +140,7 @@ impl RandPass {
     }
 
     fn len_slider(&self) -> iced::Element<'_, Message> {
-        row![
+        iced_row![
             iced::widget::slider(LEN_MIN..=LEN_MAX, self.len, Message::ChangeLen).width(200),
             text(format!("Password Len: {}", self.len)),
         ]
