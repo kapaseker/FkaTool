@@ -3,7 +3,7 @@ use crate::screen_message::ScreenMessage;
 use iced::keyboard::key;
 use iced::widget::column as iced_column;
 use iced::widget::{button, scrollable, text};
-use iced::{Element, keyboard, event};
+use iced::{Element, event, keyboard, window};
 
 use crate::gen_pass::screen::Message as RandPassMessage;
 use crate::time_format::screen::{Message as TimeFormatMessage, TimeFormat};
@@ -74,7 +74,7 @@ impl App {
             }
             Message::RandomPass(pass_msg) => {
                 handle_screen_msg!(self, pass_msg, rand_pass);
-            },
+            }
             Message::TimeFormat(time_msg) => {
                 handle_screen_msg!(self, time_msg, time_format);
             }
@@ -103,17 +103,20 @@ impl App {
     }
 
     pub fn subscription(&self) -> iced::Subscription<Message> {
-        event::listen_with(|event, _status, _| {
-            if let iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                key: keyboard::Key::Named(key::Named::Escape),
-                ..
-            }) = event
-            {
-                Some(Message::Back)
-            } else {
-                None
-            }
-        })
+        iced::Subscription::batch(vec![
+            // 监听键盘事件
+            event::listen_with(|event, _status, _| {
+                if let iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(key::Named::Escape),
+                    ..
+                }) = event
+                {
+                    Some(Message::Back)
+                } else {
+                    None
+                }
+            }),
+        ])
     }
 }
 

@@ -7,11 +7,11 @@ pub fn back_button<Message>(on_press: Message) -> Element<'static, Message>
 where
     Message: Clone + 'static,
 {
-    let back_icon = format!("{}/assets/icon/back.svg", env!("CARGO_MANIFEST_DIR"));
+    let back_icon = format!("{}/assets/icon/icon_back.svg", env!("CARGO_MANIFEST_DIR"));
     button(
         svg(svg::Handle::from_path(back_icon))
-            .width(48)
-            .height(48)
+            .width(42)
+            .height(42)
             .style(|_, _| svg::Style {
                 color: Some(Color::WHITE),
             }),
