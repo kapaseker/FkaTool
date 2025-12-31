@@ -3,7 +3,7 @@ use crate::screen_message::ScreenMessage;
 use iced::keyboard::key;
 use iced::widget::column as iced_column;
 use iced::widget::{button, scrollable, text};
-use iced::{Element, event, keyboard, window};
+use iced::{Element, event, keyboard};
 
 use crate::gen_pass::screen::Message as RandPassMessage;
 use crate::time_format::screen::{Message as TimeFormatMessage, TimeFormat};
@@ -103,7 +103,7 @@ impl App {
     }
 
     pub fn subscription(&self) -> iced::Subscription<Message> {
-        iced::Subscription::batch(vec![
+        let mut subscriptions = vec![
             // 监听键盘事件
             event::listen_with(|event, _status, _| {
                 if let iced::Event::Keyboard(keyboard::Event::KeyPressed {
@@ -116,7 +116,14 @@ impl App {
                     None
                 }
             }),
-        ])
+        ];
+
+        // Add TimeFormat subscription when on TimeFormat screen
+        if let Some(time_format) = &self.time_format {
+            subscriptions.push(time_format.subscription().map(Message::TimeFormat));
+        }
+
+        iced::Subscription::batch(subscriptions)
     }
 }
 
