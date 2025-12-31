@@ -1,11 +1,24 @@
 use crate::gen_pass::screen::RandPass;
+use crate::screen_message::ScreenMessage;
 use iced::keyboard::key;
 use iced::widget::column as iced_column;
 use iced::widget::{button, scrollable, text};
-use iced::{Element, keyboard};
+use iced::{Element, keyboard, event};
 
 use crate::gen_pass::screen::Message as RandPassMessage;
 use crate::time_format::screen::{Message as TimeFormatMessage, TimeFormat};
+
+/// Macro: Unified handling of screen messages
+/// If the message is Back, call back(), otherwise call the screen's update
+macro_rules! handle_screen_msg {
+    ($self:ident, $msg:ident, $screen_field:ident) => {
+        if $msg.is_back() {
+            $self.back();
+        } else {
+            $self.$screen_field.as_mut().unwrap().update($msg);
+        }
+    };
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -59,16 +72,11 @@ impl App {
                 self.time_format = Some(TimeFormat::default());
                 self.screen = Screen::TimeFormat;
             }
-            Message::RandomPass(pass_msg) => match pass_msg {
-                RandPassMessage::Exit => {
-                    self.back();
-                }
-                _ => {
-                    self.rand_pass.as_mut().unwrap().update(pass_msg);
-                }
+            Message::RandomPass(pass_msg) => {
+                handle_screen_msg!(self, pass_msg, rand_pass);
             },
             Message::TimeFormat(time_msg) => {
-                self.time_format.as_mut().unwrap().update(time_msg);
+                handle_screen_msg!(self, time_msg, time_format);
             }
             Message::Back => {
                 self.back();
@@ -95,8 +103,12 @@ impl App {
     }
 
     pub fn subscription(&self) -> iced::Subscription<Message> {
-        keyboard::on_key_press(|key, _modifiers| {
-            if let keyboard::Key::Named(key::Named::Escape) = key {
+        event::listen_with(|event, _status, _| {
+            if let iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(key::Named::Escape),
+                ..
+            }) = event
+            {
                 Some(Message::Back)
             } else {
                 None

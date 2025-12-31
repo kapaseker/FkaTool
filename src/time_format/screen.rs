@@ -1,9 +1,18 @@
-use iced::widget::{center, container, text_input};
 use crate::alias::iced_column;
+use crate::screen_message::ScreenMessage;
+use crate::widget::back_button;
+use iced::widget::{container, text_input};
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum Message {
     InputChanged(String),
+    Back,
+}
+
+impl ScreenMessage for Message {
+    fn is_back(&self) -> bool {
+        matches!(self, Message::Back)
+    }
 }
 
 pub struct TimeFormat {
@@ -22,7 +31,11 @@ impl Default for TimeFormat {
 
 impl TimeFormat {
     pub fn view(&self) -> iced::Element<'_, Message> {
-        iced_column![self.time_input(),].into()
+        iced_column![
+            back_button(Message::Back),
+            self.time_input(),
+        ]
+        .into()
     }
 
     pub fn update(&mut self, message: Message) {
@@ -31,6 +44,7 @@ impl TimeFormat {
                 self.time_input = time.clone();
                 self.time = time.parse::<u64>().unwrap_or(0u64);
             }
+            _ => {}
         }
     }
 

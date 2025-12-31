@@ -1,9 +1,10 @@
 use crate::alias::{iced_column, iced_row};
 use crate::gen_pass::gen_pass_process::process_gen_pass;
+use crate::screen_message::ScreenMessage;
+use crate::widget::back_button;
 use iced::alignment::Vertical;
 use iced::widget::text;
-use iced::widget::{button, center, checkbox, svg};
-use iced::Color;
+use iced::widget::{button, center, checkbox};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -14,7 +15,13 @@ pub enum Message {
     ToggleNumber(bool),
     ToggleSymbol(bool),
     ChangeLen(u8),
-    Exit,
+    Back,
+}
+
+impl ScreenMessage for Message {
+    fn is_back(&self) -> bool {
+        matches!(self, Message::Back)
+    }
 }
 
 const LEN_MIN: u8 = 8;
@@ -81,12 +88,14 @@ impl RandPass {
             Message::ChangeLen(len) => {
                 self.len = len;
             }
-            Message::Exit => {}
+            _ => {
+                println!("{:?}", message);
+            }
         }
     }
     pub fn view(&self) -> iced::Element<'_, Message> {
         let main_view = iced_column![
-            self.back_image(),
+            back_button(Message::Back),
             center(
                 iced_column![
                     self.password_text(),
@@ -130,10 +139,26 @@ impl RandPass {
 
     fn type_check_box(&self) -> iced::Element<'_, Message> {
         iced_row![
-            checkbox("Uppercase", self.uppercase).on_toggle(Message::ToggleUppercase),
-            checkbox("Lowercase", self.lowercase).on_toggle(Message::ToggleLowercase),
-            checkbox("Number", self.number).on_toggle(Message::ToggleNumber),
-            checkbox("Symbol", self.symbol).on_toggle(Message::ToggleSymbol),
+            iced_row![
+                checkbox(self.uppercase).on_toggle(Message::ToggleUppercase),
+                text("Uppercase")
+            ]
+            .spacing(8),
+            iced_row![
+                checkbox(self.lowercase).on_toggle(Message::ToggleLowercase),
+                text("Lowercase")
+            ]
+            .spacing(8),
+            iced_row![
+                checkbox(self.number).on_toggle(Message::ToggleNumber),
+                text("Number")
+            ]
+            .spacing(8),
+            iced_row![
+                checkbox(self.symbol).on_toggle(Message::ToggleSymbol),
+                text("Symbol")
+            ]
+            .spacing(8),
         ]
         .spacing(16)
         .into()
@@ -146,21 +171,6 @@ impl RandPass {
         ]
         .spacing(12)
         .align_y(Vertical::Center)
-        .into()
-    }
-
-    fn back_image(&self) -> iced::Element<'_, Message> {
-        let back_icon = format!("{}/assets/icon/back.svg", env!("CARGO_MANIFEST_DIR"));
-        button(
-            svg(svg::Handle::from_path(back_icon))
-                .width(48)
-                .height(48)
-                .style(|_, _| svg::Style {
-                    color: Some(Color::WHITE),
-                }),
-        )
-        .style(button::text)
-        .on_press(Message::Exit)
         .into()
     }
 }
