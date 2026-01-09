@@ -4,3 +4,4 @@ pub mod app;
 pub mod alias;
 pub mod widget;
 pub mod screen_message;
+pub mod resource;
