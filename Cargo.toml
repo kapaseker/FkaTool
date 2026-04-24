@@ -1,5 +1,6 @@
 [package]
-name = "me_tool"
+name = "FkaTool"
+description = "Fxxk Android Source Development Tool"
 version = "0.1.0"
 edition = "2024"
 
