@@ -40,6 +40,10 @@ impl StartupPage {
                 .padding(dimens::PADDING_SMALL)
                 .on_press(Message::NavigateToHome),
             text(strings::STARTUP_PAGE).size(dimens::STARTUP_TITLE_TEXT_SIZE),
+            container(text("")).width(Length::Fill),
+            button(text("+"))
+                .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
+                .on_press(Message::StartupStartCreate),
         ]
         .spacing(dimens::SPACING_XL)
         .align_y(iced::Alignment::Center);
@@ -107,13 +111,16 @@ impl StartupPage {
         .spacing(dimens::SPACING_LARGE)
         .padding(dimens::PADDING_LARGE);
 
-        let content = column![
+        let mut content = column![
             header,
-            scrollable(launchers_column).height(Length::FillPortion(3)),
-            container(form).style(container::bordered_box),
+            scrollable(launchers_column).height(Length::Fill),
         ]
         .spacing(dimens::SPACING_XL)
         .padding(dimens::PADDING_LARGE);
+
+        if state.editor_open {
+            content = content.push(container(form).style(container::bordered_box));
+        }
 
         content.into()
     }

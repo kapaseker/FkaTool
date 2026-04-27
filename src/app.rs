@@ -50,6 +50,7 @@ pub struct StartupState {
     pub input_name: String,
     pub input_path: String,
     pub editing_id: Option<i64>,
+    pub editor_open: bool,
 }
 
 impl Default for App {
@@ -175,6 +176,12 @@ impl App {
             Message::StartupPathInputChanged(path) => {
                 self.startup_state.input_path = path;
             }
+            Message::StartupStartCreate => {
+                self.startup_state.input_name.clear();
+                self.startup_state.input_path.clear();
+                self.startup_state.editing_id = None;
+                self.startup_state.editor_open = true;
+            }
             Message::StartupPickFile => {
                 return Task::perform(
                     async {
@@ -209,6 +216,7 @@ impl App {
                 self.startup_state.input_name.clear();
                 self.startup_state.input_path.clear();
                 self.startup_state.editing_id = None;
+                self.startup_state.editor_open = false;
                 
                 return self.load_launchers_task();
             }
@@ -217,12 +225,14 @@ impl App {
                     self.startup_state.input_name = launcher.name.clone();
                     self.startup_state.input_path = launcher.path.clone();
                     self.startup_state.editing_id = Some(id);
+                    self.startup_state.editor_open = true;
                 }
             }
             Message::StartupCancelEdit => {
                 self.startup_state.input_name.clear();
                 self.startup_state.input_path.clear();
                 self.startup_state.editing_id = None;
+                self.startup_state.editor_open = false;
             }
             Message::StartupDeleteLauncher(id) => {
                 let _ = self.db.delete_launcher(id);

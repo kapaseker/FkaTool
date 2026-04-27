@@ -13,6 +13,7 @@ pub enum Message {
     StartupLaunchersLoaded(Result<Vec<crate::db::Launcher>, String>),
     StartupNameInputChanged(String),
     StartupPathInputChanged(String),
+    StartupStartCreate,
     StartupPickFile,
     StartupFilePicked(Option<String>),
     StartupSaveLauncher,
