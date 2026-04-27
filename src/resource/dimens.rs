@@ -1,3 +1,21 @@
-pub const PLATFORM_TEXT_SIZE: f32 = 32.0;
 pub const ADB_TEXT_SIZE: f32 = 24.0;
-pub const COLUMN_SPACING: f32 = 20.0;
+pub const TOOL_STATUS_TEXT_SIZE: f32 = 20.0;
+pub const STARTUP_TITLE_TEXT_SIZE: f32 = 24.0;
+pub const LAUNCHER_TITLE_TEXT_SIZE: f32 = 18.0;
+pub const LAUNCHER_SUBTITLE_TEXT_SIZE: f32 = 14.0;
+pub const SECTION_TITLE_TEXT_SIZE: f32 = 20.0;
+pub const SIGNATURE_TITLE_TEXT_SIZE: f32 = 18.0;
+
+pub const ICON_SIZE: f32 = 20.0;
+
+pub const PADDING_SMALL: u16 = 8;
+pub const PADDING_MEDIUM: u16 = 12;
+pub const PADDING_LARGE: u16 = 16;
+pub const BUTTON_PADDING_VERTICAL: u16 = 8;
+pub const BUTTON_PADDING_HORIZONTAL: u16 = 16;
+pub const BUTTON_PADDING_HORIZONTAL_SMALL: u16 = 12;
+
+pub const SPACING_SMALL: f32 = 6.0;
+pub const SPACING_MEDIUM: f32 = 8.0;
+pub const SPACING_LARGE: f32 = 12.0;
+pub const SPACING_XL: f32 = 16.0;

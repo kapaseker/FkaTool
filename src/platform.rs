@@ -1,52 +1,252 @@
-use std::sync::OnceLock;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
+use anyhow::{Context, Result, anyhow, bail};
 use crate::resource::strings;
 
-#[derive(Debug, Clone)]
-pub enum Platform {
-    Windows,
-    Linux,
-    Mac,
+/// 检测本机 `PATH` 中是否可用 `adb`（`where adb`）
+///
+/// 入参：
+/// - 无。
+///
+/// 出参：
+/// - `bool`: `true` 表示可用，`false` 表示不可用。
+pub fn adb_installed() -> bool {
+    tool_installed("adb")
 }
 
-impl Platform {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Platform::Windows => strings::PLATFORM_WINDOWS,
-            Platform::Linux => strings::PLATFORM_LINUX,
-            Platform::Mac => strings::PLATFORM_MAC,
+/// 检测本机 `PATH` 中是否可用 `keytool`。
+///
+/// 入参：
+/// - 无。
+///
+/// 出参：
+/// - `bool`: `true` 表示可用，`false` 表示不可用。
+pub fn keytool_installed() -> bool {
+    tool_installed("keytool")
+}
+
+/// 通用命令可用性检测（Windows 下通过 `where`）。
+///
+/// 入参：
+/// - `tool`: 需要检测的命令名。
+///
+/// 出参：
+/// - `bool`: `true` 表示命令可执行，`false` 表示不可执行。
+fn tool_installed(tool: &str) -> bool {
+    Command::new("cmd")
+        .args(["/c", "where", tool])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+/// 设备信息，目前仅包含设备序列号。
+pub struct DeviceInfo {
+    pub serial: String,
+}
+
+impl fmt::Display for DeviceInfo {
+    /// 将设备信息格式化为可读文本。
+    ///
+    /// 入参：
+    /// - `f`: 格式化输出器。
+    ///
+    /// 出参：
+    /// - `fmt::Result`: 格式化结果。
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.serial)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+/// 系统签名信息，包含摘要与拉取后的文件路径。
+pub struct SignatureInfo {
+    pub sha1: String,
+    pub sha256: String,
+    pub pulled_apk_path: PathBuf,
+}
+
+/// 执行 `adb devices` 并解析在线设备列表。
+///
+/// 入参：
+/// - 无。
+///
+/// 出参：
+/// - `Result<Vec<DeviceInfo>>`: 成功返回在线设备集合，失败返回命令或解析错误。
+pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
+    let output = Command::new("adb")
+        .arg("devices")
+        .output()
+        .context(strings::ERR_RUN_ADB_DEVICES_FAILED)?;
+    if !output.status.success() {
+        let message = strings::ERR_ADB_DEVICES_NON_ZERO
+            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(message);
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let devices = stdout
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let mut parts = trimmed.split_whitespace();
+            let serial = parts.next()?;
+            let status = parts.next()?;
+            if status == "device" {
+                Some(DeviceInfo {
+                    serial: serial.to_string(),
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    Ok(devices)
+}
+
+/// 拉取设备系统框架包并解析签名摘要。
+///
+/// 入参：
+/// - `serial`: 设备序列号。
+///
+/// 出参：
+/// - `Result<SignatureInfo>`: 成功返回签名信息，失败返回拉取或解析错误。
+pub fn fetch_framework_signature(serial: &str) -> Result<SignatureInfo> {
+    let apk_path = pull_framework_res(serial)?;
+    let (sha1, sha256) = read_framework_res_cert_fingerprint(&apk_path)?;
+    Ok(SignatureInfo {
+        sha1,
+        sha256,
+        pulled_apk_path: apk_path,
+    })
+}
+
+/// 从指定设备拉取 `framework-res.apk` 到本地临时目录。
+///
+/// 入参：
+/// - `serial`: 设备序列号。
+///
+/// 出参：
+/// - `Result<PathBuf>`: 成功返回本地 APK 路径，失败返回拉取错误。
+fn pull_framework_res(serial: &str) -> Result<PathBuf> {
+    let cwd = std::env::current_dir().context(strings::ERR_READ_CURRENT_DIR_FAILED)?;
+    let device_dir = cwd.join("temp").join(sanitize_device_dir_name(serial));
+    std::fs::create_dir_all(&device_dir).with_context(|| {
+        strings::ERR_CREATE_DIR_FAILED.replace("{}", &device_dir.display().to_string())
+    })?;
+
+    let target_path = device_dir.join("framework-res.apk");
+    let output = Command::new("adb")
+        .args([
+            "-s",
+            serial,
+            "pull",
+            "/system/framework/framework-res.apk",
+            target_path.to_string_lossy().as_ref(),
+        ])
+        .output()
+        .with_context(|| strings::ERR_PULL_FRAMEWORK_FAILED.replace("{serial}", serial))?;
+
+    if !output.status.success() {
+        let message = strings::ERR_PULL_FRAMEWORK_NON_ZERO
+            .replacen("{}", serial, 1)
+            .replacen("{}", String::from_utf8_lossy(&output.stderr).trim(), 1);
+        bail!(message);
+    }
+
+    Ok(target_path)
+}
+
+/// 优先使用 apksigner，失败后回退到 keytool 读取签名。
+///
+/// 入参：
+/// - `apk_path`: 目标 APK 文件路径。
+///
+/// 出参：
+/// - `Result<(String, String)>`: 成功返回 `(sha1, sha256)`，失败返回读取或解析错误。
+fn read_framework_res_cert_fingerprint(apk_path: &Path) -> Result<(String, String)> {
+    let apksigner_output = Command::new("apksigner")
+        .args(["verify", "--print-certs", apk_path.to_string_lossy().as_ref()])
+        .output();
+
+    if let Ok(output) = apksigner_output {
+        if output.status.success() {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if let Some(result) = parse_sha1_sha256(&stdout) {
+                return Ok(result);
+            }
         }
     }
 
-    pub fn adb_installed(&self) -> bool {
-        match self {
-            Platform::Windows => std::process::Command::new("cmd")
-                .args(["/c", "where", "adb"])
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false),
-            Platform::Linux => std::process::Command::new("sh")
-                .args(["-c", "which adb"])
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false),
-            Platform::Mac => false,
+    let keytool_output = Command::new("keytool")
+        .args(["-printcert", "-jarfile", apk_path.to_string_lossy().as_ref()])
+        .output()
+        .context(strings::ERR_RUN_KEYTOOL_FAILED)?;
+
+    if !keytool_output.status.success() {
+        let message = strings::ERR_READ_SIGNATURE_FAILED
+            .replace("{}", String::from_utf8_lossy(&keytool_output.stderr).trim());
+        bail!(message);
+    }
+
+    let stdout = String::from_utf8_lossy(&keytool_output.stdout);
+    parse_sha1_sha256(&stdout).ok_or_else(|| anyhow!(strings::ERR_PARSE_SHA_FAILED))
+}
+
+/// 从工具输出文本中提取 SHA1 与 SHA256 值。
+///
+/// 入参：
+/// - `text`: 待解析的命令输出文本。
+///
+/// 出参：
+/// - `Option<(String, String)>`: 成功返回 `(sha1, sha256)`，失败返回 `None`。
+fn parse_sha1_sha256(text: &str) -> Option<(String, String)> {
+    let mut sha1 = None;
+    let mut sha256 = None;
+
+    for line in text.lines() {
+        let normalized = line.trim().replace(' ', "");
+        let lower = normalized.to_lowercase();
+        if sha1.is_none() && lower.contains("sha1:") {
+            let value = normalized.split_once(':')?.1;
+            sha1 = Some(value.to_string());
+        }
+        if sha256.is_none() && lower.contains("sha-256:") {
+            let value = normalized.split_once(':')?.1;
+            sha256 = Some(value.to_string());
+        } else if sha256.is_none() && lower.contains("sha256:") {
+            let value = normalized.split_once(':')?.1;
+            sha256 = Some(value.to_string());
         }
     }
-}
 
-static PLATFORM_INSTANCE: OnceLock<Platform> = OnceLock::new();
-
-fn init_platform() -> Platform {
-    if cfg!(target_os = "windows") {
-        Platform::Windows
-    } else if cfg!(target_os = "macos") {
-        Platform::Mac
-    } else {
-        Platform::Linux
+    match (sha1, sha256) {
+        (Some(s1), Some(s256)) => Some((s1, s256)),
+        _ => None,
     }
 }
 
-pub fn current_platform() -> &'static Platform {
-    PLATFORM_INSTANCE.get_or_init(init_platform)
+/// 将设备序列号转换为可用作目录名的字符串。
+///
+/// 入参：
+/// - `serial`: 原始设备序列号。
+///
+/// 出参：
+/// - `String`: 过滤非法路径字符后的目录名。
+fn sanitize_device_dir_name(serial: &str) -> String {
+    serial
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ => c,
+        })
+        .collect()
 }

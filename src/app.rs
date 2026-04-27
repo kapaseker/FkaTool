@@ -1,56 +1,298 @@
-use iced::widget::center;
-use iced::widget::text;
 use iced::Element;
 use iced::Task;
+use std::sync::Arc;
 
-use crate::platform::current_platform;
-use crate::resource::dimens;
+use crate::db::Db;
+use crate::message::Message;
+use crate::pages::device_page::DevicePage;
+use crate::pages::home_page::HomePage;
+use crate::pages::startup_page::StartupPage;
 use crate::resource::strings;
+use crate::platform::{
+    adb_installed, fetch_framework_signature, keytool_installed, list_adb_devices, DeviceInfo,
+    SignatureInfo,
+};
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// 表示当前应用激活的页面。
+pub enum ActivePage {
+    #[default]
+    Home,
+    Device,
+    Startup,
+}
+
+/// 应用根状态，负责持有页面状态与共享资源。
 pub struct App {
     adb_installed: bool,
+    keytool_installed: bool,
+    active_page: ActivePage,
+    device_state: DeviceState,
+    startup_state: StartupState,
+    db: Arc<Db>,
+}
+
+#[derive(Debug, Default)]
+/// 设备页状态，包含设备列表、选中项与签名查询状态。
+pub struct DeviceState {
+    pub devices: Vec<DeviceInfo>,
+    pub selected_device: Option<DeviceInfo>,
+    pub loading_devices: bool,
+    pub refreshing_signature: bool,
+    pub signature: Option<SignatureInfo>,
+    pub status_message: Option<String>,
+}
+
+#[derive(Debug, Default)]
+/// 启动页状态，包含启动器列表与编辑表单状态。
+pub struct StartupState {
+    pub launchers: Vec<crate::db::Launcher>,
+    pub input_name: String,
+    pub input_path: String,
+    pub editing_id: Option<i64>,
 }
 
 impl Default for App {
+    /// 初始化应用默认状态，并准备数据库连接。
+    ///
+    /// 入参：
+    /// - 无。
+    ///
+    /// 出参：
+    /// - `Self`: 构建完成的应用实例。
     fn default() -> Self {
-        let platform = current_platform();
-        let adb_installed = platform.adb_installed();
-        Self { adb_installed }
+        let db = Db::new().expect("Failed to initialize database");
+        Self {
+            adb_installed: adb_installed(),
+            keytool_installed: keytool_installed(),
+            active_page: ActivePage::default(),
+            device_state: DeviceState::default(),
+            startup_state: StartupState::default(),
+            db: Arc::new(db),
+        }
     }
 }
 
-#[derive(Debug, Clone)]
-pub enum Message {}
-
 impl App {
-    pub fn update(&mut self, _msg: Message) -> Task<Message> {
+    /// 处理 UI 消息并更新应用状态。
+    ///
+    /// 入参：
+    /// - `msg`: 当前需要处理的消息事件。
+    ///
+    /// 出参：
+    /// - `Task<Message>`: 需要异步执行的后续任务；若无则返回空任务。
+    pub fn update(&mut self, msg: Message) -> Task<Message> {
+        match msg {
+            Message::NavigateToDevice => {
+                self.active_page = ActivePage::Device;
+                return self.load_devices_task();
+            }
+            Message::NavigateToHome => {
+                self.active_page = ActivePage::Home;
+            }
+            Message::NavigateToStartup => {
+                self.active_page = ActivePage::Startup;
+                return self.load_launchers_task();
+            }
+            Message::DeviceLoadDevices => {
+                return self.load_devices_task();
+            }
+            Message::DevicesLoaded(result) => {
+                self.device_state.loading_devices = false;
+                match result {
+                    Ok(devices) => {
+                        self.device_state.devices = devices;
+                        self.device_state.selected_device =
+                            self.device_state.devices.first().cloned();
+                        self.device_state.signature = None;
+                        self.device_state.status_message = if self.device_state.devices.is_empty() {
+                            Some(crate::resource::strings::NO_CONNECTED_DEVICE.to_string())
+                        } else {
+                            None
+                        };
+                    }
+                    Err(err) => {
+                        self.device_state.devices.clear();
+                        self.device_state.selected_device = None;
+                        self.device_state.signature = None;
+                        self.device_state.status_message = Some(err);
+                    }
+                }
+            }
+            Message::DeviceSelected(device) => {
+                self.device_state.selected_device = Some(device);
+                self.device_state.signature = None;
+                self.device_state.status_message = None;
+            }
+            Message::DeviceRefreshSignature => {
+                let Some(serial) = self
+                    .device_state
+                    .selected_device
+                    .as_ref()
+                    .map(|d| d.serial.clone())
+                else {
+                    self.device_state.status_message =
+                        Some(crate::resource::strings::SELECT_DEVICE_FIRST.to_string());
+                    return Task::none();
+                };
+
+                self.device_state.refreshing_signature = true;
+                self.device_state.signature = None;
+                self.device_state.status_message =
+                    Some(crate::resource::strings::REFRESHING_SIGNATURE.to_string());
+
+                return Task::perform(
+                    async move {
+                        fetch_framework_signature(&serial).map_err(|err| err.to_string())
+                    },
+                    Message::DeviceSignatureLoaded,
+                );
+            }
+            Message::DeviceSignatureLoaded(result) => {
+                self.device_state.refreshing_signature = false;
+                match result {
+                    Ok(signature) => {
+                        self.device_state.status_message = None;
+                        self.device_state.signature = Some(signature);
+                    }
+                    Err(err) => {
+                        self.device_state.signature = None;
+                        self.device_state.status_message = Some(err);
+                    }
+                }
+            }
+            Message::StartupLoadLaunchers => {
+                return self.load_launchers_task();
+            }
+            Message::StartupLaunchersLoaded(result) => {
+                if let Ok(launchers) = result {
+                    self.startup_state.launchers = launchers;
+                }
+            }
+            Message::StartupNameInputChanged(name) => {
+                self.startup_state.input_name = name;
+            }
+            Message::StartupPathInputChanged(path) => {
+                self.startup_state.input_path = path;
+            }
+            Message::StartupPickFile => {
+                return Task::perform(
+                    async {
+                        let file = rfd::AsyncFileDialog::new()
+                            .add_filter(strings::FILE_FILTER_EXECUTABLE, &["exe", "bat", "cmd"])
+                            .pick_file()
+                            .await;
+                        file.map(|f| f.path().to_string_lossy().to_string())
+                    },
+                    Message::StartupFilePicked,
+                );
+            }
+            Message::StartupFilePicked(path) => {
+                if let Some(p) = path {
+                    self.startup_state.input_path = p;
+                }
+            }
+            Message::StartupSaveLauncher => {
+                let name = self.startup_state.input_name.trim();
+                let path = self.startup_state.input_path.trim();
+                
+                if name.is_empty() || path.is_empty() {
+                    return Task::none();
+                }
+
+                if let Some(id) = self.startup_state.editing_id {
+                    let _ = self.db.update_launcher(id, name, path);
+                } else {
+                    let _ = self.db.add_launcher(name, path);
+                }
+
+                self.startup_state.input_name.clear();
+                self.startup_state.input_path.clear();
+                self.startup_state.editing_id = None;
+                
+                return self.load_launchers_task();
+            }
+            Message::StartupEditLauncher(id) => {
+                if let Some(launcher) = self.startup_state.launchers.iter().find(|l| l.id == id) {
+                    self.startup_state.input_name = launcher.name.clone();
+                    self.startup_state.input_path = launcher.path.clone();
+                    self.startup_state.editing_id = Some(id);
+                }
+            }
+            Message::StartupCancelEdit => {
+                self.startup_state.input_name.clear();
+                self.startup_state.input_path.clear();
+                self.startup_state.editing_id = None;
+            }
+            Message::StartupDeleteLauncher(id) => {
+                let _ = self.db.delete_launcher(id);
+                return self.load_launchers_task();
+            }
+            Message::StartupLaunchProgram(path) => {
+                let _ = std::process::Command::new(path).spawn();
+            }
+        }
         Task::none()
     }
 
+    /// 根据当前页面返回对应的视图。
+    ///
+    /// 入参：
+    /// - 无（使用内部状态）。
+    ///
+    /// 出参：
+    /// - `Element<'_, Message>`: 当前页面的 UI 树。
     pub fn view(&self) -> Element<'_, Message> {
-        let platform = current_platform();
-        let platform_text = platform.name();
-
-        let adb_text = if matches!(platform, crate::platform::Platform::Mac) {
-            strings::PLATFORM_NOT_SUPPORT
-        } else if self.adb_installed {
-            strings::ADB_INSTALLED
-        } else {
-            strings::ADB_NOT_INSTALLED
-        };
-
-        center(
-            iced::widget::column![
-                text(platform_text).size(dimens::PLATFORM_TEXT_SIZE),
-                text(adb_text).size(dimens::ADB_TEXT_SIZE),
-            ]
-            .spacing(dimens::COLUMN_SPACING)
-            .align_x(iced::Alignment::Center),
-        )
-        .into()
+        match self.active_page {
+            ActivePage::Home => HomePage::view(self.adb_installed, self.keytool_installed),
+            ActivePage::Device => DevicePage::view(&self.device_state),
+            ActivePage::Startup => StartupPage::view(&self.startup_state),
+        }
     }
 
+    /// 返回应用订阅；当前无后台订阅。
+    ///
+    /// 入参：
+    /// - 无。
+    ///
+    /// 出参：
+    /// - `iced::Subscription<Message>`: 订阅对象。
     pub fn subscription(&self) -> iced::Subscription<Message> {
         iced::Subscription::none()
+    }
+
+    /// 异步加载设备列表，并更新设备页加载状态。
+    ///
+    /// 入参：
+    /// - 无（使用内部状态）。
+    ///
+    /// 出参：
+    /// - `Task<Message>`: 设备列表加载任务。
+    fn load_devices_task(&mut self) -> Task<Message> {
+        self.device_state.loading_devices = true;
+        self.device_state.refreshing_signature = false;
+        self.device_state.signature = None;
+        self.device_state.status_message = Some(crate::resource::strings::LOADING_DEVICES.to_string());
+        Task::perform(
+            async { list_adb_devices().map_err(|err| err.to_string()) },
+            Message::DevicesLoaded,
+        )
+    }
+
+    /// 异步从数据库加载启动器列表。
+    ///
+    /// 入参：
+    /// - 无（使用内部状态）。
+    ///
+    /// 出参：
+    /// - `Task<Message>`: 启动器列表加载任务。
+    fn load_launchers_task(&self) -> Task<Message> {
+        let db = Arc::clone(&self.db);
+        Task::perform(
+            async move {
+                db.get_launchers().map_err(|e| e.to_string())
+            },
+            Message::StartupLaunchersLoaded,
+        )
     }
 }
