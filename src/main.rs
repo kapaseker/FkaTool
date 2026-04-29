@@ -1,22 +1,11 @@
 use fka_tool::app::App;
-use fka_tool::resource::strings;
+use fka_tool::resource::{image, strings};
 
-/// 配置窗口图标：尝试从资源路径加载并设置到窗口参数。
-///
-/// 入参：
-/// - `settings`: 可变窗口配置对象，用于写入图标。
-///
-/// 出参：
-/// - 无返回值。
 fn setup_window_icon(settings: &mut iced::window::Settings) {
-    let icon_path = format!(
-        "{}/assets/icon/app/icon_app.png",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    if let Ok(icon) = iced::window::icon::from_file(&icon_path) {
+    if let Ok(icon) = iced::window::icon::from_file(image::APP_ICON_APP) {
         settings.icon = Some(icon);
     } else {
-        println!("Warning: Failed to load icon from: {}", icon_path);
+        println!("Warning: Failed to load icon from: {}", image::APP_ICON_APP);
     }
 }
 

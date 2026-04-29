@@ -5,6 +5,9 @@ pub const LAUNCHER_TITLE_TEXT_SIZE: f32 = 18.0;
 pub const LAUNCHER_SUBTITLE_TEXT_SIZE: f32 = 14.0;
 pub const SECTION_TITLE_TEXT_SIZE: f32 = 20.0;
 pub const SIGNATURE_TITLE_TEXT_SIZE: f32 = 18.0;
+pub const PROPS_TITLE_TEXT_SIZE: f32 = 18.0;
+pub const PROP_KEY_TEXT_SIZE: f32 = 13.0;
+pub const PROP_VALUE_TEXT_SIZE: f32 = 13.0;
 
 pub const ICON_SIZE: f32 = 20.0;
 

@@ -1,20 +1,14 @@
 use iced::widget::{
-    button, column, container, opaque, row, scrollable, space, stack, svg, text, text_input,
+    button, column, container, opaque, row, scrollable, space, stack, text, text_input,
 };
 use iced::{Color, Element, Length, Theme};
 
 use crate::app::StartupState;
 use crate::message::Message;
-use crate::resource::dimens;
-use crate::resource::strings;
+use crate::resource::{dimens, image, strings};
+use crate::widget::icon_button::icon_button;
 
-/// 启动页视图构建器。
 pub struct StartupPage;
-
-const BACK_ICON_PATH: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/icon_back.svg");
-const ADD_ICON_PATH: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/icon_add.svg");
 
 impl StartupPage {
     /// 构建启动页视图，支持启动器的增删改与启动操作。
@@ -25,29 +19,11 @@ impl StartupPage {
     /// 出参：
     /// - `Element<'_, Message>`: 启动页对应的 UI 节点。
     pub fn view(state: &StartupState) -> Element<'_, Message> {
-        let back_icon = svg::Svg::from_path(BACK_ICON_PATH)
-            .width(dimens::ICON_SIZE)
-            .height(dimens::ICON_SIZE)
-            .style(|theme: &Theme, status| {
-                svg::Style { color: Some(theme.palette().text) }
-            });
-
-        let add_icon = svg::Svg::from_path(ADD_ICON_PATH)
-            .width(dimens::ICON_SIZE)
-            .height(dimens::ICON_SIZE)
-            .style(|theme: &Theme, status| {
-                svg::Style { color: Some(theme.palette().text) }
-            });
-
         let header = row![
-            button(back_icon)
-                .padding(dimens::PADDING_SMALL)
-                .on_press(Message::NavigateToHome),
+            icon_button(image::ICON_BACK, dimens::ICON_SIZE, dimens::PADDING_SMALL, Message::NavigateToHome),
             text(strings::STARTUP_PAGE).size(dimens::STARTUP_TITLE_TEXT_SIZE),
             container(text("")).width(Length::Fill),
-            button(add_icon)
-                .padding(dimens::PADDING_SMALL)
-                .on_press(Message::StartupStartCreate),
+            icon_button(image::ICON_ADD, dimens::ICON_SIZE, dimens::PADDING_SMALL, Message::StartupStartCreate),
         ]
         .spacing(dimens::SPACING_XL)
         .align_y(iced::Alignment::Center);

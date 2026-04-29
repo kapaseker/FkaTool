@@ -62,6 +62,13 @@ impl fmt::Display for DeviceInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// 设备属性键值对。
+pub struct DeviceProp {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 /// 系统签名信息，包含摘要与拉取后的文件路径。
 pub struct SignatureInfo {
     pub sha1: String,
@@ -110,6 +117,46 @@ pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
         .collect();
 
     Ok(devices)
+}
+
+/// 执行 `adb -s <serial> shell getprop` 并解析所有属性。
+///
+/// 入参：
+/// - `serial`: 设备序列号。
+///
+/// 出参：
+/// - `Result<Vec<DeviceProp>>`: 成功返回属性列表（仅包含有值的属性），失败返回错误。
+pub fn list_device_props(serial: &str) -> Result<Vec<DeviceProp>> {
+    let output = Command::new("adb")
+        .args(["-s", serial, "shell", "getprop"])
+        .output()
+        .context(strings::ERR_RUN_ADB_GETPROP_FAILED)?;
+    if !output.status.success() {
+        let message = strings::ERR_ADB_GETPROP_NON_ZERO
+            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(message);
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let props = stdout
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            let rest = trimmed.strip_prefix('[')?;
+            let (key, rest2) = rest.split_once(']')?;
+            let rest3 = rest2.strip_prefix(": [")?;
+            let value = rest3.strip_suffix(']')?;
+            if value.is_empty() {
+                return None;
+            }
+            Some(DeviceProp {
+                key: key.to_string(),
+                value: value.to_string(),
+            })
+        })
+        .collect();
+
+    Ok(props)
 }
 
 /// 拉取设备系统框架包并解析签名摘要。

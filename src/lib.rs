@@ -6,4 +6,5 @@ pub mod message;
 pub mod pages;
 pub mod platform;
 pub mod resource;
+pub mod widget;
 pub mod db;

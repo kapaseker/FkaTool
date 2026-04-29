@@ -47,3 +47,12 @@ pub const ERR_PULL_FRAMEWORK_NON_ZERO: &str = "拉取 framework-res.apk 失败�
 pub const ERR_RUN_KEYTOOL_FAILED: &str = "执行 keytool 失败，请确认 JDK 已安装且 `keytool` 可用";
 pub const ERR_READ_SIGNATURE_FAILED: &str = "读取签名失败：{}";
 pub const ERR_PARSE_SHA_FAILED: &str = "解析 SHA1/SHA256 失败";
+
+// Device props
+pub const DEVICE_PROPS_TITLE: &str = "设备属性（getprop）";
+pub const PROP_SEARCH_PLACEHOLDER: &str = "搜索属性名...";
+pub const LOADING_PROPS: &str = "正在加载设备属性...";
+pub const NO_PROPS: &str = "未获取到设备属性";
+pub const NO_MATCHING_PROPS: &str = "没有匹配的属性";
+pub const ERR_RUN_ADB_GETPROP_FAILED: &str = "执行 `adb getprop` 失败";
+pub const ERR_ADB_GETPROP_NON_ZERO: &str = "`adb getprop` 返回失败：{}";

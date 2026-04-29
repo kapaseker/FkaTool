@@ -1,16 +1,12 @@
-use iced::widget::{button, column, container, pick_list, row, svg, text};
-use iced::{Element, Length, Theme};
+use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input};
+use iced::{Element, Length};
 
 use crate::app::DeviceState;
 use crate::message::Message;
-use crate::resource::dimens;
-use crate::resource::strings;
+use crate::resource::{dimens, image, strings};
+use crate::widget::icon_button::icon_button;
 
-/// 设备页视图构建器。
 pub struct DevicePage;
-
-const BACK_ICON_PATH: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/icon_back.svg");
 
 impl DevicePage {
     /// 构建设备页视图，支持设备选择与签名读取。
@@ -21,20 +17,6 @@ impl DevicePage {
     /// 出参：
     /// - `Element<'_, Message>`: 设备页对应的 UI 节点。
     pub fn view(state: &DeviceState) -> Element<'_, Message> {
-        let back_icon = svg::Svg::from_path(BACK_ICON_PATH)
-            .width(dimens::ICON_SIZE)
-            .height(dimens::ICON_SIZE)
-            .style(|theme: &Theme, status| {
-                let color = match status {
-                    svg::Status::Hovered => {
-                        theme.extended_palette().primary.strong.color
-                    }
-                    svg::Status::Idle => theme.palette().text,
-                };
-
-                svg::Style { color: Some(color) }
-            });
-
         let device_picker = pick_list(
             state.devices.clone(),
             state.selected_device.clone(),
@@ -91,13 +73,65 @@ impl DevicePage {
             ));
         }
 
+        if state.selected_device.is_some() {
+            let search_input = text_input(
+                strings::PROP_SEARCH_PLACEHOLDER,
+                &state.prop_search_query,
+            )
+            .on_input(Message::DevicePropSearchChanged)
+            .padding(dimens::PADDING_SMALL)
+            .width(Length::Fill);
+
+            let mut props_content = column![].spacing(dimens::SPACING_SMALL);
+
+            if state.loading_props {
+                props_content = props_content.push(text(strings::LOADING_PROPS));
+            } else if state.props.is_empty() {
+                props_content = props_content.push(text(strings::NO_PROPS));
+            } else {
+                let query = state.prop_search_query.to_lowercase();
+                let filtered: Vec<_> = state
+                    .props
+                    .iter()
+                    .filter(|p| {
+                        query.is_empty() || p.key.to_lowercase().contains(&query)
+                    })
+                    .collect();
+
+                if filtered.is_empty() {
+                    props_content = props_content.push(text(strings::NO_MATCHING_PROPS));
+                } else {
+                    for prop in &filtered {
+                        let prop_row = row![
+                            text(&prop.key)
+                                .size(dimens::PROP_KEY_TEXT_SIZE)
+                                .width(Length::FillPortion(2)),
+                            text(&prop.value)
+                                .size(dimens::PROP_VALUE_TEXT_SIZE)
+                                .width(Length::FillPortion(3))
+                                .style(text::secondary),
+                        ]
+                        .spacing(dimens::SPACING_MEDIUM);
+                        props_content = props_content.push(prop_row);
+                    }
+                }
+            }
+
+            body = body.push(
+                column![
+                    text(strings::DEVICE_PROPS_TITLE).size(dimens::PROPS_TITLE_TEXT_SIZE),
+                    search_input,
+                    scrollable(props_content).height(Length::Fill),
+                ]
+                .spacing(dimens::SPACING_MEDIUM),
+            );
+        }
+
         column![
             row![
-                button(back_icon)
-                    .padding(dimens::PADDING_SMALL)
-                    .on_press(Message::NavigateToHome),
+                icon_button(image::ICON_BACK, dimens::ICON_SIZE, dimens::PADDING_SMALL, Message::NavigateToHome),
             ],
-            body.width(Length::Fill),
+            body.width(Length::Fill).height(Length::Fill),
         ]
         .spacing(dimens::SPACING_LARGE)
         .padding(dimens::PADDING_LARGE)
