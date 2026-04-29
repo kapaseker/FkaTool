@@ -2,6 +2,7 @@
 pub const APP_TITLE: &str = "MeTool";
 pub const BACK: &str = "返回";
 pub const REFRESH: &str = "刷新";
+pub const GET_DEVICE_SIGNATURE: &str = "获取设备签名";
 pub const SAVE: &str = "保存";
 pub const CANCEL: &str = "取消";
 pub const EDIT: &str = "编辑";

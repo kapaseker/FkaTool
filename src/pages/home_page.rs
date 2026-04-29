@@ -1,5 +1,5 @@
-use iced::widget::{button, center, column, row, text};
 use iced::Element;
+use iced::widget::{button, center, column, row, text};
 use std::string::String;
 
 use crate::message::Message;
@@ -32,19 +32,27 @@ impl HomePage {
         let keytool_text = tool_status_text(strings::TOOL_KEYTOOL, keytool_installed);
 
         column![
-            center(text(adb_text).size(dimens::ADB_TEXT_SIZE)),
-            center(text(keytool_text).size(dimens::TOOL_STATUS_TEXT_SIZE)),
+            center(column![
+                text(adb_text).size(dimens::ADB_TEXT_SIZE),
+                text(keytool_text).size(dimens::TOOL_STATUS_TEXT_SIZE)
+            ]),
             center(
                 row![
                     button(strings::DEVICE_PAGE)
-                        .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
+                        .padding([
+                            dimens::BUTTON_PADDING_VERTICAL,
+                            dimens::BUTTON_PADDING_HORIZONTAL
+                        ])
                         .on_press(Message::NavigateToDevice),
                     button(strings::STARTUP_PAGE)
-                        .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
+                        .padding([
+                            dimens::BUTTON_PADDING_VERTICAL,
+                            dimens::BUTTON_PADDING_HORIZONTAL
+                        ])
                         .on_press(Message::NavigateToStartup),
                 ]
                 .spacing(dimens::SPACING_XL)
-            ),
+            ),  
         ]
         .spacing(dimens::SPACING_XL)
         .padding(dimens::PADDING_LARGE)

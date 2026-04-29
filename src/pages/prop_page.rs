@@ -1,0 +1,77 @@
+use iced::widget::{column, row, scrollable, text, text_input};
+use iced::{Element, Length};
+
+use crate::app::PropState;
+use crate::message::Message;
+use crate::platform::DeviceProp;
+use crate::resource::{dimens, image, strings};
+use crate::widget::icon_button::{icon_button, IconButtonOption};
+
+pub struct PropPage;
+
+impl PropPage {
+    pub fn view(state: &PropState) -> Element<'_, Message> {
+        let header = row![
+            {
+                let mut opt = IconButtonOption::new(image::ICON_BACK);
+                opt.on_press(Message::NavigateToDevice);
+                icon_button(opt)
+            },
+            text(strings::DEVICE_PROPS_TITLE).size(dimens::PROPS_TITLE_TEXT_SIZE),
+        ]
+        .spacing(dimens::SPACING_MEDIUM)
+        .align_y(iced::Alignment::Center);
+
+        let search_input = text_input(
+            strings::PROP_SEARCH_PLACEHOLDER,
+            &state.prop_search_query,
+        )
+        .on_input(Message::PropSearchChanged)
+        .padding(dimens::PADDING_SMALL)
+        .width(Length::Fill);
+
+        let mut props_content = column![].spacing(dimens::SPACING_SMALL);
+
+        if state.loading_props {
+            props_content = props_content.push(text(strings::LOADING_PROPS));
+        } else if state.props.is_empty() {
+            props_content = props_content.push(text(strings::NO_PROPS));
+        } else {
+            let query = state.prop_search_query.to_lowercase();
+            let filtered: Vec<&DeviceProp> = state
+                .props
+                .iter()
+                .filter(|p| query.is_empty() || p.key.to_lowercase().contains(&query))
+                .collect();
+
+            if filtered.is_empty() {
+                props_content = props_content.push(text(strings::NO_MATCHING_PROPS));
+            } else {
+                for prop in &filtered {
+                    let prop_row = row![
+                        text(&prop.key)
+                            .size(dimens::PROP_KEY_TEXT_SIZE)
+                            .width(Length::FillPortion(2)),
+                        text(&prop.value)
+                            .size(dimens::PROP_VALUE_TEXT_SIZE)
+                            .width(Length::FillPortion(3))
+                            .style(text::secondary),
+                    ]
+                    .spacing(dimens::SPACING_MEDIUM);
+                    props_content = props_content.push(prop_row);
+                }
+            }
+        }
+
+        column![
+            header,
+            search_input,
+            scrollable(props_content).height(Length::Fill),
+        ]
+        .spacing(dimens::SPACING_MEDIUM)
+        .padding(dimens::PADDING_LARGE)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    }
+}

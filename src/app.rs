@@ -6,6 +6,7 @@ use crate::db::Db;
 use crate::message::Message;
 use crate::pages::device_page::DevicePage;
 use crate::pages::home_page::HomePage;
+use crate::pages::prop_page::PropPage;
 use crate::pages::startup_page::StartupPage;
 use crate::resource::strings;
 use crate::platform::{
@@ -20,6 +21,7 @@ pub enum ActivePage {
     Home,
     Device,
     Startup,
+    Prop,
 }
 
 /// 应用根状态，负责持有页面状态与共享资源。
@@ -28,6 +30,7 @@ pub struct App {
     keytool_installed: bool,
     active_page: ActivePage,
     device_state: DeviceState,
+    prop_state: PropState,
     startup_state: StartupState,
     db: Arc<Db>,
 }
@@ -41,6 +44,12 @@ pub struct DeviceState {
     pub refreshing_signature: bool,
     pub signature: Option<SignatureInfo>,
     pub status_message: Option<String>,
+}
+
+#[derive(Debug, Default)]
+/// 设备属性页状态。
+pub struct PropState {
+    pub device_serial: String,
     pub props: Vec<DeviceProp>,
     pub prop_search_query: String,
     pub loading_props: bool,
@@ -71,6 +80,7 @@ impl Default for App {
             keytool_installed: keytool_installed(),
             active_page: ActivePage::default(),
             device_state: DeviceState::default(),
+            prop_state: PropState::default(),
             startup_state: StartupState::default(),
             db: Arc::new(db),
         }
@@ -94,6 +104,26 @@ impl App {
             Message::NavigateToHome => {
                 self.active_page = ActivePage::Home;
             }
+            Message::NavigateToProp => {
+                let Some(serial) = self
+                    .device_state
+                    .selected_device
+                    .as_ref()
+                    .map(|d| d.serial.clone())
+                else {
+                    return Task::none();
+                };
+                self.active_page = ActivePage::Prop;
+                self.prop_state.device_serial = serial.clone();
+                self.prop_state.loading_props = true;
+                self.prop_state.props.clear();
+                self.prop_state.prop_search_query.clear();
+                return Task::perform(
+                    async move { list_device_props(&serial).map_err(|e| e.to_string()) },
+                    Message::DevicePropsLoaded,
+                );
+            }
+            Message::NoOp => {}
             Message::NavigateToStartup => {
                 self.active_page = ActivePage::Startup;
                 return self.load_launchers_task();
@@ -109,36 +139,16 @@ impl App {
                         self.device_state.selected_device =
                             self.device_state.devices.first().cloned();
                         self.device_state.signature = None;
-                        self.device_state.props.clear();
-                        self.device_state.prop_search_query.clear();
                         self.device_state.status_message = if self.device_state.devices.is_empty() {
                             Some(crate::resource::strings::NO_CONNECTED_DEVICE.to_string())
                         } else {
                             None
                         };
-                        if self.device_state.selected_device.is_some() {
-                            let serial = self
-                                .device_state
-                                .selected_device
-                                .as_ref()
-                                .unwrap()
-                                .serial
-                                .clone();
-                            self.device_state.loading_props = true;
-                            return Task::perform(
-                                async move {
-                                    list_device_props(&serial).map_err(|e| e.to_string())
-                                },
-                                Message::DevicePropsLoaded,
-                            );
-                        }
                     }
                     Err(err) => {
                         self.device_state.devices.clear();
                         self.device_state.selected_device = None;
                         self.device_state.signature = None;
-                        self.device_state.props.clear();
-                        self.device_state.prop_search_query.clear();
                         self.device_state.status_message = Some(err);
                     }
                 }
@@ -147,20 +157,6 @@ impl App {
                 self.device_state.selected_device = Some(device);
                 self.device_state.signature = None;
                 self.device_state.status_message = None;
-                self.device_state.props.clear();
-                self.device_state.prop_search_query.clear();
-                let serial = self
-                    .device_state
-                    .selected_device
-                    .as_ref()
-                    .unwrap()
-                    .serial
-                    .clone();
-                self.device_state.loading_props = true;
-                return Task::perform(
-                    async move { list_device_props(&serial).map_err(|e| e.to_string()) },
-                    Message::DevicePropsLoaded,
-                );
             }
             Message::DeviceRefreshSignature => {
                 let Some(serial) = self
@@ -200,36 +196,32 @@ impl App {
                 }
             }
             Message::DeviceLoadProps => {
-                let Some(serial) = self
-                    .device_state
-                    .selected_device
-                    .as_ref()
-                    .map(|d| d.serial.clone())
-                else {
+                let serial = self.prop_state.device_serial.clone();
+                if serial.is_empty() {
                     return Task::none();
-                };
-                self.device_state.loading_props = true;
-                self.device_state.props.clear();
-                self.device_state.prop_search_query.clear();
+                }
+                self.prop_state.loading_props = true;
+                self.prop_state.props.clear();
+                self.prop_state.prop_search_query.clear();
                 return Task::perform(
                     async move { list_device_props(&serial).map_err(|e| e.to_string()) },
                     Message::DevicePropsLoaded,
                 );
             }
             Message::DevicePropsLoaded(result) => {
-                self.device_state.loading_props = false;
+                self.prop_state.loading_props = false;
                 match result {
                     Ok(props) => {
-                        self.device_state.props = props;
+                        self.prop_state.props = props;
                     }
                     Err(err) => {
-                        self.device_state.props.clear();
+                        self.prop_state.props.clear();
                         self.device_state.status_message = Some(err);
                     }
                 }
             }
-            Message::DevicePropSearchChanged(query) => {
-                self.device_state.prop_search_query = query;
+            Message::PropSearchChanged(query) => {
+                self.prop_state.prop_search_query = query;
             }
             Message::StartupLoadLaunchers => {
                 return self.load_launchers_task();
@@ -325,6 +317,7 @@ impl App {
         match self.active_page {
             ActivePage::Home => HomePage::view(self.adb_installed, self.keytool_installed),
             ActivePage::Device => DevicePage::view(&self.device_state),
+            ActivePage::Prop => PropPage::view(&self.prop_state),
             ActivePage::Startup => StartupPage::view(&self.startup_state),
         }
     }

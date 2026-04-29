@@ -6,7 +6,7 @@ use iced::{Color, Element, Length, Theme};
 use crate::app::StartupState;
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
-use crate::widget::icon_button::icon_button;
+use crate::widget::icon_button::{icon_button, IconButtonOption};
 
 pub struct StartupPage;
 
@@ -20,10 +20,18 @@ impl StartupPage {
     /// - `Element<'_, Message>`: 启动页对应的 UI 节点。
     pub fn view(state: &StartupState) -> Element<'_, Message> {
         let header = row![
-            icon_button(image::ICON_BACK, dimens::ICON_SIZE, dimens::PADDING_SMALL, Message::NavigateToHome),
+            {
+                let mut opt = IconButtonOption::new(image::ICON_BACK);
+                opt.on_press(Message::NavigateToHome);
+                icon_button(opt)
+            },
             text(strings::STARTUP_PAGE).size(dimens::STARTUP_TITLE_TEXT_SIZE),
             container(text("")).width(Length::Fill),
-            icon_button(image::ICON_ADD, dimens::ICON_SIZE, dimens::PADDING_SMALL, Message::StartupStartCreate),
+            {
+                let mut opt = IconButtonOption::new(image::ICON_ADD);
+                opt.on_press(Message::StartupStartCreate);
+                icon_button(opt)
+            },
         ]
         .spacing(dimens::SPACING_XL)
         .align_y(iced::Alignment::Center);

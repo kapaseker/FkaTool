@@ -1,16 +1,53 @@
 use iced::widget::{button, svg};
 use iced::{Element, Theme};
 
-pub fn icon_button<'a, Message: Clone + 'a>(
+use crate::resource::dimens;
+
+pub struct IconButtonOption<'a, Message: Clone + 'a> {
     icon_path: &'a str,
+    on_press: Option<Message>,
     icon_size: f32,
-    padding: impl Into<iced::Padding>,
-    on_press: Message,
-) -> Element<'a, Message> {
-    let icon = svg::Svg::from_path(icon_path)
-        .width(icon_size)
-        .height(icon_size)
+    padding: iced::Padding,
+}
+
+impl<'a, Message: Clone + 'a> IconButtonOption<'a, Message> {
+
+    pub fn new(icon_path: &'a str) -> Self {
+        Self {
+            icon_path,
+            on_press: None,
+            icon_size: dimens::ICON_SIZE,
+            padding: dimens::PADDING_SMALL.into(),
+        }
+    }
+
+    pub fn on_press(&mut self, on_press: Message) -> &mut Self {
+        self.on_press = Some(on_press);
+        self
+    }
+
+    pub fn icon_size(&mut self, size: f32) -> &mut Self {
+        self.icon_size = size;
+        self
+    }
+
+    pub fn padding(&mut self, padding: impl Into<iced::Padding>) -> &mut Self {
+        self.padding = padding.into();
+        self
+    }
+}
+
+pub fn icon_button<'a, Message: Clone + 'a>(option: IconButtonOption<'a, Message>) -> Element<'a, Message> {
+    let icon = svg::Svg::from_path(option.icon_path)
+        .width(option.icon_size)
+        .height(option.icon_size)
         .style(|theme: &Theme, _status| svg::Style { color: Some(theme.palette().text) });
 
-    button(icon).padding(padding).on_press(on_press).into()
+    let button = button(icon).padding(option.padding);
+
+    if let Some(on_press) = option.on_press {
+        button.on_press(on_press).into()
+    } else {
+        button.into()
+    }
 }
