@@ -1,5 +1,7 @@
-use iced::widget::{button, column, container, row, scrollable, svg, text, text_input};
-use iced::{Element, Length, Theme};
+use iced::widget::{
+    button, column, container, opaque, row, scrollable, space, stack, svg, text, text_input,
+};
+use iced::{Color, Element, Length, Theme};
 
 use crate::app::StartupState;
 use crate::message::Message;
@@ -11,6 +13,8 @@ pub struct StartupPage;
 
 const BACK_ICON_PATH: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/icon_back.svg");
+const ADD_ICON_PATH: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/icon_add.svg");
 
 impl StartupPage {
     /// 构建启动页视图，支持启动器的增删改与启动操作。
@@ -25,14 +29,14 @@ impl StartupPage {
             .width(dimens::ICON_SIZE)
             .height(dimens::ICON_SIZE)
             .style(|theme: &Theme, status| {
-                let color = match status {
-                    svg::Status::Hovered => {
-                        theme.extended_palette().primary.strong.color
-                    }
-                    svg::Status::Idle => theme.palette().text,
-                };
+                svg::Style { color: Some(theme.palette().text) }
+            });
 
-                svg::Style { color: Some(color) }
+        let add_icon = svg::Svg::from_path(ADD_ICON_PATH)
+            .width(dimens::ICON_SIZE)
+            .height(dimens::ICON_SIZE)
+            .style(|theme: &Theme, status| {
+                svg::Style { color: Some(theme.palette().text) }
             });
 
         let header = row![
@@ -41,8 +45,8 @@ impl StartupPage {
                 .on_press(Message::NavigateToHome),
             text(strings::STARTUP_PAGE).size(dimens::STARTUP_TITLE_TEXT_SIZE),
             container(text("")).width(Length::Fill),
-            button(text("+"))
-                .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
+            button(add_icon)
+                .padding(dimens::PADDING_SMALL)
                 .on_press(Message::StartupStartCreate),
         ]
         .spacing(dimens::SPACING_XL)
@@ -111,17 +115,43 @@ impl StartupPage {
         .spacing(dimens::SPACING_LARGE)
         .padding(dimens::PADDING_LARGE);
 
-        let mut content = column![
+        let main_column = column![
             header,
             scrollable(launchers_column).height(Length::Fill),
         ]
         .spacing(dimens::SPACING_XL)
-        .padding(dimens::PADDING_LARGE);
+        .padding(dimens::PADDING_LARGE)
+        .width(Length::Fill)
+        .height(Length::Fill);
 
-        if state.editor_open {
-            content = content.push(container(form).style(container::bordered_box));
+        if !state.editor_open {
+            return main_column.into();
         }
 
-        content.into()
+        // 编辑态：半透明遮罩挡住下层列表交互（点击遮罩不关闭，仅拦截穿透）；底部表单仍可操作。
+        let backdrop = container(
+            opaque(
+                container(space::vertical())
+                    .width(Length::Fill)
+                    .style(|_theme: &Theme| container::Style {
+                        background: Some(Color::from_rgba(0., 0., 0., 0.45).into()),
+                        ..container::Style::default()
+                    }),
+            ),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+        let sheet = column![
+            backdrop,
+            container(form).style(container::bordered_box),
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+        stack![main_column, sheet]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 }

@@ -1,9 +1,19 @@
 use iced::widget::{button, center, column, row, text};
 use iced::Element;
+use std::string::String;
 
 use crate::message::Message;
 use crate::resource::dimens;
 use crate::resource::strings;
+
+fn tool_status_text(tool_name: &str, installed: bool) -> String {
+    let status = if installed {
+        strings::INSTALLED
+    } else {
+        strings::NOT_INSTALLED
+    };
+    format!("{}{}", tool_name, status)
+}
 
 /// 首页视图构建器。
 pub struct HomePage;
@@ -18,16 +28,8 @@ impl HomePage {
     /// 出参：
     /// - `Element<'static, Message>`: 首页对应的 UI 节点。
     pub fn view(adb_installed: bool, keytool_installed: bool) -> Element<'static, Message> {
-        let adb_text = if adb_installed {
-            strings::ADB_INSTALLED
-        } else {
-            strings::ADB_NOT_INSTALLED
-        };
-        let keytool_text = if keytool_installed {
-            strings::KEYTOOL_INSTALLED
-        } else {
-            strings::KEYTOOL_NOT_INSTALLED
-        };
+        let adb_text = tool_status_text(strings::TOOL_ADB, adb_installed);
+        let keytool_text = tool_status_text(strings::TOOL_KEYTOOL, keytool_installed);
 
         column![
             center(text(adb_text).size(dimens::ADB_TEXT_SIZE)),

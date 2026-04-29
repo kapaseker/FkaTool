@@ -8,10 +8,10 @@ pub const EDIT: &str = "编辑";
 pub const DELETE: &str = "删除";
 
 // Home page
-pub const ADB_INSTALLED: &str = "adb ✓";
-pub const ADB_NOT_INSTALLED: &str = "adb ✗";
-pub const KEYTOOL_INSTALLED: &str = "keytool ✓";
-pub const KEYTOOL_NOT_INSTALLED: &str = "keytool ✗";
+pub const TOOL_ADB: &str = "adb";
+pub const TOOL_KEYTOOL: &str = "keytool";
+pub const INSTALLED: &str = " ✓";
+pub const NOT_INSTALLED: &str = " ✗";
 pub const DEVICE_PAGE: &str = "设备页";
 pub const STARTUP_PAGE: &str = "启动页";
 
