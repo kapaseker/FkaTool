@@ -346,3 +346,193 @@ pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
 
     Ok(disks)
 }
+
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeInfo {
+    pub cpu_user: f32,
+    pub cpu_system: f32,
+    pub cpu_idle: f32,
+    pub mem_total_kb: u64,
+    pub mem_used_kb: u64,
+    pub mem_free_kb: u64,
+    pub processes: Vec<ProcessInfo>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ProcessInfo {
+    pub pid: String,
+    pub user: String,
+    pub cpu_percent: f32,
+    pub mem_percent: f32,
+    pub time: String,
+    pub args: String,
+}
+
+pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
+    let output = Command::new("adb")
+        .args(["-s", serial, "shell", "top", "-b", "-n", "1"])
+        .output()
+        .context(strings::ERR_RUN_TOP_FAILED)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        println!("[Runtime] top stderr: {}", stderr);
+        let message = strings::ERR_TOP_NON_ZERO
+            .replace("{}", &stderr);
+        bail!(message);
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    println!("[Runtime] top output (first 20 lines):");
+    for line in stdout.lines().take(20) {
+        println!("[Runtime]   {}", line);
+    }
+
+    let mut info = RuntimeInfo::default();
+    let mut cpu_matched = false;
+    let mut mem_matched = false;
+    let mut proc_count = 0usize;
+    let mut header_skipped = false;
+
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_lowercase();
+
+        if !cpu_matched && lower.contains("%user") {
+            println!("[Runtime] CPU line: {}", trimmed);
+            parse_cpu_line(trimmed, &mut info);
+            cpu_matched = true;
+            continue;
+        }
+
+        if !mem_matched && lower.starts_with("mem") && lower.contains("total") {
+            println!("[Runtime] MEM line: {}", trimmed);
+            parse_mem_line(trimmed, &mut info);
+            mem_matched = true;
+            continue;
+        }
+
+        if !header_skipped && lower.starts_with("pid") && lower.contains("cpu") {
+            header_skipped = true;
+            continue;
+        }
+
+        if header_skipped && !trimmed.is_empty() && trimmed.chars().next().map_or(false, |c| c.is_ascii_digit()) {
+            if let Some(proc_info) = parse_process_line(trimmed) {
+                info.processes.push(proc_info);
+                proc_count += 1;
+            }
+        }
+    }
+
+    println!("[Runtime] parsed: cpu_user={:.1}% cpu_system={:.1}% cpu_idle={:.1}% | mem total={}kB used={}kB free={}kB | {} processes",
+        info.cpu_user, info.cpu_system, info.cpu_idle,
+        info.mem_total_kb, info.mem_used_kb, info.mem_free_kb, proc_count);
+
+    Ok(info)
+}
+
+fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) {
+    let mut total_cpu = 100.0f32;
+    let mut user_raw = 0.0f32;
+    let mut system_raw = 0.0f32;
+    let mut idle_raw = 0.0f32;
+
+    for part in line.split_whitespace() {
+        let lower = part.to_lowercase();
+        let num_str: String = part.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+        let num: f32 = num_str.parse().unwrap_or(0.0);
+
+        if lower.ends_with("%cpu") {
+            total_cpu = num;
+        } else if lower.ends_with("%user") || lower.ends_with("%usr") {
+            user_raw = num;
+        } else if lower.ends_with("%sys") || lower.ends_with("%kernel") {
+            system_raw = num;
+        } else if lower.ends_with("%idle") {
+            idle_raw = num;
+        }
+    }
+
+    if total_cpu > 0.0 {
+        info.cpu_user = user_raw / total_cpu * 100.0;
+        info.cpu_system = system_raw / total_cpu * 100.0;
+        info.cpu_idle = idle_raw / total_cpu * 100.0;
+    }
+}
+
+fn parse_kb_value(token: &str) -> u64 {
+    let trimmed = token.trim();
+    let lower = trimmed.to_lowercase();
+    let num_str: String = trimmed.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+    let num: f64 = num_str.parse().unwrap_or(0.0);
+
+    if lower.ends_with('g') {
+        (num * 1024.0 * 1024.0) as u64
+    } else if lower.ends_with('m') {
+        (num * 1024.0) as u64
+    } else if lower.ends_with('k') {
+        num as u64
+    } else {
+        num as u64
+    }
+}
+
+fn parse_mem_line(line: &str, info: &mut RuntimeInfo) {
+    let mut total = 0u64;
+    let mut used = 0u64;
+    let mut free = 0u64;
+
+    for token in line.split(|c: char| c == ',' || c == ' ') {
+        let t = token.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let lower = t.to_lowercase();
+
+        let has_num = t.chars().any(|c| c.is_ascii_digit());
+        if !has_num {
+            continue;
+        }
+
+        let val_kb = parse_kb_value(t);
+
+        if total == 0 && lower.contains("total") {
+            total = val_kb;
+        } else if used == 0 && lower.contains("used") {
+            used = val_kb;
+        } else if free == 0 && lower.contains("free") {
+            free = val_kb;
+        }
+    }
+
+    info.mem_total_kb = total;
+    info.mem_used_kb = used;
+    info.mem_free_kb = free;
+}
+
+fn parse_process_line(line: &str) -> Option<ProcessInfo> {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.len() < 11 {
+        return None;
+    }
+
+    let pid = parts[0].to_string();
+    let user = parts[1].to_string();
+    let cpu_percent: f32 = parts[8].parse().unwrap_or(0.0);
+    let mem_percent: f32 = parts[9].parse().unwrap_or(0.0);
+    let time = parts[10].to_string();
+    let args = if parts.len() > 11 {
+        parts[11..].join(" ")
+    } else {
+        String::new()
+    };
+
+    Some(ProcessInfo {
+        pid,
+        user,
+        cpu_percent,
+        mem_percent,
+        time,
+        args,
+    })
+}

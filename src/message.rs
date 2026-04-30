@@ -29,4 +29,8 @@ pub enum Message {
     NavigateToDisk,
     DeviceLoadDiskInfo,
     DeviceDiskInfoLoaded(Result<Vec<crate::platform::DiskInfo>, String>),
+    NavigateToRuntime,
+    RuntimeRefreshTick,
+    RuntimeInfoLoaded(Result<crate::platform::RuntimeInfo, String>),
+    RuntimeIntervalChanged(f64),
 }

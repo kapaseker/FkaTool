@@ -75,3 +75,25 @@ pub const NO_PROPS: &str = "未获取到设备属性";
 pub const NO_MATCHING_PROPS: &str = "没有匹配的属性";
 pub const ERR_RUN_ADB_GETPROP_FAILED: &str = "执行 `adb getprop` 失败";
 pub const ERR_ADB_GETPROP_NON_ZERO: &str = "`adb getprop` 返回失败：{}";
+
+// Runtime page
+pub const RUNTIME_INFO_TITLE: &str = "运行时信息";
+pub const LOADING_RUNTIME_INFO: &str = "正在获取运行时信息...";
+pub const NO_RUNTIME_INFO: &str = "未获取到运行时信息";
+pub const CPU_USAGE_TITLE: &str = "CPU 使用率";
+pub const MEM_USAGE_TITLE: &str = "内存使用率";
+pub const CPU_USER_LABEL: &str = "用户";
+pub const CPU_SYSTEM_LABEL: &str = "系统";
+pub const CPU_IDLE_LABEL: &str = "空闲";
+pub const MEM_USED_LABEL: &str = "已用";
+pub const MEM_TOTAL_LABEL: &str = "总计";
+pub const ERR_RUN_TOP_FAILED: &str = "执行 `top` 失败";
+pub const ERR_TOP_NON_ZERO: &str = "`top` 返回失败：{}";
+pub const REFRESH_INTERVAL: &str = "刷新间隔";
+pub const PROCESS_LIST_TITLE: &str = "进程列表";
+pub const PROCESS_TABLE_HEADER_PID: &str = "PID";
+pub const PROCESS_TABLE_HEADER_USER: &str = "USER";
+pub const PROCESS_TABLE_HEADER_CPU: &str = "CPU%";
+pub const PROCESS_TABLE_HEADER_MEM: &str = "MEM%";
+pub const PROCESS_TABLE_HEADER_TIME: &str = "TIME";
+pub const PROCESS_TABLE_HEADER_ARGS: &str = "COMMAND";

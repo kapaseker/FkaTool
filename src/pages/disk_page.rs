@@ -33,7 +33,7 @@ impl DiskPage {
             let header_row = row![
                 text(strings::DISK_FILESYSTEM)
                     .size(dimens::DISK_COLUMN_HEADER_SIZE)
-                    .width(Length::FillPortion(3)),
+                    .width(Length::FillPortion(2)),
                 text(strings::DISK_SIZE)
                     .size(dimens::DISK_COLUMN_HEADER_SIZE)
                     .width(Length::FillPortion(1)),
@@ -45,10 +45,10 @@ impl DiskPage {
                     .width(Length::FillPortion(1)),
                 text(strings::DISK_USE_PERCENT)
                     .size(dimens::DISK_COLUMN_HEADER_SIZE)
-                    .width(Length::FillPortion(2)),
+                    .width(Length::FillPortion(1)),
                 text(strings::DISK_MOUNTED_ON)
                     .size(dimens::DISK_COLUMN_HEADER_SIZE)
-                    .width(Length::FillPortion(2)),
+                    .width(Length::FillPortion(4)),
             ]
             .spacing(dimens::SPACING_MEDIUM);
             content = content.push(header_row);
@@ -69,12 +69,12 @@ impl DiskPage {
                         .width(Length::Fill)
                         .height(dimens::DISK_PROGRESS_BAR_HEIGHT),
                 ])
-                .width(Length::FillPortion(2));
+                .width(Length::FillPortion(1));
 
                 let data_row = row![
                     text(&disk.filesystem)
                         .size(dimens::DISK_CELL_TEXT_SIZE)
-                        .width(Length::FillPortion(3)),
+                        .width(Length::FillPortion(2)),
                     text(&disk.size)
                         .size(dimens::DISK_CELL_TEXT_SIZE)
                         .width(Length::FillPortion(1)),
@@ -87,7 +87,7 @@ impl DiskPage {
                     usage_cell,
                     text(&disk.mounted_on)
                         .size(dimens::DISK_CELL_TEXT_SIZE)
-                        .width(Length::FillPortion(2)),
+                        .width(Length::FillPortion(4)),
                 ]
                 .spacing(dimens::SPACING_MEDIUM);
                 content = content.push(data_row);
