@@ -76,6 +76,17 @@ pub struct SignatureInfo {
     pub pulled_apk_path: PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+/// 磁盘分区信息。
+pub struct DiskInfo {
+    pub filesystem: String,
+    pub size: String,
+    pub used: String,
+    pub available: String,
+    pub use_percent: String,
+    pub mounted_on: String,
+}
+
 /// 执行 `adb devices` 并解析在线设备列表。
 ///
 /// 入参：
@@ -296,4 +307,42 @@ fn sanitize_device_dir_name(serial: &str) -> String {
             _ => c,
         })
         .collect()
+}
+
+pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
+    let output = Command::new("adb")
+        .args(["-s", serial, "shell", "df", "-h"])
+        .output()
+        .context(strings::ERR_RUN_DF_FAILED)?;
+    if !output.status.success() {
+        let message = strings::ERR_DF_NON_ZERO
+            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(message);
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let disks = stdout
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            if parts.len() < 6 {
+                return None;
+            }
+            Some(DiskInfo {
+                filesystem: parts[0].to_string(),
+                size: parts[1].to_string(),
+                used: parts[2].to_string(),
+                available: parts[3].to_string(),
+                use_percent: parts[4].to_string(),
+                mounted_on: parts[5..].join(" "),
+            })
+        })
+        .collect();
+
+    Ok(disks)
 }

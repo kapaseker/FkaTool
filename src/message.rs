@@ -26,4 +26,7 @@ pub enum Message {
     StartupCancelEdit,
     StartupDeleteLauncher(i64),
     StartupLaunchProgram(String),
+    NavigateToDisk,
+    DeviceLoadDiskInfo,
+    DeviceDiskInfoLoaded(Result<Vec<crate::platform::DiskInfo>, String>),
 }

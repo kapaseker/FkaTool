@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, pick_list, row, text};
+use iced::widget::{button, column, container, pick_list, row, space, text};
 use iced::{Element, Length};
 
 use crate::app::DeviceState;
@@ -28,10 +28,6 @@ impl DevicePage {
                 base
             }
         };
-
-        let mut option = IconButtonOption::new(image::ICON_PROPS);
-        if state.selected_device.is_some() { option.on_press(Message::DeviceLoadProps); }
-        let props_button = icon_button(option);
 
         let mut body = column![
             row![
@@ -70,6 +66,22 @@ impl DevicePage {
             ));
         }
 
+        let mut props_option = IconButtonOption::new(image::ICON_PROPS);
+        props_option.tip(strings::TOOLTIP_DEVICE_PROPS);
+        if state.selected_device.is_some() { props_option.on_press(Message::DeviceLoadProps); }
+        let props_button = icon_button(props_option);
+
+        let mut cpu_option = IconButtonOption::new(image::ICON_CPU);
+        cpu_option.tip(strings::TOOLTIP_RUNTIME_INFO);
+        // if state.selected_device.is_some() { cpu_option.on_press(Message::DeviceLoadProps); }
+        let cpu_button = icon_button(cpu_option);
+
+        let mut disk_option = IconButtonOption::new(image::ICON_DISK);
+        disk_option.tip(strings::TOOLTIP_DISK_INFO);
+        if state.selected_device.is_some() { disk_option.on_press(Message::NavigateToDisk); }
+        let disk_button = icon_button(disk_option);
+
+        // 顶部按钮栏目
         column![
             row![
                 {
@@ -77,9 +89,12 @@ impl DevicePage {
                     opt.on_press(Message::NavigateToHome);
                     icon_button(opt)
                 },
-                container(text("")).width(Length::Fill),
+                space::horizontal(),
+                cpu_button,
+                disk_button,
                 props_button,
             ]
+            .spacing(dimens::SPACING_SMALL)
             .align_y(iced::Alignment::Center),
             body.width(Length::Fill).height(Length::Fill),
         ]

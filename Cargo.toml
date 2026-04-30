@@ -10,7 +10,7 @@ anyhow = "1.0"
 #chrono-tz = "0.10"
 #iana-time-zone = "0.1"
 iced = { version = "0.14", features = ["image", "tokio", "svg"] }
-rand = "0.9"
+#rand = "0.9"
 rfd = "0.17.2"
 rusqlite = { version = "0.39.0", features = ["bundled"] }
 #zxcvbn = "3.1"

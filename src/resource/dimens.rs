@@ -22,3 +22,8 @@ pub const SPACING_SMALL: f32 = 6.0;
 pub const SPACING_MEDIUM: f32 = 8.0;
 pub const SPACING_LARGE: f32 = 12.0;
 pub const SPACING_XL: f32 = 16.0;
+
+pub const DISK_TITLE_TEXT_SIZE: f32 = 18.0;
+pub const DISK_COLUMN_HEADER_SIZE: f32 = 14.0;
+pub const DISK_CELL_TEXT_SIZE: f32 = 13.0;
+pub const DISK_PROGRESS_BAR_HEIGHT: f32 = 20.0;

@@ -16,6 +16,11 @@ pub const NOT_INSTALLED: &str = " ✗";
 pub const DEVICE_PAGE: &str = "设备页";
 pub const STARTUP_PAGE: &str = "启动页";
 
+// Device page tooltips
+pub const TOOLTIP_RUNTIME_INFO: &str = "运行时信息";
+pub const TOOLTIP_DISK_INFO: &str = "磁盘信息";
+pub const TOOLTIP_DEVICE_PROPS: &str = "设备属性";
+
 // Device page
 pub const DEVICE_LABEL: &str = "设备";
 pub const DEVICE_PLACEHOLDER: &str = "请选择设备";
@@ -48,6 +53,19 @@ pub const ERR_PULL_FRAMEWORK_NON_ZERO: &str = "拉取 framework-res.apk 失败�
 pub const ERR_RUN_KEYTOOL_FAILED: &str = "执行 keytool 失败，请确认 JDK 已安装且 `keytool` 可用";
 pub const ERR_READ_SIGNATURE_FAILED: &str = "读取签名失败：{}";
 pub const ERR_PARSE_SHA_FAILED: &str = "解析 SHA1/SHA256 失败";
+
+// Disk page
+pub const DISK_INFO_TITLE: &str = "磁盘信息";
+pub const DISK_FILESYSTEM: &str = "文件系统";
+pub const DISK_SIZE: &str = "总容量";
+pub const DISK_USED: &str = "已用";
+pub const DISK_AVAILABLE: &str = "可用";
+pub const DISK_USE_PERCENT: &str = "使用率";
+pub const DISK_MOUNTED_ON: &str = "挂载点";
+pub const LOADING_DISK_INFO: &str = "正在获取磁盘信息...";
+pub const NO_DISK_INFO: &str = "未获取到磁盘信息";
+pub const ERR_RUN_DF_FAILED: &str = "执行 `df -h` 失败";
+pub const ERR_DF_NON_ZERO: &str = "`df -h` 返回失败：{}";
 
 // Device props
 pub const DEVICE_PROPS_TITLE: &str = "设备属性（getprop）";

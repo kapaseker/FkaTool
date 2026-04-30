@@ -1,4 +1,4 @@
-use iced::widget::{button, svg};
+use iced::widget::{button, svg, tooltip};
 use iced::{Element, Theme};
 
 use crate::resource::dimens;
@@ -8,6 +8,7 @@ pub struct IconButtonOption<'a, Message: Clone + 'a> {
     on_press: Option<Message>,
     icon_size: f32,
     padding: iced::Padding,
+    tip_text: Option<&'a str>,
 }
 
 impl<'a, Message: Clone + 'a> IconButtonOption<'a, Message> {
@@ -18,6 +19,7 @@ impl<'a, Message: Clone + 'a> IconButtonOption<'a, Message> {
             on_press: None,
             icon_size: dimens::ICON_SIZE,
             padding: dimens::PADDING_SMALL.into(),
+            tip_text: None,
         }
     }
 
@@ -35,6 +37,11 @@ impl<'a, Message: Clone + 'a> IconButtonOption<'a, Message> {
         self.padding = padding.into();
         self
     }
+
+    pub fn tip(&mut self, text: &'a str) -> &mut Self {
+        self.tip_text = Some(text);
+        self
+    }
 }
 
 pub fn icon_button<'a, Message: Clone + 'a>(option: IconButtonOption<'a, Message>) -> Element<'a, Message> {
@@ -45,9 +52,15 @@ pub fn icon_button<'a, Message: Clone + 'a>(option: IconButtonOption<'a, Message
 
     let button = button(icon).padding(option.padding);
 
-    if let Some(on_press) = option.on_press {
+    let el: Element<'a, Message> = if let Some(on_press) = option.on_press {
         button.on_press(on_press).into()
     } else {
         button.into()
+    };
+
+    if let Some(text) = option.tip_text {
+        tooltip(el, text, tooltip::Position::Top).into()
+    } else {
+        el
     }
 }

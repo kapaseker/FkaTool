@@ -5,13 +5,14 @@ use std::sync::Arc;
 use crate::db::Db;
 use crate::message::Message;
 use crate::pages::device_page::DevicePage;
+use crate::pages::disk_page::DiskPage;
 use crate::pages::home_page::HomePage;
 use crate::pages::prop_page::PropPage;
 use crate::pages::startup_page::StartupPage;
 use crate::resource::strings;
 use crate::platform::{
     adb_installed, fetch_framework_signature, keytool_installed, list_adb_devices,
-    list_device_props, DeviceInfo, DeviceProp, SignatureInfo,
+    list_device_props, list_disk_info, DeviceInfo, DeviceProp, DiskInfo, SignatureInfo,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub enum ActivePage {
     Device,
     Startup,
     Prop,
+    Disk,
 }
 
 /// 应用根状态，负责持有页面状态与共享资源。
@@ -31,6 +33,7 @@ pub struct App {
     active_page: ActivePage,
     device_state: DeviceState,
     prop_state: PropState,
+    disk_state: DiskState,
     startup_state: StartupState,
     db: Arc<Db>,
 }
@@ -53,6 +56,15 @@ pub struct PropState {
     pub props: Vec<DeviceProp>,
     pub prop_search_query: String,
     pub loading_props: bool,
+}
+
+#[derive(Debug, Default)]
+/// 磁盘信息页状态。
+pub struct DiskState {
+    pub device_serial: String,
+    pub disks: Vec<DiskInfo>,
+    pub loading: bool,
+    pub status_message: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -81,6 +93,7 @@ impl Default for App {
             active_page: ActivePage::default(),
             device_state: DeviceState::default(),
             prop_state: PropState::default(),
+            disk_state: DiskState::default(),
             startup_state: StartupState::default(),
             db: Arc::new(db),
         }
@@ -223,6 +236,51 @@ impl App {
             Message::PropSearchChanged(query) => {
                 self.prop_state.prop_search_query = query;
             }
+            Message::NavigateToDisk => {
+                let Some(serial) = self
+                    .device_state
+                    .selected_device
+                    .as_ref()
+                    .map(|d| d.serial.clone())
+                else {
+                    return Task::none();
+                };
+                self.active_page = ActivePage::Disk;
+                self.disk_state.device_serial = serial.clone();
+                self.disk_state.loading = true;
+                self.disk_state.disks.clear();
+                self.disk_state.status_message = None;
+                return Task::perform(
+                    async move { list_disk_info(&serial).map_err(|e| e.to_string()) },
+                    Message::DeviceDiskInfoLoaded,
+                );
+            }
+            Message::DeviceLoadDiskInfo => {
+                let serial = self.disk_state.device_serial.clone();
+                if serial.is_empty() {
+                    return Task::none();
+                }
+                self.disk_state.loading = true;
+                self.disk_state.disks.clear();
+                self.disk_state.status_message = None;
+                return Task::perform(
+                    async move { list_disk_info(&serial).map_err(|e| e.to_string()) },
+                    Message::DeviceDiskInfoLoaded,
+                );
+            }
+            Message::DeviceDiskInfoLoaded(result) => {
+                self.disk_state.loading = false;
+                match result {
+                    Ok(disks) => {
+                        self.disk_state.disks = disks;
+                        self.disk_state.status_message = None;
+                    }
+                    Err(err) => {
+                        self.disk_state.disks.clear();
+                        self.disk_state.status_message = Some(err);
+                    }
+                }
+            }
             Message::StartupLoadLaunchers => {
                 return self.load_launchers_task();
             }
@@ -318,6 +376,7 @@ impl App {
             ActivePage::Home => HomePage::view(self.adb_installed, self.keytool_installed),
             ActivePage::Device => DevicePage::view(&self.device_state),
             ActivePage::Prop => PropPage::view(&self.prop_state),
+            ActivePage::Disk => DiskPage::view(&self.disk_state),
             ActivePage::Startup => StartupPage::view(&self.startup_state),
         }
     }
