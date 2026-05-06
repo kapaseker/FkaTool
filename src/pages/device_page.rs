@@ -74,6 +74,7 @@ impl DevicePage {
         let mut cpu_option = IconButtonOption::new(image::ICON_CPU);
         cpu_option.tip(strings::TOOLTIP_RUNTIME_INFO);
         // if state.selected_device.is_some() { cpu_option.on_press(Message::DeviceLoadProps); }
+        if state.selected_device.is_some() { cpu_option.on_press(Message::NavigateToRuntime); }
         let cpu_button = icon_button(cpu_option);
 
         let mut disk_option = IconButtonOption::new(image::ICON_DISK);

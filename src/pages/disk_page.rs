@@ -77,7 +77,7 @@ impl DiskPage {
                         .width(Length::Fill)
                         .height(dimens::DISK_PROGRESS_BAR_HEIGHT),
                 ])
-                .width(Length::FillPortion(2));
+                .width(Length::FillPortion(1));
 
                 let data_row = row![
                     text(&disk.filesystem)

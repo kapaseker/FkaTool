@@ -8,11 +8,13 @@ use crate::pages::device_page::DevicePage;
 use crate::pages::disk_page::DiskPage;
 use crate::pages::home_page::HomePage;
 use crate::pages::prop_page::PropPage;
+use crate::pages::runtime_page::RuntimePage;
 use crate::pages::startup_page::StartupPage;
 use crate::resource::strings;
 use crate::platform::{
-    adb_installed, fetch_framework_signature, keytool_installed, list_adb_devices,
-    list_device_props, list_disk_info, DeviceInfo, DeviceProp, DiskInfo, SignatureInfo,
+    adb_installed, fetch_framework_signature, fetch_runtime_info, keytool_installed,
+    list_adb_devices, list_device_props, list_disk_info, DeviceInfo, DeviceProp, DiskInfo,
+    RuntimeInfo, SignatureInfo,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +26,7 @@ pub enum ActivePage {
     Startup,
     Prop,
     Disk,
+    Runtime,
 }
 
 /// 应用根状态，负责持有页面状态与共享资源。
@@ -34,6 +37,7 @@ pub struct App {
     device_state: DeviceState,
     prop_state: PropState,
     disk_state: DiskState,
+    runtime_state: RuntimeState,
     startup_state: StartupState,
     db: Arc<Db>,
 }
@@ -67,6 +71,28 @@ pub struct DiskState {
     pub status_message: Option<String>,
 }
 
+#[derive(Debug)]
+/// 运行时信息页状态。
+pub struct RuntimeState {
+    pub device_serial: String,
+    pub info: Option<RuntimeInfo>,
+    pub loading: bool,
+    pub status_message: Option<String>,
+    pub refresh_interval: f64,
+}
+
+impl Default for RuntimeState {
+    fn default() -> Self {
+        Self {
+            device_serial: String::new(),
+            info: None,
+            loading: false,
+            status_message: None,
+            refresh_interval: 1.0,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 /// 启动页状态，包含启动器列表与编辑表单状态。
 pub struct StartupState {
@@ -94,6 +120,7 @@ impl Default for App {
             device_state: DeviceState::default(),
             prop_state: PropState::default(),
             disk_state: DiskState::default(),
+            runtime_state: RuntimeState::default(),
             startup_state: StartupState::default(),
             db: Arc::new(db),
         }
@@ -360,6 +387,61 @@ impl App {
             Message::StartupLaunchProgram(path) => {
                 let _ = std::process::Command::new(path).spawn();
             }
+            Message::NavigateToRuntime => {
+                let Some(serial) = self
+                    .device_state
+                    .selected_device
+                    .as_ref()
+                    .map(|d| d.serial.clone())
+                else {
+                    return Task::none();
+                };
+                self.active_page = ActivePage::Runtime;
+                self.runtime_state.device_serial = serial.clone();
+                self.runtime_state.info = None;
+                self.runtime_state.loading = true;
+                self.runtime_state.status_message = Some(strings::LOADING_RUNTIME_INFO.to_string());
+
+                if let Ok(Some(val)) = self.db.get_setting("runtime_refresh_interval") {
+                    if let Ok(interval) = val.parse::<f64>() {
+                        self.runtime_state.refresh_interval = interval;
+                    }
+                }
+
+                return Task::perform(
+                    async move { fetch_runtime_info(&serial).map_err(|e| e.to_string()) },
+                    Message::RuntimeInfoLoaded,
+                );
+            }
+            Message::RuntimeRefreshTick => {
+                let serial = self.runtime_state.device_serial.clone();
+                if serial.is_empty() {
+                    return Task::none();
+                }
+                return Task::perform(
+                    async move { fetch_runtime_info(&serial).map_err(|e| e.to_string()) },
+                    Message::RuntimeInfoLoaded,
+                );
+            }
+            Message::RuntimeInfoLoaded(result) => {
+                self.runtime_state.loading = false;
+                match result {
+                    Ok(info) => {
+                        self.runtime_state.info = Some(info);
+                        self.runtime_state.status_message = None;
+                    }
+                    Err(err) => {
+                        self.runtime_state.info = None;
+                        self.runtime_state.status_message = Some(err);
+                    }
+                }
+            }
+            Message::RuntimeIntervalChanged(interval) => {
+                self.runtime_state.refresh_interval = interval;
+                let _ = self
+                    .db
+                    .set_setting("runtime_refresh_interval", &interval.to_string());
+            }
         }
         Task::none()
     }
@@ -377,6 +459,7 @@ impl App {
             ActivePage::Device => DevicePage::view(&self.device_state),
             ActivePage::Prop => PropPage::view(&self.prop_state),
             ActivePage::Disk => DiskPage::view(&self.disk_state),
+            ActivePage::Runtime => RuntimePage::view(&self.runtime_state),
             ActivePage::Startup => StartupPage::view(&self.startup_state),
         }
     }
@@ -389,7 +472,14 @@ impl App {
     /// 出参：
     /// - `iced::Subscription<Message>`: 订阅对象。
     pub fn subscription(&self) -> iced::Subscription<Message> {
-        iced::Subscription::none()
+        match self.active_page {
+            ActivePage::Runtime => {
+                let interval = self.runtime_state.refresh_interval;
+                iced::time::every(std::time::Duration::from_secs_f64(interval))
+                    .map(|_| Message::RuntimeRefreshTick)
+            }
+            _ => iced::Subscription::none(),
+        }
     }
 
     /// 异步加载设备列表，并更新设备页加载状态。
