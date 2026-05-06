@@ -98,3 +98,4 @@ pub const PROCESS_TABLE_HEADER_CPU: &str = "CPU%";
 pub const PROCESS_TABLE_HEADER_MEM: &str = "MEM%";
 pub const PROCESS_TABLE_HEADER_TIME: &str = "TIME";
 pub const PROCESS_TABLE_HEADER_ARGS: &str = "COMMAND";
+pub const PROCESS_SEARCH_PLACEHOLDER: &str = "搜索 PID 或命令...";

@@ -33,4 +33,5 @@ pub enum Message {
     RuntimeRefreshTick,
     RuntimeInfoLoaded(Result<crate::platform::RuntimeInfo, String>),
     RuntimeIntervalChanged(f64),
+    RuntimeSearchChanged(String),
 }

@@ -1,5 +1,7 @@
-use iced::widget::{button, svg, tooltip};
-use iced::{Element, Theme};
+use std::time::Duration;
+
+use iced::widget::{button, container, svg, text, tooltip};
+use iced::{Border, Element, Theme};
 
 use crate::resource::dimens;
 
@@ -58,8 +60,25 @@ pub fn icon_button<'a, Message: Clone + 'a>(option: IconButtonOption<'a, Message
         button.into()
     };
 
-    if let Some(text) = option.tip_text {
-        tooltip(el, text, tooltip::Position::Top).into()
+    if let Some(tip) = option.tip_text {
+        tooltip(
+            el,
+            text(tip).size(dimens::TEXT_SIZE_MINI),
+            tooltip::Position::Top,
+        )
+        .delay(Duration::from_secs(1))
+        .padding(6)
+        .gap(4)
+        .style(|_theme| container::Style {
+            background: Some(iced::Color::from_rgb(0.15, 0.15, 0.15).into()),
+            text_color: Some(iced::Color::WHITE),
+            border: Border {
+                radius: 4.0.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
     } else {
         el
     }

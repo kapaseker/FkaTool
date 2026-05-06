@@ -79,6 +79,7 @@ pub struct RuntimeState {
     pub loading: bool,
     pub status_message: Option<String>,
     pub refresh_interval: f64,
+    pub proc_search_query: String,
 }
 
 impl Default for RuntimeState {
@@ -89,6 +90,7 @@ impl Default for RuntimeState {
             loading: false,
             status_message: None,
             refresh_interval: 1.0,
+            proc_search_query: String::new(),
         }
     }
 }
@@ -401,6 +403,7 @@ impl App {
                 self.runtime_state.info = None;
                 self.runtime_state.loading = true;
                 self.runtime_state.status_message = Some(strings::LOADING_RUNTIME_INFO.to_string());
+                self.runtime_state.proc_search_query.clear();
 
                 if let Ok(Some(val)) = self.db.get_setting("runtime_refresh_interval") {
                     if let Ok(interval) = val.parse::<f64>() {
@@ -441,6 +444,9 @@ impl App {
                 let _ = self
                     .db
                     .set_setting("runtime_refresh_interval", &interval.to_string());
+            }
+            Message::RuntimeSearchChanged(query) => {
+                self.runtime_state.proc_search_query = query;
             }
         }
         Task::none()

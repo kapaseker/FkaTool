@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, progress_bar, row, scrollable, space, stack, text};
+use iced::widget::{button, column, container, progress_bar, row, scrollable, space, stack, text, text_input};
 use iced::{Element, Length, Theme};
 
 use crate::app::RuntimeState;
@@ -26,6 +26,7 @@ impl RuntimePage {
         .align_y(iced::Alignment::Center);
 
         let mut content = column![].spacing(dimens::SPACING_LARGE);
+        let mut search_input: Option<Element<'_, Message>> = None;
 
         if state.loading && state.info.is_none() {
             content = content.push(text(strings::LOADING_RUNTIME_INFO));
@@ -94,6 +95,25 @@ impl RuntimePage {
             }
 
             if !info.processes.is_empty() {
+                let query = state.proc_search_query.to_lowercase();
+                let filtered: Vec<_> = info
+                    .processes
+                    .iter()
+                    .filter(|p| {
+                        query.is_empty()
+                            || p.pid.to_lowercase().contains(&query)
+                            || p.args.to_lowercase().contains(&query)
+                    })
+                    .collect();
+
+                search_input = Some(
+                    text_input(strings::PROCESS_SEARCH_PLACEHOLDER, &state.proc_search_query)
+                        .on_input(Message::RuntimeSearchChanged)
+                        .padding(dimens::PADDING_SMALL)
+                        .width(Length::Fill)
+                        .into(),
+                );
+
                 content = content.push(
                     text(strings::PROCESS_LIST_TITLE).size(dimens::RUNTIME_SECTION_TITLE_SIZE),
                 );
@@ -121,7 +141,7 @@ impl RuntimePage {
                 .spacing(dimens::SPACING_MEDIUM);
                 content = content.push(proc_header);
 
-                for proc in &info.processes {
+                for proc in &filtered {
                     let cpu_val = proc.cpu_percent.clamp(0.0, 100.0);
                     let mem_val = proc.mem_percent.clamp(0.0, 100.0);
 
@@ -171,15 +191,16 @@ impl RuntimePage {
             content = content.push(text(strings::NO_RUNTIME_INFO));
         }
 
-        column![
-            header,
-            scrollable(content).height(Length::Fill),
-        ]
-        .spacing(dimens::SPACING_MEDIUM)
-        .padding(dimens::PADDING_LARGE)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        let mut layout = column![header].spacing(dimens::SPACING_MEDIUM);
+        if let Some(si) = search_input {
+            layout = layout.push(si);
+        }
+        layout
+            .push(scrollable(content).height(Length::Fill))
+            .padding(dimens::PADDING_LARGE)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 }
 

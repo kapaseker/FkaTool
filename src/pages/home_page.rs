@@ -33,7 +33,7 @@ impl HomePage {
 
         column![
             center(column![
-                text(adb_text).size(dimens::TEXT_SIZE_HEAD),
+                text(adb_text).size(dimens::TEXT_SIZE_TITLE),
                 text(keytool_text).size(dimens::TEXT_SIZE_TITLE)
             ]),
             center(
