@@ -25,7 +25,7 @@ impl StartupPage {
                 opt.on_press(Message::NavigateToHome);
                 icon_button(opt)
             },
-            text(strings::STARTUP_PAGE).size(dimens::STARTUP_TITLE_TEXT_SIZE),
+            text(strings::STARTUP_PAGE).size(dimens::TEXT_SIZE_HEAD),
             container(text("")).width(Length::Fill),
             {
                 let mut opt = IconButtonOption::new(image::ICON_ADD);
@@ -43,9 +43,9 @@ impl StartupPage {
             let path = launcher.path.clone();
             let row_content = row![
                 column![
-                    text(&launcher.name).size(dimens::LAUNCHER_TITLE_TEXT_SIZE),
+                    text(&launcher.name).size(dimens::TEXT_SIZE_TITLE),
                     text(&launcher.path)
-                        .size(dimens::LAUNCHER_SUBTITLE_TEXT_SIZE)
+                        .size(dimens::TEXT_SIZE_DEFAULT)
                         .style(text::secondary),
                 ]
                 .width(Length::Fill),
@@ -72,7 +72,7 @@ impl StartupPage {
             } else {
                 strings::ADD_LAUNCHER
             })
-            .size(dimens::SECTION_TITLE_TEXT_SIZE),
+            .size(dimens::TEXT_SIZE_TITLE),
             text_input(strings::LAUNCHER_NAME_PLACEHOLDER, &state.input_name)
                 .on_input(Message::StartupNameInputChanged)
                 .padding(dimens::PADDING_SMALL),

@@ -20,6 +20,7 @@ pub const STARTUP_PAGE: &str = "启动页";
 pub const TOOLTIP_RUNTIME_INFO: &str = "运行时信息";
 pub const TOOLTIP_DISK_INFO: &str = "磁盘信息";
 pub const TOOLTIP_DEVICE_PROPS: &str = "设备属性";
+pub const TOOLTIP_REFRESH: &str = "刷新";
 
 // Device page
 pub const DEVICE_LABEL: &str = "设备";

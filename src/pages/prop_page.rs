@@ -1,4 +1,4 @@
-use iced::widget::{column, row, scrollable, text, text_input};
+use iced::widget::{column, row, scrollable, space, text, text_input};
 use iced::{Element, Length};
 
 use crate::app::PropState;
@@ -11,13 +11,21 @@ pub struct PropPage;
 
 impl PropPage {
     pub fn view(state: &PropState) -> Element<'_, Message> {
+        let mut refresh_option = IconButtonOption::new(image::ICON_REFRESH);
+        refresh_option
+            .tip(strings::TOOLTIP_REFRESH)
+            .on_press(Message::DeviceLoadProps);
+        let refresh_button = icon_button(refresh_option);
+
         let header = row![
             {
                 let mut opt = IconButtonOption::new(image::ICON_BACK);
                 opt.on_press(Message::NavigateToDevice);
                 icon_button(opt)
             },
-            text(strings::DEVICE_PROPS_TITLE).size(dimens::PROPS_TITLE_TEXT_SIZE),
+            text(strings::DEVICE_PROPS_TITLE).size(dimens::TEXT_SIZE_TITLE),
+            space::horizontal(),
+            refresh_button,
         ]
         .spacing(dimens::SPACING_MEDIUM)
         .align_y(iced::Alignment::Center);
@@ -50,10 +58,10 @@ impl PropPage {
                 for prop in &filtered {
                     let prop_row = row![
                         text(&prop.key)
-                            .size(dimens::PROP_KEY_TEXT_SIZE)
+                            .size(dimens::TEXT_SIZE_DEFAULT)
                             .width(Length::FillPortion(2)),
                         text(&prop.value)
-                            .size(dimens::PROP_VALUE_TEXT_SIZE)
+                            .size(dimens::TEXT_SIZE_DEFAULT)
                             .width(Length::FillPortion(3))
                             .style(text::secondary),
                     ]

@@ -53,7 +53,7 @@ impl DevicePage {
         if let Some(signature) = &state.signature {
             body = body.push(container(
                 column![
-                    text(strings::SYSTEM_SIGNATURE_TITLE).size(dimens::SIGNATURE_TITLE_TEXT_SIZE),
+                    text(strings::SYSTEM_SIGNATURE_TITLE).size(dimens::TEXT_SIZE_TITLE),
                     text(format!(
                         "{}: {}",
                         strings::PULL_PATH_LABEL,
@@ -68,7 +68,7 @@ impl DevicePage {
 
         let mut props_option = IconButtonOption::new(image::ICON_PROPS);
         props_option.tip(strings::TOOLTIP_DEVICE_PROPS);
-        if state.selected_device.is_some() { props_option.on_press(Message::DeviceLoadProps); }
+        if state.selected_device.is_some() { props_option.on_press(Message::NavigateToProp); }
         let props_button = icon_button(props_option);
 
         let mut cpu_option = IconButtonOption::new(image::ICON_CPU);

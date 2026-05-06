@@ -1,4 +1,4 @@
-use iced::widget::{column, container, progress_bar, row, scrollable, stack, text};
+use iced::widget::{column, container, progress_bar, row, scrollable, space, stack, text};
 use iced::{Element, Length};
 
 use crate::app::DiskState;
@@ -10,13 +10,21 @@ pub struct DiskPage;
 
 impl DiskPage {
     pub fn view(state: &DiskState) -> Element<'_, Message> {
+        let mut refresh_option = IconButtonOption::new(image::ICON_REFRESH);
+        refresh_option
+            .tip(strings::TOOLTIP_REFRESH)
+            .on_press(Message::DeviceLoadDiskInfo);
+        let refresh_button = icon_button(refresh_option);
+
         let header = row![
             {
                 let mut opt = IconButtonOption::new(image::ICON_BACK);
                 opt.on_press(Message::NavigateToDevice);
                 icon_button(opt)
             },
-            text(strings::DISK_INFO_TITLE).size(dimens::DISK_TITLE_TEXT_SIZE),
+            text(strings::DISK_INFO_TITLE).size(dimens::TEXT_SIZE_TITLE),
+            space::horizontal(),
+            refresh_button,
         ]
         .spacing(dimens::SPACING_MEDIUM)
         .align_y(iced::Alignment::Center);
@@ -32,22 +40,22 @@ impl DiskPage {
         } else {
             let header_row = row![
                 text(strings::DISK_FILESYSTEM)
-                    .size(dimens::DISK_COLUMN_HEADER_SIZE)
+                    .size(dimens::TEXT_SIZE_DEFAULT)
                     .width(Length::FillPortion(3)),
                 text(strings::DISK_SIZE)
-                    .size(dimens::DISK_COLUMN_HEADER_SIZE)
+                    .size(dimens::TEXT_SIZE_DEFAULT)
                     .width(Length::FillPortion(1)),
                 text(strings::DISK_USED)
-                    .size(dimens::DISK_COLUMN_HEADER_SIZE)
+                    .size(dimens::TEXT_SIZE_DEFAULT)
                     .width(Length::FillPortion(1)),
                 text(strings::DISK_AVAILABLE)
-                    .size(dimens::DISK_COLUMN_HEADER_SIZE)
+                    .size(dimens::TEXT_SIZE_DEFAULT)
                     .width(Length::FillPortion(1)),
                 text(strings::DISK_USE_PERCENT)
-                    .size(dimens::DISK_COLUMN_HEADER_SIZE)
+                    .size(dimens::TEXT_SIZE_DEFAULT)
                     .width(Length::FillPortion(2)),
                 text(strings::DISK_MOUNTED_ON)
-                    .size(dimens::DISK_COLUMN_HEADER_SIZE)
+                    .size(dimens::TEXT_SIZE_DEFAULT)
                     .width(Length::FillPortion(2)),
             ]
             .spacing(dimens::SPACING_MEDIUM);
@@ -64,7 +72,7 @@ impl DiskPage {
                     progress_bar(0.0..=100.0, percent)
                         .girth(dimens::DISK_PROGRESS_BAR_HEIGHT),
                     text(&disk.use_percent)
-                        .size(dimens::DISK_CELL_TEXT_SIZE)
+                        .size(dimens::TEXT_SIZE_DEFAULT)
                         .center()
                         .width(Length::Fill)
                         .height(dimens::DISK_PROGRESS_BAR_HEIGHT),
@@ -73,20 +81,20 @@ impl DiskPage {
 
                 let data_row = row![
                     text(&disk.filesystem)
-                        .size(dimens::DISK_CELL_TEXT_SIZE)
+                        .size(dimens::TEXT_SIZE_DEFAULT)
                         .width(Length::FillPortion(3)),
                     text(&disk.size)
-                        .size(dimens::DISK_CELL_TEXT_SIZE)
+                        .size(dimens::TEXT_SIZE_DEFAULT)
                         .width(Length::FillPortion(1)),
                     text(&disk.used)
-                        .size(dimens::DISK_CELL_TEXT_SIZE)
+                        .size(dimens::TEXT_SIZE_DEFAULT)
                         .width(Length::FillPortion(1)),
                     text(&disk.available)
-                        .size(dimens::DISK_CELL_TEXT_SIZE)
+                        .size(dimens::TEXT_SIZE_DEFAULT)
                         .width(Length::FillPortion(1)),
                     usage_cell,
                     text(&disk.mounted_on)
-                        .size(dimens::DISK_CELL_TEXT_SIZE)
+                        .size(dimens::TEXT_SIZE_DEFAULT)
                         .width(Length::FillPortion(2)),
                 ]
                 .spacing(dimens::SPACING_MEDIUM);

@@ -1,13 +1,7 @@
-pub const ADB_TEXT_SIZE: f32 = 24.0;
-pub const TOOL_STATUS_TEXT_SIZE: f32 = 20.0;
-pub const STARTUP_TITLE_TEXT_SIZE: f32 = 24.0;
-pub const LAUNCHER_TITLE_TEXT_SIZE: f32 = 18.0;
-pub const LAUNCHER_SUBTITLE_TEXT_SIZE: f32 = 14.0;
-pub const SECTION_TITLE_TEXT_SIZE: f32 = 20.0;
-pub const SIGNATURE_TITLE_TEXT_SIZE: f32 = 18.0;
-pub const PROPS_TITLE_TEXT_SIZE: f32 = 18.0;
-pub const PROP_KEY_TEXT_SIZE: f32 = 13.0;
-pub const PROP_VALUE_TEXT_SIZE: f32 = 13.0;
+pub const TEXT_SIZE_MINI: f32 = 10.0;
+pub const TEXT_SIZE_DEFAULT: f32 = 14.0;
+pub const TEXT_SIZE_TITLE: f32 = 18.0;
+pub const TEXT_SIZE_HEAD: f32 = 24.0;
 
 pub const ICON_SIZE: f32 = 20.0;
 
@@ -23,7 +17,4 @@ pub const SPACING_MEDIUM: f32 = 8.0;
 pub const SPACING_LARGE: f32 = 12.0;
 pub const SPACING_XL: f32 = 16.0;
 
-pub const DISK_TITLE_TEXT_SIZE: f32 = 18.0;
-pub const DISK_COLUMN_HEADER_SIZE: f32 = 14.0;
-pub const DISK_CELL_TEXT_SIZE: f32 = 13.0;
 pub const DISK_PROGRESS_BAR_HEIGHT: f32 = 20.0;
