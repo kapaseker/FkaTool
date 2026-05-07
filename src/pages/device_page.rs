@@ -1,10 +1,11 @@
-use iced::widget::{button, column, container, pick_list, row, space, text};
+use iced::widget::{button, column, container, pick_list, row, text};
 use iced::{Element, Length};
 
 use crate::app::DeviceState;
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
+use crate::widget::title_bar::title_bar;
 
 pub struct DevicePage;
 
@@ -19,6 +20,15 @@ impl DevicePage {
         .width(Length::FillPortion(2));
 
         let can_refresh = state.selected_device.is_some() && !state.refreshing_signature;
+        let open_settings_button = {
+            let base = button(strings::OPEN_SYSTEM_SETTINGS)
+                .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL]);
+            if state.selected_device.is_some() {
+                base.on_press(Message::DeviceOpenSystemSettings)
+            } else {
+                base
+            }
+        };
         let get_signature_button = {
             let base = button(strings::GET_DEVICE_SIGNATURE)
                 .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL]);
@@ -42,6 +52,7 @@ impl DevicePage {
             ]
             .spacing(dimens::SPACING_MEDIUM)
             .align_y(iced::Alignment::Center),
+            open_settings_button,
             get_signature_button,
         ]
         .spacing(dimens::SPACING_LARGE);
@@ -82,21 +93,12 @@ impl DevicePage {
         if state.selected_device.is_some() { disk_option.on_press(Message::NavigateToDisk); }
         let disk_button = icon_button(disk_option);
 
-        // 顶部按钮栏目
         column![
-            row![
-                {
-                    let mut opt = IconButtonOption::new(image::ICON_BACK);
-                    opt.on_press(Message::NavigateToHome);
-                    icon_button(opt)
-                },
-                space::horizontal(),
-                cpu_button,
-                disk_button,
-                props_button,
-            ]
-            .spacing(dimens::SPACING_SMALL)
-            .align_y(iced::Alignment::Center),
+            title_bar(
+                strings::DEVICE_PAGE,
+                Message::NavigateToHome,
+                [cpu_button, disk_button, props_button],
+            ),
             body.width(Length::Fill).height(Length::Fill),
         ]
         .spacing(dimens::SPACING_LARGE)

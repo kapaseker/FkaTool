@@ -148,6 +148,19 @@ pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
 ///
 /// 出参：
 /// - `Result<Vec<DeviceProp>>`: 成功返回属性列表（仅包含有值的属性），失败返回错误。
+pub fn open_system_settings(serial: &str) -> Result<()> {
+    let output = Command::new("adb")
+        .args(["-s", serial, "shell", "am", "start", "-n", "com.android.settings/.Settings"])
+        .output()
+        .context(strings::ERR_OPEN_SYSTEM_SETTINGS_FAILED)?;
+    if !output.status.success() {
+        let message = strings::ERR_OPEN_SYSTEM_SETTINGS_NON_ZERO
+            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(message);
+    }
+    Ok(())
+}
+
 pub fn list_device_props(serial: &str) -> Result<Vec<DeviceProp>> {
     let output = Command::new("adb")
         .args(["-s", serial, "shell", "getprop"])

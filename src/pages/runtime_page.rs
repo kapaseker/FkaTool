@@ -1,30 +1,27 @@
-use iced::widget::{button, column, container, progress_bar, row, scrollable, space, stack, text};
-use iced::{Element, Length, Theme};
+use iced::widget::{button, column, container, progress_bar, row, scrollable, space, stack, svg, text};
+use iced::{Alignment, Border, Element, Length, Theme};
 
-use crate::app::RuntimeState;
+use crate::app::{RuntimeState, SortColumn, SortDirection};
 use crate::message::Message;
+use crate::resource::dimens::{CLEAR_BTN_PADDING, RUNTIME_HEADER_PADDING};
 use crate::resource::{dimens, image, strings};
-use crate::widget::icon_button::{icon_button, IconButtonOption};
+use crate::widget::gray_button::button_style_gray_bg;
 use crate::widget::search_input::search_input;
+use crate::widget::title_bar::title_bar;
 
 pub struct RuntimePage;
 
 impl RuntimePage {
     pub fn view(state: &RuntimeState) -> Element<'_, Message> {
-        let header = row![
-            {
-                let mut opt = IconButtonOption::new(image::ICON_BACK);
-                opt.on_press(Message::NavigateToDevice);
-                icon_button(opt)
-            },
-            text(strings::RUNTIME_INFO_TITLE).size(dimens::RUNTIME_TITLE_TEXT_SIZE),
-            space::horizontal(),
-            interval_button(0.5, state.refresh_interval),
-            interval_button(1.0, state.refresh_interval),
-            interval_button(3.0, state.refresh_interval),
-        ]
-        .spacing(dimens::SPACING_MEDIUM)
-        .align_y(iced::Alignment::Center);
+        let header = title_bar(
+            strings::RUNTIME_INFO_TITLE,
+            Message::NavigateToDevice,
+            [
+                interval_button(0.5, state.refresh_interval),
+                interval_button(1.0, state.refresh_interval),
+                interval_button(3.0, state.refresh_interval),
+            ],
+        );
 
         let mut content = column![].spacing(dimens::SPACING_LARGE);
         let mut search_el: Option<Element<'_, Message>> = None;
@@ -97,15 +94,6 @@ impl RuntimePage {
 
             if !info.processes.is_empty() {
                 let query = state.proc_search_query.to_lowercase();
-                let filtered: Vec<_> = info
-                    .processes
-                    .iter()
-                    .filter(|p| {
-                        query.is_empty()
-                            || p.pid.to_lowercase().contains(&query)
-                            || p.args.to_lowercase().contains(&query)
-                    })
-                    .collect();
 
                 search_el = Some(search_input(
                     strings::PROCESS_SEARCH_PLACEHOLDER,
@@ -119,27 +107,45 @@ impl RuntimePage {
                 );
 
                 let proc_header = row![
-                    text(strings::PROCESS_TABLE_HEADER_PID)
-                        .size(dimens::RUNTIME_PROC_HEADER_SIZE)
-                        .width(Length::FillPortion(1)),
-                    text(strings::PROCESS_TABLE_HEADER_USER)
-                        .size(dimens::RUNTIME_PROC_HEADER_SIZE)
-                        .width(Length::FillPortion(1)),
-                    text(strings::PROCESS_TABLE_HEADER_CPU)
-                        .size(dimens::RUNTIME_PROC_HEADER_SIZE)
-                        .width(Length::FillPortion(2)),
-                    text(strings::PROCESS_TABLE_HEADER_MEM)
-                        .size(dimens::RUNTIME_PROC_HEADER_SIZE)
-                        .width(Length::FillPortion(2)),
-                    text(strings::PROCESS_TABLE_HEADER_TIME)
-                        .size(dimens::RUNTIME_PROC_HEADER_SIZE)
-                        .width(Length::FillPortion(1)),
-                    text(strings::PROCESS_TABLE_HEADER_ARGS)
-                        .size(dimens::RUNTIME_PROC_HEADER_SIZE)
-                        .width(Length::FillPortion(4)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_PID, SortColumn::Pid, state, Length::FillPortion(1)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_USER, SortColumn::User, state, Length::FillPortion(1)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_CPU, SortColumn::Cpu, state, Length::FillPortion(2)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_MEM, SortColumn::Mem, state, Length::FillPortion(2)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_TIME, SortColumn::Time, state, Length::FillPortion(1)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_ARGS, SortColumn::Args, state, Length::FillPortion(4)),
                 ]
                 .spacing(dimens::SPACING_MEDIUM);
                 content = content.push(proc_header);
+
+                let mut filtered: Vec<_> = info
+                    .processes
+                    .iter()
+                    .filter(|p| {
+                        query.is_empty()
+                            || p.pid.to_lowercase().contains(&query)
+                            || p.args.to_lowercase().contains(&query)
+                    })
+                    .collect();
+
+                filtered.sort_by(|a, b| {
+                    use std::cmp::Ordering;
+                    let ord = match state.sort_column {
+                        SortColumn::Pid => {
+                            let pa = a.pid.parse::<i32>().unwrap_or(0);
+                            let pb = b.pid.parse::<i32>().unwrap_or(0);
+                            pa.cmp(&pb)
+                        }
+                        SortColumn::User => a.user.cmp(&b.user),
+                        SortColumn::Cpu => a.cpu_percent.partial_cmp(&b.cpu_percent).unwrap_or(Ordering::Equal),
+                        SortColumn::Mem => a.mem_percent.partial_cmp(&b.mem_percent).unwrap_or(Ordering::Equal),
+                        SortColumn::Time => a.time.cmp(&b.time),
+                        SortColumn::Args => a.args.cmp(&b.args),
+                    };
+                    match state.sort_direction {
+                        SortDirection::Asc => ord,
+                        SortDirection::Desc => ord.reverse(),
+                    }
+                });
 
                 for proc in &filtered {
                     let cpu_val = proc.cpu_percent.clamp(0.0, 100.0);
@@ -239,4 +245,55 @@ fn interval_button<'a>(value: f64, current: f64) -> Element<'a, Message> {
     } else {
         btn.on_press(Message::RuntimeIntervalChanged(value)).into()
     }
+}
+
+fn sort_header<'a>(
+    label: &'a str,
+    column: SortColumn,
+    state: &'a RuntimeState,
+    width: Length,
+) -> Element<'a, Message> {
+    let is_active = state.sort_column == column;
+
+    let icon: Element<'a, Message> = if is_active {
+        let icon_path = match state.sort_direction {
+            SortDirection::Asc => image::ICON_SORT_UP,
+            SortDirection::Desc => image::ICON_SORT_DOWN,
+        };
+        svg::Svg::from_path(icon_path)
+            .width(dimens::RUNTIME_SORT_ICON_SIZE)
+            .height(dimens::RUNTIME_SORT_ICON_SIZE)
+            .style(|theme: &Theme, _status| svg::Style {
+                color: Some(theme.palette().text),
+            })
+            .into()
+    } else {
+        space().width(dimens::RUNTIME_SORT_ICON_SIZE).height(dimens::RUNTIME_SORT_ICON_SIZE).into()
+    };
+
+    button(
+        row![text(label).size(dimens::RUNTIME_PROC_HEADER_SIZE), icon]
+            .align_y(Alignment::Center)
+            .spacing(2),
+    )
+    .padding(RUNTIME_HEADER_PADDING)
+    .width(width)
+    .style(move |theme: &Theme, status: button::Status| {
+        if is_active {
+            let mut style = button_style_gray_bg(status, CLEAR_BTN_PADDING);
+            style.text_color = theme.palette().text;
+            style
+        } else {
+            button::Style {
+                text_color: theme.palette().text,
+                border: Border {
+                    radius: CLEAR_BTN_PADDING.into(),
+                    ..Border::default()
+                },
+                ..button::Style::default()
+            }
+        }
+    })
+    .on_press(Message::RuntimeSortChanged(column))
+    .into()
 }

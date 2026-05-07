@@ -1,11 +1,12 @@
 use iced::widget::{button, container, space, stack, svg, text_input};
-use iced::{Alignment, Border, Element, Length, Padding, Theme};
+use iced::{Alignment, Element, Length, Padding, Theme};
 
+use crate::resource::colors;
+use crate::resource::dimens::CLEAR_BTN_PADDING;
 use crate::resource::{dimens, image};
+use crate::widget::gray_button::button_style_gray_bg;
 
-const CLEAR_BTN_PADDING: u16 = 4;
-const INPUT_RIGHT_PADDING: u16 =
-    dimens::PADDING_SMALL + dimens::CLEAR_ICON_SIZE as u16 + CLEAR_BTN_PADDING * 2;
+const INPUT_RIGHT_PADDING: u16 = dimens::PADDING_SMALL + dimens::CLEAR_ICON_SIZE as u16 + CLEAR_BTN_PADDING as u16 * 2;
 
 pub fn search_input<'a, Message: Clone + 'a>(
     placeholder: &'a str,
@@ -37,21 +38,7 @@ pub fn search_input<'a, Message: Clone + 'a>(
             .padding(CLEAR_BTN_PADDING)
             .on_press(on_clear)
             .style(|_theme: &Theme, status: button::Status| {
-                let bg_alpha = match status {
-                    button::Status::Hovered => 0.35,
-                    button::Status::Pressed => 0.25,
-                    _ => 0.5,
-                };
-                button::Style {
-                    background: Some(iced::Background::Color(iced::Color::from_rgba(
-                        0.5, 0.5, 0.5, bg_alpha,
-                    ))),
-                    border: Border {
-                        radius: 4.0.into(),
-                        ..Border::default()
-                    },
-                    ..button::Style::default()
-                }
+                button_style_gray_bg(status, CLEAR_BTN_PADDING)
             })
             .into()
     };

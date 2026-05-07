@@ -1,10 +1,11 @@
-use iced::widget::{column, container, progress_bar, row, scrollable, space, stack, text};
+use iced::widget::{column, container, progress_bar, row, scrollable, stack, text};
 use iced::{Element, Length};
 
 use crate::app::DiskState;
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
+use crate::widget::title_bar::title_bar;
 
 pub struct DiskPage;
 
@@ -16,18 +17,11 @@ impl DiskPage {
             .on_press(Message::DeviceLoadDiskInfo);
         let refresh_button = icon_button(refresh_option);
 
-        let header = row![
-            {
-                let mut opt = IconButtonOption::new(image::ICON_BACK);
-                opt.on_press(Message::NavigateToDevice);
-                icon_button(opt)
-            },
-            text(strings::DISK_INFO_TITLE).size(dimens::TEXT_SIZE_TITLE),
-            space::horizontal(),
-            refresh_button,
-        ]
-        .spacing(dimens::SPACING_MEDIUM)
-        .align_y(iced::Alignment::Center);
+        let header = title_bar(
+            strings::DISK_INFO_TITLE,
+            Message::NavigateToDevice,
+            [refresh_button],
+        );
 
         let mut content = column![].spacing(dimens::SPACING_SMALL);
 

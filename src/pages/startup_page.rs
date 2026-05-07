@@ -7,6 +7,7 @@ use crate::app::StartupState;
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
+use crate::widget::title_bar::title_bar;
 
 pub struct StartupPage;
 
@@ -19,22 +20,16 @@ impl StartupPage {
     /// 出参：
     /// - `Element<'_, Message>`: 启动页对应的 UI 节点。
     pub fn view(state: &StartupState) -> Element<'_, Message> {
-        let header = row![
-            {
-                let mut opt = IconButtonOption::new(image::ICON_BACK);
-                opt.on_press(Message::NavigateToHome);
-                icon_button(opt)
-            },
-            text(strings::STARTUP_PAGE).size(dimens::TEXT_SIZE_HEAD),
-            container(text("")).width(Length::Fill),
-            {
-                let mut opt = IconButtonOption::new(image::ICON_ADD);
-                opt.on_press(Message::StartupStartCreate);
-                icon_button(opt)
-            },
-        ]
-        .spacing(dimens::SPACING_XL)
-        .align_y(iced::Alignment::Center);
+        let add_action = {
+            let mut opt = IconButtonOption::new(image::ICON_ADD);
+            opt.on_press(Message::StartupStartCreate);
+            icon_button(opt)
+        };
+        let header = title_bar(
+            strings::STARTUP_PAGE,
+            Message::NavigateToHome,
+            [add_action],
+        );
 
         let mut launchers_column = column![].spacing(dimens::SPACING_LARGE);
 

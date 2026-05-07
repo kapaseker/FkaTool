@@ -5,15 +5,26 @@ pub enum Message {
     NavigateToStartup,
     NavigateToHome,
     NavigateToProp,
+    NavigateToApk,
+    NavigateToDisk,
+    NavigateToRuntime,
+
     NoOp,
+
     DeviceLoadDevices,
     DevicesLoaded(Result<Vec<crate::platform::DeviceInfo>, String>),
     DeviceSelected(crate::platform::DeviceInfo),
     DeviceRefreshSignature,
+    DeviceOpenSystemSettings,
     DeviceSignatureLoaded(Result<crate::platform::SignatureInfo, String>),
     DeviceLoadProps,
     DevicePropsLoaded(Result<Vec<crate::platform::DeviceProp>, String>),
+    DeviceLoadDiskInfo,
+    DeviceDiskInfoLoaded(Result<Vec<crate::platform::DiskInfo>, String>),
+
+    PropSearchClear,
     PropSearchChanged(String),
+
     StartupLoadLaunchers,
     StartupLaunchersLoaded(Result<Vec<crate::db::Launcher>, String>),
     StartupNameInputChanged(String),
@@ -26,17 +37,16 @@ pub enum Message {
     StartupCancelEdit,
     StartupDeleteLauncher(i64),
     StartupLaunchProgram(String),
-    NavigateToDisk,
-    DeviceLoadDiskInfo,
-    DeviceDiskInfoLoaded(Result<Vec<crate::platform::DiskInfo>, String>),
-    NavigateToRuntime,
+
+
     RuntimeRefreshTick,
     RuntimeInfoLoaded(Result<crate::platform::RuntimeInfo, String>),
     RuntimeIntervalChanged(f64),
     RuntimeSearchChanged(String),
-    PropSearchClear,
+    RuntimeSortChanged(crate::app::SortColumn),
     RuntimeSearchClear,
-    NavigateToApk,
+
+    
     ApkPickFile,
     ApkFilePicked(Option<String>),
     ApkSignatureLoaded(Result<(String, String), String>),

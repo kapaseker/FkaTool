@@ -1,4 +1,4 @@
-use iced::widget::{column, row, scrollable, space, text};
+use iced::widget::{column, row, scrollable, text};
 use iced::{Element, Length};
 
 use crate::app::PropState;
@@ -7,6 +7,7 @@ use crate::platform::DeviceProp;
 use crate::resource::{dimens, image, strings};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
 use crate::widget::search_input::search_input;
+use crate::widget::title_bar::title_bar;
 
 pub struct PropPage;
 
@@ -18,18 +19,11 @@ impl PropPage {
             .on_press(Message::DeviceLoadProps);
         let refresh_button = icon_button(refresh_option);
 
-        let header = row![
-            {
-                let mut opt = IconButtonOption::new(image::ICON_BACK);
-                opt.on_press(Message::NavigateToDevice);
-                icon_button(opt)
-            },
-            text(strings::DEVICE_PROPS_TITLE).size(dimens::TEXT_SIZE_TITLE),
-            space::horizontal(),
-            refresh_button,
-        ]
-        .spacing(dimens::SPACING_MEDIUM)
-        .align_y(iced::Alignment::Center);
+        let header = title_bar(
+            strings::DEVICE_PROPS_TITLE,
+            Message::NavigateToDevice,
+            [refresh_button],
+        );
 
         let search_el = search_input(
             strings::PROP_SEARCH_PLACEHOLDER,

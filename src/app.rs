@@ -15,9 +15,74 @@ use crate::resource::strings;
 use crate::platform::{
     adb_installed, apksigner_installed, fetch_framework_signature, fetch_runtime_info,
     get_apk_signature, keytool_installed,
-    list_adb_devices, list_device_props, list_disk_info, DeviceInfo, DeviceProp, DiskInfo,
+    list_adb_devices, list_device_props, list_disk_info, open_system_settings, DeviceInfo, DeviceProp, DiskInfo,
     RuntimeInfo, SignatureInfo,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortColumn {
+    Pid,
+    User,
+    Cpu,
+    Mem,
+    Time,
+    Args,
+}
+
+impl SortColumn {
+    pub fn to_key(&self) -> &'static str {
+        match self {
+            Self::Pid => "pid",
+            Self::User => "user",
+            Self::Cpu => "cpu",
+            Self::Mem => "mem",
+            Self::Time => "time",
+            Self::Args => "args",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Self> {
+        match s {
+            "pid" => Some(Self::Pid),
+            "user" => Some(Self::User),
+            "cpu" => Some(Self::Cpu),
+            "mem" => Some(Self::Mem),
+            "time" => Some(Self::Time),
+            "args" => Some(Self::Args),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDirection {
+    Asc,
+    Desc,
+}
+
+impl SortDirection {
+    pub fn to_key(&self) -> &'static str {
+        match self {
+            Self::Asc => "asc",
+            Self::Desc => "desc",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Self> {
+        match s {
+            "asc" => Some(Self::Asc),
+            "desc" => Some(Self::Desc),
+            _ => None,
+        }
+    }
+
+    pub fn toggle(&self) -> Self {
+        match self {
+            Self::Asc => Self::Desc,
+            Self::Desc => Self::Asc,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 /// 表示当前应用激活的页面。
@@ -85,6 +150,8 @@ pub struct RuntimeState {
     pub status_message: Option<String>,
     pub refresh_interval: f64,
     pub proc_search_query: String,
+    pub sort_column: SortColumn,
+    pub sort_direction: SortDirection,
 }
 
 impl Default for RuntimeState {
@@ -96,6 +163,8 @@ impl Default for RuntimeState {
             status_message: None,
             refresh_interval: 1.0,
             proc_search_query: String::new(),
+            sort_column: SortColumn::Pid,
+            sort_direction: SortDirection::Asc,
         }
     }
 }
@@ -238,6 +307,23 @@ impl App {
                         fetch_framework_signature(&serial).map_err(|err| err.to_string())
                     },
                     Message::DeviceSignatureLoaded,
+                );
+            }
+            Message::DeviceOpenSystemSettings => {
+                let Some(serial) = self
+                    .device_state
+                    .selected_device
+                    .as_ref()
+                    .map(|d| d.serial.clone())
+                else {
+                    self.device_state.status_message =
+                        Some(crate::resource::strings::SELECT_DEVICE_FIRST.to_string());
+                    return Task::none();
+                };
+
+                return Task::perform(
+                    async move { open_system_settings(&serial).map_err(|e| e.to_string()) },
+                    |_| Message::NoOp,
                 );
             }
             Message::DeviceSignatureLoaded(result) => {
@@ -427,6 +513,17 @@ impl App {
                     }
                 }
 
+                if let Ok(Some(val)) = self.db.get_setting("runtime_proc_sort") {
+                    let mut parts = val.splitn(2, ':');
+                    let col = parts.next().unwrap_or("pid");
+                    let dir = parts.next().unwrap_or("asc");
+                    self.runtime_state.sort_column = SortColumn::from_key(col).unwrap_or(SortColumn::Pid);
+                    self.runtime_state.sort_direction = SortDirection::from_key(dir).unwrap_or(SortDirection::Asc);
+                } else {
+                    self.runtime_state.sort_column = SortColumn::Pid;
+                    self.runtime_state.sort_direction = SortDirection::Asc;
+                }
+
                 return Task::perform(
                     async move { fetch_runtime_info(&serial).map_err(|e| e.to_string()) },
                     Message::RuntimeInfoLoaded,
@@ -469,6 +566,16 @@ impl App {
             }
             Message::RuntimeSearchClear => {
                 self.runtime_state.proc_search_query.clear();
+            }
+            Message::RuntimeSortChanged(column) => {
+                if self.runtime_state.sort_column == column {
+                    self.runtime_state.sort_direction = self.runtime_state.sort_direction.toggle();
+                } else {
+                    self.runtime_state.sort_column = column;
+                    self.runtime_state.sort_direction = SortDirection::Asc;
+                }
+                let key = format!("{}:{}", column.to_key(), self.runtime_state.sort_direction.to_key());
+                let _ = self.db.set_setting("runtime_proc_sort", &key);
             }
             Message::NavigateToApk => {
                 self.active_page = ActivePage::Apk;

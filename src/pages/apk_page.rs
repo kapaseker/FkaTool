@@ -1,10 +1,10 @@
-use iced::widget::{button, column, container, row, space, text, text_input};
+use iced::widget::{button, column, container, row, text, text_input};
 use iced::{Element, Length};
 
 use crate::app::ApkState;
 use crate::message::Message;
-use crate::resource::{dimens, image, strings};
-use crate::widget::icon_button::{icon_button, IconButtonOption};
+use crate::resource::{dimens, strings};
+use crate::widget::title_bar::title_bar;
 
 pub struct ApkPage;
 
@@ -38,17 +38,7 @@ impl ApkPage {
         }
 
         column![
-            row![
-                {
-                    let mut opt = IconButtonOption::new(image::ICON_BACK);
-                    opt.on_press(Message::NavigateToHome);
-                    icon_button(opt)
-                },
-                text(strings::APK_PAGE).size(dimens::TEXT_SIZE_HEAD),
-                space::horizontal(),
-            ]
-            .spacing(dimens::SPACING_SMALL)
-            .align_y(iced::Alignment::Center),
+            title_bar(strings::APK_PAGE, Message::NavigateToHome, []),
             body.width(Length::Fill).height(Length::Fill),
         ]
         .spacing(dimens::SPACING_LARGE)
