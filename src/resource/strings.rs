@@ -16,7 +16,7 @@ pub const TOOL_APKSIGNER: &str = "apksigner";
 pub const INSTALLED: &str = " ✓";
 pub const NOT_INSTALLED: &str = " ✗";
 pub const DEVICE_PAGE: &str = "设备";
-pub const STARTUP_PAGE: &str = "启动";
+pub const STARTUP_PAGE: &str = "启动工具";
 pub const APK_PAGE: &str = "APK 校验";
 
 // Device page tooltips
@@ -102,7 +102,7 @@ pub const PROCESS_TABLE_HEADER_USER: &str = "USER";
 pub const PROCESS_TABLE_HEADER_CPU: &str = "CPU%";
 pub const PROCESS_TABLE_HEADER_MEM: &str = "MEM%";
 pub const PROCESS_TABLE_HEADER_TIME: &str = "TIME";
-pub const PROCESS_TABLE_HEADER_ARGS: &str = "COMMAND";
+pub const PROCESS_TABLE_HEADER_ARGS: &str = "ARGS";
 pub const PROCESS_SEARCH_PLACEHOLDER: &str = "搜索 PID 或命令...";
 pub const TOOLTIP_CLEAR_INPUT: &str = "清除输入";
 
