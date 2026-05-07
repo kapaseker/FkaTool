@@ -11,10 +11,12 @@ pub const DELETE: &str = "删除";
 // Home page
 pub const TOOL_ADB: &str = "adb";
 pub const TOOL_KEYTOOL: &str = "keytool";
+pub const TOOL_APKSIGNER: &str = "apksigner";
 pub const INSTALLED: &str = " ✓";
 pub const NOT_INSTALLED: &str = " ✗";
-pub const DEVICE_PAGE: &str = "设备页";
-pub const STARTUP_PAGE: &str = "启动页";
+pub const DEVICE_PAGE: &str = "设备";
+pub const STARTUP_PAGE: &str = "启动";
+pub const APK_PAGE: &str = "APK 校验";
 
 // Device page tooltips
 pub const TOOLTIP_RUNTIME_INFO: &str = "运行时信息";
@@ -99,3 +101,12 @@ pub const PROCESS_TABLE_HEADER_MEM: &str = "MEM%";
 pub const PROCESS_TABLE_HEADER_TIME: &str = "TIME";
 pub const PROCESS_TABLE_HEADER_ARGS: &str = "COMMAND";
 pub const PROCESS_SEARCH_PLACEHOLDER: &str = "搜索 PID 或命令...";
+pub const TOOLTIP_CLEAR_INPUT: &str = "清除输入";
+
+// APK page
+pub const APK_FILE_PLACEHOLDER: &str = "请选择 APK 文件";
+pub const APK_SIGNATURE_TITLE: &str = "APK 签名信息";
+pub const SELECT_APK_FILE: &str = "选择 APK 文件";
+pub const FILE_FILTER_APK: &str = "APK 文件";
+pub const READING_SIGNATURE: &str = "正在读取签名...";
+pub const APK_PATH_LABEL: &str = "APK 路径";

@@ -1,4 +1,4 @@
-use iced::widget::{column, row, scrollable, space, text, text_input};
+use iced::widget::{column, row, scrollable, space, text};
 use iced::{Element, Length};
 
 use crate::app::PropState;
@@ -6,6 +6,7 @@ use crate::message::Message;
 use crate::platform::DeviceProp;
 use crate::resource::{dimens, image, strings};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
+use crate::widget::search_input::search_input;
 
 pub struct PropPage;
 
@@ -30,13 +31,12 @@ impl PropPage {
         .spacing(dimens::SPACING_MEDIUM)
         .align_y(iced::Alignment::Center);
 
-        let search_input = text_input(
+        let search_el = search_input(
             strings::PROP_SEARCH_PLACEHOLDER,
             &state.prop_search_query,
-        )
-        .on_input(Message::PropSearchChanged)
-        .padding(dimens::PADDING_SMALL)
-        .width(Length::Fill);
+            |s| Message::PropSearchChanged(s),
+            Message::PropSearchClear,
+        );
 
         let mut props_content = column![].spacing(dimens::SPACING_SMALL);
 
@@ -73,7 +73,7 @@ impl PropPage {
 
         column![
             header,
-            search_input,
+            search_el,
             scrollable(props_content).height(Length::Fill),
         ]
         .spacing(dimens::SPACING_MEDIUM)

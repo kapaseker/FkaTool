@@ -27,6 +27,17 @@ pub fn keytool_installed() -> bool {
     tool_installed("keytool")
 }
 
+/// 检测本机 `PATH` 中是否可用 `apksigner`。
+///
+/// 入参：
+/// - 无。
+///
+/// 出参：
+/// - `bool`: `true` 表示可用，`false` 表示不可用。
+pub fn apksigner_installed() -> bool {
+    tool_installed("apksigner")
+}
+
 /// 通用命令可用性检测（Windows 下通过 `where`）。
 ///
 /// 入参：
@@ -179,7 +190,7 @@ pub fn list_device_props(serial: &str) -> Result<Vec<DeviceProp>> {
 /// - `Result<SignatureInfo>`: 成功返回签名信息，失败返回拉取或解析错误。
 pub fn fetch_framework_signature(serial: &str) -> Result<SignatureInfo> {
     let apk_path = pull_framework_res(serial)?;
-    let (sha1, sha256) = read_framework_res_cert_fingerprint(&apk_path)?;
+    let (sha1, sha256) = read_apk_fingerprint(&apk_path)?;
     Ok(SignatureInfo {
         sha1,
         sha256,
@@ -223,6 +234,17 @@ fn pull_framework_res(serial: &str) -> Result<PathBuf> {
     Ok(target_path)
 }
 
+/// 公开接口：读取 APK 文件的 SHA1 与 SHA256 签名。
+///
+/// 入参：
+/// - `apk_path`: 目标 APK 文件路径。
+///
+/// 出参：
+/// - `Result<(String, String)>`: 成功返回 `(sha1, sha256)`，失败返回读取或解析错误。
+pub fn get_apk_signature(apk_path: &Path) -> Result<(String, String)> {
+    read_apk_fingerprint(apk_path)
+}
+
 /// 优先使用 apksigner，失败后回退到 keytool 读取签名。
 ///
 /// 入参：
@@ -230,7 +252,7 @@ fn pull_framework_res(serial: &str) -> Result<PathBuf> {
 ///
 /// 出参：
 /// - `Result<(String, String)>`: 成功返回 `(sha1, sha256)`，失败返回读取或解析错误。
-fn read_framework_res_cert_fingerprint(apk_path: &Path) -> Result<(String, String)> {
+fn read_apk_fingerprint(apk_path: &Path) -> Result<(String, String)> {
     let apksigner_output = Command::new("apksigner")
         .args(["verify", "--print-certs", apk_path.to_string_lossy().as_ref()])
         .output();

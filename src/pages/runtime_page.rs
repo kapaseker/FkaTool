@@ -1,10 +1,11 @@
-use iced::widget::{button, column, container, progress_bar, row, scrollable, space, stack, text, text_input};
+use iced::widget::{button, column, container, progress_bar, row, scrollable, space, stack, text};
 use iced::{Element, Length, Theme};
 
 use crate::app::RuntimeState;
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
+use crate::widget::search_input::search_input;
 
 pub struct RuntimePage;
 
@@ -26,7 +27,7 @@ impl RuntimePage {
         .align_y(iced::Alignment::Center);
 
         let mut content = column![].spacing(dimens::SPACING_LARGE);
-        let mut search_input: Option<Element<'_, Message>> = None;
+        let mut search_el: Option<Element<'_, Message>> = None;
 
         if state.loading && state.info.is_none() {
             content = content.push(text(strings::LOADING_RUNTIME_INFO));
@@ -106,13 +107,12 @@ impl RuntimePage {
                     })
                     .collect();
 
-                search_input = Some(
-                    text_input(strings::PROCESS_SEARCH_PLACEHOLDER, &state.proc_search_query)
-                        .on_input(Message::RuntimeSearchChanged)
-                        .padding(dimens::PADDING_SMALL)
-                        .width(Length::Fill)
-                        .into(),
-                );
+                search_el = Some(search_input(
+                    strings::PROCESS_SEARCH_PLACEHOLDER,
+                    &state.proc_search_query,
+                    |s| Message::RuntimeSearchChanged(s),
+                    Message::RuntimeSearchClear,
+                ));
 
                 content = content.push(
                     text(strings::PROCESS_LIST_TITLE).size(dimens::RUNTIME_SECTION_TITLE_SIZE),
@@ -192,7 +192,7 @@ impl RuntimePage {
         }
 
         let mut layout = column![header].spacing(dimens::SPACING_MEDIUM);
-        if let Some(si) = search_input {
+        if let Some(si) = search_el {
             layout = layout.push(si);
         }
         layout

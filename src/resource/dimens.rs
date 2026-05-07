@@ -4,6 +4,7 @@ pub const TEXT_SIZE_TITLE: f32 = 18.0;
 pub const TEXT_SIZE_HEAD: f32 = 24.0;
 
 pub const ICON_SIZE: f32 = 20.0;
+pub const CLEAR_ICON_SIZE: f32 = 16.0;
 
 pub const PADDING_SMALL: u16 = 8;
 pub const PADDING_MEDIUM: u16 = 12;

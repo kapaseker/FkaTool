@@ -10,9 +10,11 @@ use crate::pages::home_page::HomePage;
 use crate::pages::prop_page::PropPage;
 use crate::pages::runtime_page::RuntimePage;
 use crate::pages::startup_page::StartupPage;
+use crate::pages::apk_page::ApkPage;
 use crate::resource::strings;
 use crate::platform::{
-    adb_installed, fetch_framework_signature, fetch_runtime_info, keytool_installed,
+    adb_installed, apksigner_installed, fetch_framework_signature, fetch_runtime_info,
+    get_apk_signature, keytool_installed,
     list_adb_devices, list_device_props, list_disk_info, DeviceInfo, DeviceProp, DiskInfo,
     RuntimeInfo, SignatureInfo,
 };
@@ -27,18 +29,21 @@ pub enum ActivePage {
     Prop,
     Disk,
     Runtime,
+    Apk,
 }
 
 /// 应用根状态，负责持有页面状态与共享资源。
 pub struct App {
     adb_installed: bool,
     keytool_installed: bool,
+    apksigner_installed: bool,
     active_page: ActivePage,
     device_state: DeviceState,
     prop_state: PropState,
     disk_state: DiskState,
     runtime_state: RuntimeState,
     startup_state: StartupState,
+    apk_state: ApkState,
     db: Arc<Db>,
 }
 
@@ -105,6 +110,15 @@ pub struct StartupState {
     pub editor_open: bool,
 }
 
+#[derive(Debug, Default)]
+/// APK 校验页状态。
+pub struct ApkState {
+    pub apk_path: String,
+    pub signature: Option<(String, String)>,
+    pub loading: bool,
+    pub status_message: Option<String>,
+}
+
 impl Default for App {
     /// 初始化应用默认状态，并准备数据库连接。
     ///
@@ -118,12 +132,14 @@ impl Default for App {
         Self {
             adb_installed: adb_installed(),
             keytool_installed: keytool_installed(),
+            apksigner_installed: apksigner_installed(),
             active_page: ActivePage::default(),
             device_state: DeviceState::default(),
             prop_state: PropState::default(),
             disk_state: DiskState::default(),
             runtime_state: RuntimeState::default(),
             startup_state: StartupState::default(),
+            apk_state: ApkState::default(),
             db: Arc::new(db),
         }
     }
@@ -448,6 +464,59 @@ impl App {
             Message::RuntimeSearchChanged(query) => {
                 self.runtime_state.proc_search_query = query;
             }
+            Message::PropSearchClear => {
+                self.prop_state.prop_search_query.clear();
+            }
+            Message::RuntimeSearchClear => {
+                self.runtime_state.proc_search_query.clear();
+            }
+            Message::NavigateToApk => {
+                self.active_page = ActivePage::Apk;
+                self.apk_state.apk_path.clear();
+                self.apk_state.signature = None;
+                self.apk_state.loading = false;
+                self.apk_state.status_message = None;
+            }
+            Message::ApkPickFile => {
+                return Task::perform(
+                    async {
+                        let file = rfd::AsyncFileDialog::new()
+                            .add_filter(strings::FILE_FILTER_APK, &["apk"])
+                            .pick_file()
+                            .await;
+                        file.map(|f| f.path().to_string_lossy().to_string())
+                    },
+                    Message::ApkFilePicked,
+                );
+            }
+            Message::ApkFilePicked(path) => {
+                if let Some(p) = path {
+                    self.apk_state.apk_path = p.clone();
+                    self.apk_state.loading = true;
+                    self.apk_state.signature = None;
+                    self.apk_state.status_message = Some(strings::READING_SIGNATURE.to_string());
+                    return Task::perform(
+                        async move {
+                            let path = std::path::Path::new(&p);
+                            get_apk_signature(path).map_err(|e| e.to_string())
+                        },
+                        Message::ApkSignatureLoaded,
+                    );
+                }
+            }
+            Message::ApkSignatureLoaded(result) => {
+                self.apk_state.loading = false;
+                match result {
+                    Ok(sig) => {
+                        self.apk_state.signature = Some(sig);
+                        self.apk_state.status_message = None;
+                    }
+                    Err(err) => {
+                        self.apk_state.signature = None;
+                        self.apk_state.status_message = Some(err);
+                    }
+                }
+            }
         }
         Task::none()
     }
@@ -461,12 +530,15 @@ impl App {
     /// - `Element<'_, Message>`: 当前页面的 UI 树。
     pub fn view(&self) -> Element<'_, Message> {
         match self.active_page {
-            ActivePage::Home => HomePage::view(self.adb_installed, self.keytool_installed),
+            ActivePage::Home => {
+                HomePage::view(self.adb_installed, self.keytool_installed, self.apksigner_installed)
+            }
             ActivePage::Device => DevicePage::view(&self.device_state),
             ActivePage::Prop => PropPage::view(&self.prop_state),
             ActivePage::Disk => DiskPage::view(&self.disk_state),
             ActivePage::Runtime => RuntimePage::view(&self.runtime_state),
             ActivePage::Startup => StartupPage::view(&self.startup_state),
+            ActivePage::Apk => ApkPage::view(&self.apk_state),
         }
     }
 

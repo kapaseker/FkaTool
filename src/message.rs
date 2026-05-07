@@ -34,4 +34,10 @@ pub enum Message {
     RuntimeInfoLoaded(Result<crate::platform::RuntimeInfo, String>),
     RuntimeIntervalChanged(f64),
     RuntimeSearchChanged(String),
+    PropSearchClear,
+    RuntimeSearchClear,
+    NavigateToApk,
+    ApkPickFile,
+    ApkFilePicked(Option<String>),
+    ApkSignatureLoaded(Result<(String, String), String>),
 }

@@ -24,17 +24,24 @@ impl HomePage {
     /// 入参：
     /// - `adb_installed`: 是否检测到 `adb`。
     /// - `keytool_installed`: 是否检测到 `keytool`。
+    /// - `apksigner_installed`: 是否检测到 `apksigner`。
     ///
     /// 出参：
     /// - `Element<'static, Message>`: 首页对应的 UI 节点。
-    pub fn view(adb_installed: bool, keytool_installed: bool) -> Element<'static, Message> {
+    pub fn view(
+        adb_installed: bool,
+        keytool_installed: bool,
+        apksigner_installed: bool,
+    ) -> Element<'static, Message> {
         let adb_text = tool_status_text(strings::TOOL_ADB, adb_installed);
         let keytool_text = tool_status_text(strings::TOOL_KEYTOOL, keytool_installed);
+        let apksigner_text = tool_status_text(strings::TOOL_APKSIGNER, apksigner_installed);
 
         column![
             center(column![
                 text(adb_text).size(dimens::TEXT_SIZE_TITLE),
-                text(keytool_text).size(dimens::TEXT_SIZE_TITLE)
+                text(keytool_text).size(dimens::TEXT_SIZE_TITLE),
+                text(apksigner_text).size(dimens::TEXT_SIZE_TITLE)
             ]),
             center(
                 row![
@@ -50,6 +57,12 @@ impl HomePage {
                             dimens::BUTTON_PADDING_HORIZONTAL
                         ])
                         .on_press(Message::NavigateToStartup),
+                    button(strings::APK_PAGE)
+                        .padding([
+                            dimens::BUTTON_PADDING_VERTICAL,
+                            dimens::BUTTON_PADDING_HORIZONTAL
+                        ])
+                        .on_press(Message::NavigateToApk),
                 ]
                 .spacing(dimens::SPACING_XL)
             ),  
