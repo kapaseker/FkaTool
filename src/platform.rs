@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -570,4 +571,40 @@ fn parse_process_line(line: &str) -> Option<ProcessInfo> {
         time,
         args,
     })
+}
+
+pub fn fetch_package_list(serial: &str) -> Result<HashSet<String>> {
+    let output = Command::new("adb")
+        .args(["-s", serial, "shell", "pm", "list", "packages"])
+        .output()
+        .context(strings::ERR_RUN_PM_LIST_FAILED)?;
+    if !output.status.success() {
+        let message = strings::ERR_PM_LIST_NON_ZERO
+            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(message);
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let packages = stdout
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            trimmed.strip_prefix("package:").map(|s| s.to_string())
+        })
+        .collect();
+
+    Ok(packages)
+}
+
+pub fn kill_process(serial: &str, package_name: &str) -> Result<()> {
+    let output = Command::new("adb")
+        .args(["-s", serial, "shell", "am", "force-stop", package_name])
+        .output()
+        .context(strings::ERR_RUN_AM_FORCE_STOP_FAILED)?;
+    if !output.status.success() {
+        let message = strings::ERR_AM_FORCE_STOP_NON_ZERO
+            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(message);
+    }
+    Ok(())
 }

@@ -1,12 +1,12 @@
-use iced::widget::{button, column, container, progress_bar, row, scrollable, space, stack, svg, text};
-use iced::{Alignment, Border, Element, Length, Theme};
+use iced::widget::{button, column, container, progress_bar, row, scrollable, stack, svg, text};
+use iced::{Border, Element, Length, Theme};
 
-use crate::app::{RuntimeState, SortColumn, SortDirection};
+use crate::app::{RuntimeState, SortColumn};
 use crate::message::Message;
-use crate::resource::dimens::{CLEAR_BTN_PADDING, RUNTIME_HEADER_PADDING};
 use crate::resource::{dimens, image, strings};
-use crate::widget::gray_button::button_style_gray_bg;
+use crate::util::sort::SortDirection;
 use crate::widget::search_input::search_input;
+use crate::widget::sort_header::sort_header;
 use crate::widget::title_bar::title_bar;
 
 pub struct RuntimePage;
@@ -106,13 +106,21 @@ impl RuntimePage {
                     text(strings::PROCESS_LIST_TITLE).size(dimens::RUNTIME_SECTION_TITLE_SIZE),
                 );
 
+                if let Some(result) = &state.kill_result {
+                    let msg = match result {
+                        Ok(pkg) => strings::KILL_PROCESS_SUCCESS.replace("{}", pkg),
+                        Err(err) => strings::KILL_PROCESS_FAILED.replace("{}", err),
+                    };
+                    content = content.push(text(msg).size(dimens::RUNTIME_DETAIL_TEXT_SIZE));
+                }
+
                 let proc_header = row![
-                    sort_header(strings::PROCESS_TABLE_HEADER_PID, SortColumn::Pid, state, Length::FillPortion(1)),
-                    sort_header(strings::PROCESS_TABLE_HEADER_USER, SortColumn::User, state, Length::FillPortion(1)),
-                    sort_header(strings::PROCESS_TABLE_HEADER_CPU, SortColumn::Cpu, state, Length::FillPortion(2)),
-                    sort_header(strings::PROCESS_TABLE_HEADER_MEM, SortColumn::Mem, state, Length::FillPortion(2)),
-                    sort_header(strings::PROCESS_TABLE_HEADER_TIME, SortColumn::Time, state, Length::FillPortion(1)),
-                    sort_header(strings::PROCESS_TABLE_HEADER_ARGS, SortColumn::Args, state, Length::FillPortion(4)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_PID, state.sort_column == SortColumn::Pid, state.sort_direction, Length::FillPortion(1), Message::RuntimeSortChanged(SortColumn::Pid)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_USER, state.sort_column == SortColumn::User, state.sort_direction, Length::FillPortion(1), Message::RuntimeSortChanged(SortColumn::User)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_CPU, state.sort_column == SortColumn::Cpu, state.sort_direction, Length::FillPortion(2), Message::RuntimeSortChanged(SortColumn::Cpu)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_MEM, state.sort_column == SortColumn::Mem, state.sort_direction, Length::FillPortion(2), Message::RuntimeSortChanged(SortColumn::Mem)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_TIME, state.sort_column == SortColumn::Time, state.sort_direction, Length::FillPortion(1), Message::RuntimeSortChanged(SortColumn::Time)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_ARGS, state.sort_column == SortColumn::Args, state.sort_direction, Length::FillPortion(4), Message::RuntimeSortChanged(SortColumn::Args)),
                 ]
                 .spacing(dimens::SPACING_MEDIUM);
                 content = content.push(proc_header);
@@ -173,6 +181,39 @@ impl RuntimePage {
                     ])
                     .width(Length::FillPortion(2));
 
+                    let can_kill = !state.packages_loading && state.packages.contains(&proc.args);
+
+                    let args_cell: Element<'_, Message> = if can_kill {
+                        let kill_icon = svg::Svg::from_path(image::ICON_CLOSE)
+                            .width(dimens::KILL_ICON_SIZE)
+                            .height(dimens::KILL_ICON_SIZE)
+                            .style(|theme: &Theme, _status| svg::Style {
+                                color: Some(theme.palette().text),
+                            });
+                        let kill_btn: Element<'_, Message> = button(kill_icon)
+                            .padding(2)
+                            .on_press(Message::RuntimeKillProcess(proc.args.clone()))
+                            .style(|_theme: &Theme, _status| button::Style {
+                                background: Some(iced::Background::Color(iced::Color::TRANSPARENT)),
+                                border: Border::default(),
+                                ..button::Style::default()
+                            })
+                            .into();
+                        row![
+                            text(&proc.args)
+                                .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE),
+                            kill_btn,
+                        ]
+                        .spacing(2)
+                        .width(Length::FillPortion(4))
+                        .into()
+                    } else {
+                        text(&proc.args)
+                            .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE)
+                            .width(Length::FillPortion(4))
+                            .into()
+                    };
+
                     let proc_row = row![
                         text(&proc.pid)
                             .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE)
@@ -185,9 +226,7 @@ impl RuntimePage {
                         text(&proc.time)
                             .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE)
                             .width(Length::FillPortion(1)),
-                        text(&proc.args)
-                            .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE)
-                            .width(Length::FillPortion(4)),
+                        args_cell,
                     ]
                     .spacing(dimens::SPACING_MEDIUM);
                     content = content.push(proc_row);
@@ -245,55 +284,4 @@ fn interval_button<'a>(value: f64, current: f64) -> Element<'a, Message> {
     } else {
         btn.on_press(Message::RuntimeIntervalChanged(value)).into()
     }
-}
-
-fn sort_header<'a>(
-    label: &'a str,
-    column: SortColumn,
-    state: &'a RuntimeState,
-    width: Length,
-) -> Element<'a, Message> {
-    let is_active = state.sort_column == column;
-
-    let icon: Element<'a, Message> = if is_active {
-        let icon_path = match state.sort_direction {
-            SortDirection::Asc => image::ICON_SORT_UP,
-            SortDirection::Desc => image::ICON_SORT_DOWN,
-        };
-        svg::Svg::from_path(icon_path)
-            .width(dimens::RUNTIME_SORT_ICON_SIZE)
-            .height(dimens::RUNTIME_SORT_ICON_SIZE)
-            .style(|theme: &Theme, _status| svg::Style {
-                color: Some(theme.palette().text),
-            })
-            .into()
-    } else {
-        space().width(dimens::RUNTIME_SORT_ICON_SIZE).height(dimens::RUNTIME_SORT_ICON_SIZE).into()
-    };
-
-    button(
-        row![text(label).size(dimens::RUNTIME_PROC_HEADER_SIZE), icon]
-            .align_y(Alignment::Center)
-            .spacing(2),
-    )
-    .padding(RUNTIME_HEADER_PADDING)
-    .width(width)
-    .style(move |theme: &Theme, status: button::Status| {
-        if is_active {
-            let mut style = button_style_gray_bg(status, CLEAR_BTN_PADDING);
-            style.text_color = theme.palette().text;
-            style
-        } else {
-            button::Style {
-                text_color: theme.palette().text,
-                border: Border {
-                    radius: CLEAR_BTN_PADDING.into(),
-                    ..Border::default()
-                },
-                ..button::Style::default()
-            }
-        }
-    })
-    .on_press(Message::RuntimeSortChanged(column))
-    .into()
 }

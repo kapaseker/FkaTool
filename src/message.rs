@@ -45,9 +45,13 @@ pub enum Message {
     RuntimeSearchChanged(String),
     RuntimeSortChanged(crate::app::SortColumn),
     RuntimeSearchClear,
+    RuntimePackagesLoaded(Result<std::collections::HashSet<String>, String>),
+    RuntimeKillProcess(String),
+    RuntimeKillResult(Result<String, String>),
 
     
     ApkPickFile,
     ApkFilePicked(Option<String>),
     ApkSignatureLoaded(Result<(String, String), String>),
+    DiskSortChanged(crate::app::DiskSortColumn),
 }

@@ -1,7 +1,6 @@
 use iced::widget::{button, container, space, stack, svg, text_input};
 use iced::{Alignment, Element, Length, Padding, Theme};
 
-use crate::resource::colors;
 use crate::resource::dimens::CLEAR_BTN_PADDING;
 use crate::resource::{dimens, image};
 use crate::widget::gray_button::button_style_gray_bg;

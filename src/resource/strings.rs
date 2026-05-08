@@ -105,6 +105,13 @@ pub const PROCESS_TABLE_HEADER_TIME: &str = "TIME";
 pub const PROCESS_TABLE_HEADER_ARGS: &str = "ARGS";
 pub const PROCESS_SEARCH_PLACEHOLDER: &str = "搜索 PID 或命令...";
 pub const TOOLTIP_CLEAR_INPUT: &str = "清除输入";
+pub const ERR_RUN_PM_LIST_FAILED: &str = "执行 `pm list packages` 失败";
+pub const ERR_PM_LIST_NON_ZERO: &str = "`pm list packages` 返回失败：{}";
+pub const ERR_RUN_AM_FORCE_STOP_FAILED: &str = "执行 `am force-stop` 失败";
+pub const ERR_AM_FORCE_STOP_NON_ZERO: &str = "`am force-stop` 返回失败：{}";
+pub const KILL_PROCESS_SUCCESS: &str = "已停止进程：{}";
+pub const TOOLTIP_KILL_PROCESS: &str = "停止进程";
+pub const KILL_PROCESS_FAILED: &str = "停止进程失败：{}";
 
 // APK page
 pub const APK_FILE_PLACEHOLDER: &str = "请选择 APK 文件";

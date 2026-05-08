@@ -1,23 +1,25 @@
 use iced::Element;
 use iced::Task;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::db::Db;
 use crate::message::Message;
+use crate::pages::apk_page::ApkPage;
 use crate::pages::device_page::DevicePage;
 use crate::pages::disk_page::DiskPage;
 use crate::pages::home_page::HomePage;
 use crate::pages::prop_page::PropPage;
 use crate::pages::runtime_page::RuntimePage;
 use crate::pages::startup_page::StartupPage;
-use crate::pages::apk_page::ApkPage;
-use crate::resource::strings;
 use crate::platform::{
-    adb_installed, apksigner_installed, fetch_framework_signature, fetch_runtime_info,
-    get_apk_signature, keytool_installed,
+    adb_installed, apksigner_installed, fetch_framework_signature, fetch_package_list,
+    fetch_runtime_info, get_apk_signature, kill_process, keytool_installed,
     list_adb_devices, list_device_props, list_disk_info, open_system_settings, DeviceInfo, DeviceProp, DiskInfo,
     RuntimeInfo, SignatureInfo,
 };
+use crate::resource::strings;
+use crate::util::sort::SortDirection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortColumn {
@@ -54,32 +56,38 @@ impl SortColumn {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SortDirection {
-    Asc,
-    Desc,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiskSortColumn {
+    #[default]
+    Filesystem,
+    Size,
+    Used,
+    Available,
+    UsePercent,
+    MountedOn,
 }
 
-impl SortDirection {
+impl DiskSortColumn {
     pub fn to_key(&self) -> &'static str {
         match self {
-            Self::Asc => "asc",
-            Self::Desc => "desc",
+            Self::Filesystem => "filesystem",
+            Self::Size => "size",
+            Self::Used => "used",
+            Self::Available => "available",
+            Self::UsePercent => "use_percent",
+            Self::MountedOn => "mounted_on",
         }
     }
 
     pub fn from_key(s: &str) -> Option<Self> {
         match s {
-            "asc" => Some(Self::Asc),
-            "desc" => Some(Self::Desc),
+            "filesystem" => Some(Self::Filesystem),
+            "size" => Some(Self::Size),
+            "used" => Some(Self::Used),
+            "available" => Some(Self::Available),
+            "use_percent" => Some(Self::UsePercent),
+            "mounted_on" => Some(Self::MountedOn),
             _ => None,
-        }
-    }
-
-    pub fn toggle(&self) -> Self {
-        match self {
-            Self::Asc => Self::Desc,
-            Self::Desc => Self::Asc,
         }
     }
 }
@@ -139,6 +147,8 @@ pub struct DiskState {
     pub disks: Vec<DiskInfo>,
     pub loading: bool,
     pub status_message: Option<String>,
+    pub sort_column: DiskSortColumn,
+    pub sort_direction: SortDirection,
 }
 
 #[derive(Debug)]
@@ -152,6 +162,9 @@ pub struct RuntimeState {
     pub proc_search_query: String,
     pub sort_column: SortColumn,
     pub sort_direction: SortDirection,
+    pub packages: HashSet<String>,
+    pub packages_loading: bool,
+    pub kill_result: Option<Result<String, String>>,
 }
 
 impl Default for RuntimeState {
@@ -165,6 +178,9 @@ impl Default for RuntimeState {
             proc_search_query: String::new(),
             sort_column: SortColumn::Pid,
             sort_direction: SortDirection::Asc,
+            packages: HashSet::new(),
+            packages_loading: false,
+            kill_result: None,
         }
     }
 }
@@ -381,6 +397,18 @@ impl App {
                 self.disk_state.loading = true;
                 self.disk_state.disks.clear();
                 self.disk_state.status_message = None;
+
+                if let Ok(Some(val)) = self.db.get_setting("disk_sort") {
+                    let mut parts = val.splitn(2, ':');
+                    let col = parts.next().unwrap_or("filesystem");
+                    let dir = parts.next().unwrap_or("asc");
+                    self.disk_state.sort_column = DiskSortColumn::from_key(col).unwrap_or(DiskSortColumn::Filesystem);
+                    self.disk_state.sort_direction = SortDirection::from_key(dir).unwrap_or(SortDirection::Asc);
+                } else {
+                    self.disk_state.sort_column = DiskSortColumn::Filesystem;
+                    self.disk_state.sort_direction = SortDirection::Asc;
+                }
+
                 return Task::perform(
                     async move { list_disk_info(&serial).map_err(|e| e.to_string()) },
                     Message::DeviceDiskInfoLoaded,
@@ -506,6 +534,9 @@ impl App {
                 self.runtime_state.loading = true;
                 self.runtime_state.status_message = Some(strings::LOADING_RUNTIME_INFO.to_string());
                 self.runtime_state.proc_search_query.clear();
+                self.runtime_state.packages.clear();
+                self.runtime_state.packages_loading = true;
+                self.runtime_state.kill_result = None;
 
                 if let Ok(Some(val)) = self.db.get_setting("runtime_refresh_interval") {
                     if let Ok(interval) = val.parse::<f64>() {
@@ -524,10 +555,17 @@ impl App {
                     self.runtime_state.sort_direction = SortDirection::Asc;
                 }
 
-                return Task::perform(
-                    async move { fetch_runtime_info(&serial).map_err(|e| e.to_string()) },
-                    Message::RuntimeInfoLoaded,
-                );
+                let serial_clone = serial.clone();
+                return Task::batch(vec![
+                    Task::perform(
+                        async move { fetch_runtime_info(&serial).map_err(|e| e.to_string()) },
+                        Message::RuntimeInfoLoaded,
+                    ),
+                    Task::perform(
+                        async move { fetch_package_list(&serial_clone).map_err(|e| e.to_string()) },
+                        Message::RuntimePackagesLoaded,
+                    ),
+                ]);
             }
             Message::RuntimeRefreshTick => {
                 let serial = self.runtime_state.device_serial.clone();
@@ -576,6 +614,44 @@ impl App {
                 }
                 let key = format!("{}:{}", column.to_key(), self.runtime_state.sort_direction.to_key());
                 let _ = self.db.set_setting("runtime_proc_sort", &key);
+            }
+            Message::RuntimePackagesLoaded(result) => {
+                self.runtime_state.packages_loading = false;
+                match result {
+                    Ok(packages) => {
+                        self.runtime_state.packages = packages;
+                    }
+                    Err(_) => {
+                        self.runtime_state.packages.clear();
+                    }
+                }
+            }
+            Message::RuntimeKillProcess(package_name) => {
+                let serial = self.runtime_state.device_serial.clone();
+                if serial.is_empty() {
+                    return Task::none();
+                }
+                return Task::perform(
+                    async move {
+                        kill_process(&serial, &package_name)
+                            .map(|_| package_name)
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::RuntimeKillResult,
+                );
+            }
+            Message::RuntimeKillResult(result) => {
+                self.runtime_state.kill_result = Some(result);
+            }
+            Message::DiskSortChanged(column) => {
+                if self.disk_state.sort_column == column {
+                    self.disk_state.sort_direction = self.disk_state.sort_direction.toggle();
+                } else {
+                    self.disk_state.sort_column = column;
+                    self.disk_state.sort_direction = SortDirection::Asc;
+                }
+                let key = format!("{}:{}", column.to_key(), self.disk_state.sort_direction.to_key());
+                let _ = self.db.set_setting("disk_sort", &key);
             }
             Message::NavigateToApk => {
                 self.active_page = ActivePage::Apk;
