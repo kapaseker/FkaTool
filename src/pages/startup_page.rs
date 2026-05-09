@@ -1,14 +1,14 @@
-use iced::widget::{
-    button, column, container, opaque, row, scrollable, space, stack, text, text_input,
-};
-use iced::{Color, Element, Length, Theme};
+use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::{Element, Length};
 
 use crate::app::StartupState;
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
+use crate::widget::overlay_sheet::overlay_sheet;
 use crate::widget::title_bar::title_bar;
 
+/// 启动器管理页，支持可执行程序的增删改与快速启动。
 pub struct StartupPage;
 
 impl StartupPage {
@@ -107,30 +107,6 @@ impl StartupPage {
             return main_column.into();
         }
 
-        // 编辑态：半透明遮罩挡住下层列表交互（点击遮罩不关闭，仅拦截穿透）；底部表单仍可操作。
-        let backdrop = container(
-            opaque(
-                container(space::vertical())
-                    .width(Length::Fill)
-                    .style(|_theme: &Theme| container::Style {
-                        background: Some(Color::from_rgba(0., 0., 0., 0.45).into()),
-                        ..container::Style::default()
-                    }),
-            ),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill);
-
-        let sheet = column![
-            backdrop,
-            container(form).style(container::bordered_box),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill);
-
-        stack![main_column, sheet]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        overlay_sheet(main_column, form)
     }
 }

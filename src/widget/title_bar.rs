@@ -4,6 +4,15 @@ use iced::Element;
 use crate::resource::{dimens, image};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
 
+/// 构建通用标题栏，包含返回按钮、标题文本与右侧操作按钮组。
+///
+/// 入参：
+/// - `title`: 标题文本。
+/// - `on_back`: 点击返回按钮时发送的消息。
+/// - `actions`: 右侧操作按钮元素集合。
+///
+/// 出参：
+/// - `Element<'a, Message>`: 标题栏元素。
 pub fn title_bar<'a, Message: Clone + 'a>(
     title: &'a str,
     on_back: Message,

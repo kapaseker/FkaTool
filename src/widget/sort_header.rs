@@ -5,6 +5,17 @@ use crate::resource::dimens;
 use crate::util::sort::SortDirection;
 use crate::widget::gray_button::button_style_gray_bg;
 
+/// 构建可点击的排序表头，点击后发送排序消息，当前列显示升序/降序图标。
+///
+/// 入参：
+/// - `label`: 表头文本。
+/// - `is_active`: 是否为当前排序列。
+/// - `direction`: 当前排序方向。
+/// - `width`: 列宽。
+/// - `on_sort`: 点击时发送的消息。
+///
+/// 出参：
+/// - `Element<'a, M>`: 排序表头按钮元素。
 pub fn sort_header<'a, M: Clone + 'a>(
     label: &'a str,
     is_active: bool,

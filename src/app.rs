@@ -13,7 +13,7 @@ use crate::pages::prop_page::PropPage;
 use crate::pages::runtime_page::RuntimePage;
 use crate::pages::startup_page::StartupPage;
 use crate::platform::{
-    adb_installed, apksigner_installed, fetch_framework_signature, fetch_package_list,
+    adb_installed, apksigner_installed, connect_adb_wifi, fetch_framework_signature, fetch_package_list,
     fetch_runtime_info, get_apk_signature, kill_process, keytool_installed,
     list_adb_devices, list_device_props, list_disk_info, open_system_settings, DeviceInfo, DeviceProp, DiskInfo,
     RuntimeInfo, SignatureInfo,
@@ -79,6 +79,7 @@ impl DiskSortColumn {
         }
     }
 
+    /// 从持久化存储的键名还原磁盘排序列枚举。
     pub fn from_key(s: &str) -> Option<Self> {
         match s {
             "filesystem" => Some(Self::Filesystem),
@@ -120,7 +121,7 @@ pub struct App {
     db: Arc<Db>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 /// 设备页状态，包含设备列表、选中项与签名查询状态。
 pub struct DeviceState {
     pub devices: Vec<DeviceInfo>,
@@ -129,6 +130,31 @@ pub struct DeviceState {
     pub refreshing_signature: bool,
     pub signature: Option<SignatureInfo>,
     pub status_message: Option<String>,
+    pub wifi_dialog_open: bool,
+    pub wifi_ip_input: String,
+    pub wifi_connecting: bool,
+    pub wifi_error: Option<String>,
+    pub pending_wifi_addr: Option<String>,
+    pub wifi_history: Vec<String>,
+}
+
+impl Default for DeviceState {
+    fn default() -> Self {
+        Self {
+            devices: Vec::new(),
+            selected_device: None,
+            loading_devices: false,
+            refreshing_signature: false,
+            signature: None,
+            status_message: None,
+            wifi_dialog_open: false,
+            wifi_ip_input: String::new(),
+            wifi_connecting: false,
+            wifi_error: None,
+            pending_wifi_addr: None,
+            wifi_history: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -279,8 +305,21 @@ impl App {
                 match result {
                     Ok(devices) => {
                         self.device_state.devices = devices;
-                        self.device_state.selected_device =
-                            self.device_state.devices.first().cloned();
+                        if let Some(addr) = self.device_state.pending_wifi_addr.take() {
+                            self.device_state.selected_device = self
+                                .device_state
+                                .devices
+                                .iter()
+                                .find(|d| d.serial.starts_with(&addr))
+                                .cloned();
+                            if self.device_state.selected_device.is_none() {
+                                self.device_state.selected_device =
+                                    self.device_state.devices.first().cloned();
+                            }
+                        } else {
+                            self.device_state.selected_device =
+                                self.device_state.devices.first().cloned();
+                        }
                         self.device_state.signature = None;
                         self.device_state.status_message = if self.device_state.devices.is_empty() {
                             Some(crate::resource::strings::NO_CONNECTED_DEVICE.to_string())
@@ -437,6 +476,58 @@ impl App {
                     Err(err) => {
                         self.disk_state.disks.clear();
                         self.disk_state.status_message = Some(err);
+                    }
+                }
+            }
+            Message::DeviceWifiDialogOpen => {
+                self.device_state.wifi_history = self.db.get_wifi_addresses().unwrap_or_default();
+                self.device_state.wifi_dialog_open = true;
+                self.device_state.wifi_ip_input.clear();
+                self.device_state.wifi_error = None;
+                self.device_state.wifi_connecting = false;
+            }
+            Message::DeviceWifiDialogClose => {
+                self.device_state.wifi_dialog_open = false;
+                self.device_state.wifi_error = None;
+                self.device_state.wifi_connecting = false;
+            }
+            Message::DeviceWifiIpChanged(ip) => {
+                self.device_state.wifi_ip_input = ip;
+            }
+            Message::DeviceWifiSelected(addr) => {
+                self.device_state.wifi_ip_input = addr.clone();
+                self.device_state.wifi_connecting = true;
+                self.device_state.wifi_error = None;
+                return Task::perform(
+                    async move { connect_adb_wifi(&addr).map_err(|e| e.to_string()) },
+                    Message::DeviceWifiConnected,
+                );
+            }
+            Message::DeviceWifiConnect => {
+                let ip = self.device_state.wifi_ip_input.trim().to_string();
+                if ip.is_empty() {
+                    self.device_state.wifi_error = Some(strings::ERR_WIFI_IP_EMPTY.to_string());
+                    return Task::none();
+                }
+                self.device_state.wifi_connecting = true;
+                self.device_state.wifi_error = None;
+                return Task::perform(
+                    async move { connect_adb_wifi(&ip).map_err(|e| e.to_string()) },
+                    Message::DeviceWifiConnected,
+                );
+            }
+            Message::DeviceWifiConnected(result) => {
+                self.device_state.wifi_connecting = false;
+                match result {
+                    Ok(addr) => {
+                        let _ = self.db.save_wifi_address(&addr);
+                        self.device_state.wifi_dialog_open = false;
+                        self.device_state.wifi_error = None;
+                        self.device_state.pending_wifi_addr = Some(addr);
+                        return self.load_devices_task();
+                    }
+                    Err(err) => {
+                        self.device_state.wifi_error = Some(err);
                     }
                 }
             }

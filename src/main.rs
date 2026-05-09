@@ -1,6 +1,13 @@
 use fka_tool::app::App;
 use fka_tool::resource::{image, strings};
 
+/// 从资源目录加载应用图标并设置到窗口配置中。
+///
+/// 入参：
+/// - `settings`: 待修改的窗口配置。
+///
+/// 出参：
+/// - 无（直接修改 `settings.icon`）。
 fn setup_window_icon(settings: &mut iced::window::Settings) {
     if let Ok(icon) = iced::window::icon::from_file(image::APP_ICON_APP) {
         settings.icon = Some(icon);

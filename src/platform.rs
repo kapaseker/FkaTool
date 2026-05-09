@@ -142,13 +142,13 @@ pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
     Ok(devices)
 }
 
-/// 执行 `adb -s <serial> shell getprop` 并解析所有属性。
+/// 通过 ADB 启动设备的系统设置界面。
 ///
 /// 入参：
 /// - `serial`: 设备序列号。
 ///
 /// 出参：
-/// - `Result<Vec<DeviceProp>>`: 成功返回属性列表（仅包含有值的属性），失败返回错误。
+/// - `Result<()>`: 成功返回空值，失败返回执行错误。
 pub fn open_system_settings(serial: &str) -> Result<()> {
     let output = Command::new("adb")
         .args(["-s", serial, "shell", "am", "start", "-n", "com.android.settings/.Settings"])
@@ -162,6 +162,13 @@ pub fn open_system_settings(serial: &str) -> Result<()> {
     Ok(())
 }
 
+/// 执行 `adb -s <serial> shell getprop` 并解析设备属性列表。
+///
+/// 入参：
+/// - `serial`: 设备序列号。
+///
+/// 出参：
+/// - `Result<Vec<DeviceProp>>`: 成功返回属性键值对集合，失败返回命令或解析错误。
 pub fn list_device_props(serial: &str) -> Result<Vec<DeviceProp>> {
     let output = Command::new("adb")
         .args(["-s", serial, "shell", "getprop"])
@@ -345,6 +352,40 @@ fn sanitize_device_dir_name(serial: &str) -> String {
         .collect()
 }
 
+/// 通过 `adb connect` 以无线方式连接设备。
+///
+/// 入参：
+/// - `ip`: 设备 IP 地址（可带端口号，不带则默认 5555）。
+///
+/// 出参：
+/// - `Result<String>`: 成功返回完整连接地址（如 `192.168.1.100:5555`），失败返回错误信息。
+pub fn connect_adb_wifi(ip: &str) -> Result<String> {
+    let addr = if ip.contains(':') {
+        ip.to_string()
+    } else {
+        format!("{}:5555", ip)
+    };
+    let output = Command::new("adb")
+        .args(["connect", &addr])
+        .output()
+        .context("执行 adb connect 失败")?;
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if stdout.contains("connected to") {
+        Ok(addr)
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let msg = if stderr.is_empty() { stdout } else { stderr };
+        bail!("{}", msg);
+    }
+}
+
+/// 执行 `adb -s <serial> shell df -h` 并解析磁盘分区信息。
+///
+/// 入参：
+/// - `serial`: 设备序列号。
+///
+/// 出参：
+/// - `Result<Vec<DiskInfo>>`: 成功返回磁盘分区信息集合，失败返回命令或解析错误。
 pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
     let output = Command::new("adb")
         .args(["-s", serial, "shell", "df", "-h"])
@@ -383,6 +424,7 @@ pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
     Ok(disks)
 }
 
+/// 设备运行时信息，包含 CPU 使用率、内存用量及进程列表。
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeInfo {
     pub cpu_user: f32,
@@ -394,6 +436,7 @@ pub struct RuntimeInfo {
     pub processes: Vec<ProcessInfo>,
 }
 
+/// 单条进程信息。
 #[derive(Debug, Clone, Default)]
 pub struct ProcessInfo {
     pub pid: String,
@@ -404,6 +447,13 @@ pub struct ProcessInfo {
     pub args: String,
 }
 
+/// 执行 `adb -s <serial> shell top -b -n 1` 并解析设备运行时信息（CPU、内存、进程）。
+///
+/// 入参：
+/// - `serial`: 设备序列号。
+///
+/// 出参：
+/// - `Result<RuntimeInfo>`: 成功返回运行时信息，失败返回命令或解析错误。
 pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
     let output = Command::new("adb")
         .args(["-s", serial, "shell", "top", "-b", "-n", "1"])
@@ -418,10 +468,10 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    println!("[Runtime] top output (first 20 lines):");
-    for line in stdout.lines().take(20) {
-        println!("[Runtime]   {}", line);
-    }
+    // println!("[Runtime] top output (first 20 lines):");
+    // for line in stdout.lines().take(20) {
+        // println!("[Runtime]   {}", line);
+    // }
 
     let mut info = RuntimeInfo::default();
     let mut cpu_matched = false;
@@ -467,6 +517,14 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
     Ok(info)
 }
 
+/// 从 `top` 输出的 CPU 汇总行中提取 user、system、idle 使用率。
+///
+/// 入参：
+/// - `line`: 包含 `%CPU`、`%user` 等关键字的行。
+/// - `info`: 待填充的运行时信息结构体。
+///
+/// 出参：
+/// - 无（直接修改 `info` 的 CPU 字段）。
 fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) {
     let mut total_cpu = 100.0f32;
     let mut user_raw = 0.0f32;
@@ -496,6 +554,13 @@ fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) {
     }
 }
 
+/// 将带有单位后缀（K/M/G）的内存值统一转换为 KB。
+///
+/// 入参：
+/// - `token`: 带单位的数值字符串（如 `128m`、`2g`）。
+///
+/// 出参：
+/// - `u64`: 转换后的 KB 值。
 fn parse_kb_value(token: &str) -> u64 {
     let trimmed = token.trim();
     let lower = trimmed.to_lowercase();
@@ -513,6 +578,14 @@ fn parse_kb_value(token: &str) -> u64 {
     }
 }
 
+/// 从 `top` 输出的内存汇总行中提取 total、used、free 值。
+///
+/// 入参：
+/// - `line`: 包含 `Mem total` 等关键字的行。
+/// - `info`: 待填充的运行时信息结构体。
+///
+/// 出参：
+/// - 无（直接修改 `info` 的内存字段）。
 fn parse_mem_line(line: &str, info: &mut RuntimeInfo) {
     let mut total = 0u64;
     let mut used = 0u64;
@@ -546,6 +619,13 @@ fn parse_mem_line(line: &str, info: &mut RuntimeInfo) {
     info.mem_free_kb = free;
 }
 
+/// 从 `top` 输出的单条进程行中提取进程信息。
+///
+/// 入参：
+/// - `line`: 包含进程信息的单行文本。
+///
+/// 出参：
+/// - `Option<ProcessInfo>`: 成功返回进程信息，格式不匹配返回 `None`。
 fn parse_process_line(line: &str) -> Option<ProcessInfo> {
     let parts: Vec<&str> = line.split_whitespace().collect();
     if parts.len() < 11 {
@@ -573,6 +653,13 @@ fn parse_process_line(line: &str) -> Option<ProcessInfo> {
     })
 }
 
+/// 执行 `adb -s <serial> shell pm list packages` 并返回已安装包名集合。
+///
+/// 入参：
+/// - `serial`: 设备序列号。
+///
+/// 出参：
+/// - `Result<HashSet<String>>`: 成功返回包名集合，失败返回错误。
 pub fn fetch_package_list(serial: &str) -> Result<HashSet<String>> {
     let output = Command::new("adb")
         .args(["-s", serial, "shell", "pm", "list", "packages"])
@@ -596,6 +683,14 @@ pub fn fetch_package_list(serial: &str) -> Result<HashSet<String>> {
     Ok(packages)
 }
 
+/// 执行 `adb -s <serial> shell am force-stop <package_name>` 强制停止指定应用。
+///
+/// 入参：
+/// - `serial`: 设备序列号。
+/// - `package_name`: 目标应用包名。
+///
+/// 出参：
+/// - `Result<()>`: 成功返回空值，失败返回执行错误。
 pub fn kill_process(serial: &str, package_name: &str) -> Result<()> {
     let output = Command::new("adb")
         .args(["-s", serial, "shell", "am", "force-stop", package_name])

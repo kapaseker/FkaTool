@@ -25,6 +25,7 @@ impl<'a, Message: Clone + 'a> IconButtonOption<'a, Message> {
         }
     }
 
+    /// 设置点击后发送的消息。
     pub fn on_press(&mut self, on_press: Message) -> &mut Self {
         self.on_press = Some(on_press);
         self
@@ -35,6 +36,7 @@ impl<'a, Message: Clone + 'a> IconButtonOption<'a, Message> {
         self
     }
 
+    /// 设置按钮内边距。
     pub fn padding(&mut self, padding: impl Into<iced::Padding>) -> &mut Self {
         self.padding = padding.into();
         self

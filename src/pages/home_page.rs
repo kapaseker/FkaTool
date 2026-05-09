@@ -6,6 +6,14 @@ use crate::message::Message;
 use crate::resource::dimens;
 use crate::resource::strings;
 
+/// 拼接工具名称与安装状态文本。
+///
+/// 入参：
+/// - `tool_name`: 工具显示名称。
+/// - `installed`: 是否已安装。
+///
+/// 出参：
+/// - `String`: 如 `"adb ✓"` 或 `"adb ✗"`。
 fn tool_status_text(tool_name: &str, installed: bool) -> String {
     let status = if installed {
         strings::INSTALLED

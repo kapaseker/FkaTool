@@ -19,6 +19,15 @@ pub const DEVICE_PAGE: &str = "设备";
 pub const STARTUP_PAGE: &str = "启动工具";
 pub const APK_PAGE: &str = "APK 校验";
 
+// WiFi ADB
+pub const WIFI_ADB_TITLE: &str = "WiFi ADB 连接";
+pub const WIFI_IP_PLACEHOLDER: &str = "请输入设备 IP 地址";
+pub const CONNECT: &str = "连接";
+pub const CONNECTING: &str = "正在连接...";
+pub const ERR_WIFI_IP_EMPTY: &str = "IP 地址不能为空";
+pub const ERR_ADB_CONNECT_FAILED: &str = "ADB 连接失败";
+pub const TOOLTIP_WIFI_ADB: &str = "WiFi ADB 连接";
+
 // Device page tooltips
 pub const TOOLTIP_RUNTIME_INFO: &str = "运行时信息";
 pub const TOOLTIP_DISK_INFO: &str = "磁盘信息";

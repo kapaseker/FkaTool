@@ -9,9 +9,17 @@ use crate::widget::icon_button::{icon_button, IconButtonOption};
 use crate::widget::sort_header::sort_header;
 use crate::widget::title_bar::title_bar;
 
+/// 磁盘信息页，展示设备各分区使用情况并支持排序。
 pub struct DiskPage;
 
 impl DiskPage {
+    /// 构建磁盘信息页视图，包含表头排序与分区列表。
+    ///
+    /// 入参：
+    /// - `state`: 磁盘页状态数据。
+    ///
+    /// 出参：
+    /// - `Element<'_, Message>`: 磁盘页对应的 UI 节点。
     pub fn view(state: &DiskState) -> Element<'_, Message> {
         let mut refresh_option = IconButtonOption::new(image::ICON_REFRESH);
         refresh_option

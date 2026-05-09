@@ -1,15 +1,24 @@
-use iced::widget::{button, column, container, pick_list, row, text};
+use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input};
 use iced::{Element, Length};
 
 use crate::app::DeviceState;
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
+use crate::widget::overlay_sheet::overlay_sheet;
 use crate::widget::title_bar::title_bar;
 
+/// 设备管理页，展示设备列表、签名信息及子功能入口。
 pub struct DevicePage;
 
 impl DevicePage {
+    /// 构建设备页视图，包含设备选择、签名查询、WiFi 连接弹窗及子页面导航。
+    ///
+    /// 入参：
+    /// - `state`: 设备页状态数据。
+    ///
+    /// 出参：
+    /// - `Element<'_, Message>`: 设备页对应的 UI 节点。
     pub fn view(state: &DeviceState) -> Element<'_, Message> {
         let device_picker = pick_list(
             state.devices.clone(),
@@ -39,16 +48,23 @@ impl DevicePage {
             }
         };
 
+        let mut wifi_option = IconButtonOption::new(image::ICON_WIFI);
+        wifi_option.tip(strings::TOOLTIP_WIFI_ADB);
+        wifi_option.on_press(Message::DeviceWifiDialogOpen);
+        let wifi_button = icon_button(wifi_option);
+        let connect_button = button(strings::RELOAD_DEVICES)
+            .padding([
+                dimens::BUTTON_PADDING_VERTICAL,
+                dimens::BUTTON_PADDING_HORIZONTAL_SMALL,
+            ])
+            .on_press(Message::DeviceLoadDevices);
+
         let mut body = column![
             row![
                 text(strings::DEVICE_LABEL).width(Length::Shrink),
                 device_picker,
-                button(strings::RELOAD_DEVICES)
-                    .padding([
-                        dimens::BUTTON_PADDING_VERTICAL,
-                        dimens::BUTTON_PADDING_HORIZONTAL_SMALL,
-                    ])
-                    .on_press(Message::DeviceLoadDevices),
+                connect_button,
+                wifi_button,
             ]
             .spacing(dimens::SPACING_MEDIUM)
             .align_y(iced::Alignment::Center),
@@ -93,7 +109,7 @@ impl DevicePage {
         if state.selected_device.is_some() { disk_option.on_press(Message::NavigateToDisk); }
         let disk_button = icon_button(disk_option);
 
-        column![
+        let main_column: Element<'_, Message> = column![
             title_bar(
                 strings::DEVICE_PAGE,
                 Message::NavigateToHome,
@@ -103,6 +119,80 @@ impl DevicePage {
         ]
         .spacing(dimens::SPACING_LARGE)
         .padding(dimens::PADDING_LARGE)
-        .into()
+        .into();
+
+        if !state.wifi_dialog_open {
+            return main_column;
+        }
+
+        let mut form = column![
+            text(strings::WIFI_ADB_TITLE).size(dimens::TEXT_SIZE_TITLE),
+            text_input(strings::WIFI_IP_PLACEHOLDER, &state.wifi_ip_input)
+                .on_input(Message::DeviceWifiIpChanged)
+                .padding(dimens::PADDING_SMALL)
+                .width(Length::Fill),
+        ]
+        .spacing(dimens::SPACING_LARGE);
+
+        let query = state.wifi_ip_input.trim().to_lowercase();
+        let filtered: Vec<&String> = if query.is_empty() {
+            state.wifi_history.iter().collect()
+        } else {
+            state
+                .wifi_history
+                .iter()
+                .filter(|addr| addr.to_lowercase().contains(&query))
+                .collect()
+        };
+
+        if !filtered.is_empty() {
+            let mut list = column![].spacing(dimens::SPACING_SMALL);
+            for addr in &filtered {
+                let btn = button(text(addr.as_str()))
+                    .width(Length::Fill)
+                    .padding(dimens::PADDING_SMALL)
+                    .on_press(Message::DeviceWifiSelected(addr.to_string()));
+                list = list.push(btn);
+            }
+            form = form.push(
+                scrollable(list)
+                    .height(Length::Fixed(dimens::WIFI_COMBO_MENU_HEIGHT))
+                    .width(Length::Fill),
+            );
+        }
+
+        if let Some(err) = &state.wifi_error {
+            form = form.push(text(err).style(text::danger));
+        }
+
+        form = form.push(
+            row![
+                button(if state.wifi_connecting {
+                    strings::CONNECTING
+                } else {
+                    strings::CONNECT
+                })
+                .padding([
+                    dimens::BUTTON_PADDING_VERTICAL,
+                    dimens::BUTTON_PADDING_HORIZONTAL,
+                ])
+                .on_press_maybe(if state.wifi_connecting {
+                    None
+                } else {
+                    Some(Message::DeviceWifiConnect)
+                }),
+                button(strings::CANCEL)
+                    .padding([
+                        dimens::BUTTON_PADDING_VERTICAL,
+                        dimens::BUTTON_PADDING_HORIZONTAL,
+                    ])
+                    .on_press(Message::DeviceWifiDialogClose),
+            ]
+            .spacing(dimens::SPACING_MEDIUM),
+        );
+
+        let form = container(form).padding(dimens::PADDING_LARGE);
+
+        overlay_sheet(main_column, form)
     }
 }

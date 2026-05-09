@@ -115,6 +115,13 @@ impl Db {
         Ok(())
     }
 
+    /// 根据键名查询设置项的值。
+    ///
+    /// 入参：
+    /// - `key`: 设置项键名。
+    ///
+    /// 出参：
+    /// - `Result<Option<String>>`: 成功返回设置值（不存在则为 `None`），失败返回查询错误。
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT value FROM settings WHERE key = ?1")?;
@@ -125,12 +132,48 @@ impl Db {
         }
     }
 
+    /// 写入或更新设置项（存在则覆盖）。
+    ///
+    /// 入参：
+    /// - `key`: 设置项键名。
+    /// - `value`: 设置项值。
+    ///
+    /// 出参：
+    /// - `Result<()>`: 成功返回空值，失败返回写入错误。
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
             params![key, value],
         )?;
+        Ok(())
+    }
+
+    pub fn get_wifi_addresses(&self) -> Result<Vec<String>> {
+        match self.get_setting("wifi_adb_history")? {
+            Some(val) => Ok(val
+                .split('\n')
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()),
+            None => Ok(vec![]),
+        }
+    }
+
+    /// 保存 WiFi ADB 地址（已存在则不重复添加）。
+    ///
+    /// 入参：
+    /// - `addr`: 待保存的连接地址。
+    ///
+    /// 出参：
+    /// - `Result<()>`: 成功返回空值，失败返回写入错误。
+    pub fn save_wifi_address(&self, addr: &str) -> Result<()> {
+        let mut addrs = self.get_wifi_addresses()?;
+        if !addrs.iter().any(|a| a == addr) {
+            addrs.push(addr.to_string());
+            let val = addrs.join("\n");
+            self.set_setting("wifi_adb_history", &val)?;
+        }
         Ok(())
     }
 }

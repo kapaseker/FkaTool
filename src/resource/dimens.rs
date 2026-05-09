@@ -1,4 +1,5 @@
 pub const TEXT_SIZE_MINI: f32 = 10.0;
+pub const TEXT_SIZE_DESC: f32 = 12.0;
 pub const TEXT_SIZE_DEFAULT: f32 = 14.0;
 pub const TEXT_SIZE_TITLE: f32 = 18.0;
 pub const TEXT_SIZE_HEAD: f32 = 24.0;
@@ -22,14 +23,13 @@ pub const SPACING_XL: f32 = 16.0;
 pub const DISK_PROGRESS_BAR_HEIGHT: f32 = 20.0;
 
 pub const RUNTIME_SECTION_TITLE_SIZE: f32 = 16.0;
-pub const RUNTIME_CELL_TEXT_SIZE: f32 = 13.0;
 pub const RUNTIME_PROGRESS_BAR_HEIGHT: f32 = 24.0;
-pub const RUNTIME_DETAIL_TEXT_SIZE: f32 = 12.0;
 pub const RUNTIME_PROC_HEADER_SIZE: f32 = 14.0;
-pub const RUNTIME_PROC_CELL_TEXT_SIZE: f32 = 12.0;
 pub const RUNTIME_PROC_PROGRESS_HEIGHT: f32 = 16.0;
 pub const SORT_ICON_SIZE: f32 = 14.0;
 pub const SORT_HEADER_PADDING: f32 = 2.0;
 pub const SORT_HEADER_FONT_SIZE: f32 = 14.0;
 pub const KILL_ICON_SIZE: f32 = 16.0;
 pub const KILL_ICON_PADDING: u16 = 4;
+
+pub const WIFI_COMBO_MENU_HEIGHT: f32 = 200.0;

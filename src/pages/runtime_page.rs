@@ -9,9 +9,17 @@ use crate::widget::search_input::search_input;
 use crate::widget::sort_header::sort_header;
 use crate::widget::title_bar::title_bar;
 
+/// 运行时信息页，展示 CPU / 内存使用率与进程列表，支持定时刷新。
 pub struct RuntimePage;
 
 impl RuntimePage {
+    /// 构建运行时信息页视图，包含 CPU/内存仪表盘、进程表格及刷新间隔选择。
+    ///
+    /// 入参：
+    /// - `state`: 运行时页状态数据。
+    ///
+    /// 出参：
+    /// - `Element<'_, Message>`: 运行时页对应的 UI 节点。
     pub fn view(state: &RuntimeState) -> Element<'_, Message> {
         let header = title_bar(
             strings::RUNTIME_INFO_TITLE,
@@ -40,7 +48,7 @@ impl RuntimePage {
                     progress_bar(0.0..=100.0, cpu_usage)
                         .girth(dimens::RUNTIME_PROGRESS_BAR_HEIGHT),
                     text(cpu_percent_text)
-                        .size(dimens::RUNTIME_CELL_TEXT_SIZE)
+                        .size(dimens::TEXT_SIZE_DEFAULT)
                         .center()
                         .width(Length::Fill)
                         .height(dimens::RUNTIME_PROGRESS_BAR_HEIGHT),
@@ -55,7 +63,7 @@ impl RuntimePage {
                     strings::CPU_IDLE_LABEL,
                     info.cpu_idle,
                 ))
-                .size(dimens::RUNTIME_DETAIL_TEXT_SIZE),
+                .size(dimens::TEXT_SIZE_DESC),
             ]
             .spacing(dimens::SPACING_SMALL);
 
@@ -72,7 +80,7 @@ impl RuntimePage {
                         progress_bar(0.0..=100.0, mem_usage)
                             .girth(dimens::RUNTIME_PROGRESS_BAR_HEIGHT),
                         text(mem_percent_text)
-                            .size(dimens::RUNTIME_CELL_TEXT_SIZE)
+                            .size(dimens::TEXT_SIZE_DEFAULT)
                             .center()
                             .width(Length::Fill)
                             .height(dimens::RUNTIME_PROGRESS_BAR_HEIGHT),
@@ -85,7 +93,7 @@ impl RuntimePage {
                         strings::MEM_TOTAL_LABEL,
                         info.mem_total_kb as f64 / 1024.0,
                     ))
-                    .size(dimens::RUNTIME_DETAIL_TEXT_SIZE),
+                    .size(dimens::TEXT_SIZE_DESC),
                 ]
                 .spacing(dimens::SPACING_SMALL);
 
@@ -111,7 +119,7 @@ impl RuntimePage {
                         Ok(pkg) => strings::KILL_PROCESS_SUCCESS.replace("{}", pkg),
                         Err(err) => strings::KILL_PROCESS_FAILED.replace("{}", err),
                     };
-                    content = content.push(text(msg).size(dimens::RUNTIME_DETAIL_TEXT_SIZE));
+                    content = content.push(text(msg).size(dimens::TEXT_SIZE_DESC));
                 }
 
                 let proc_header = row![
@@ -163,7 +171,7 @@ impl RuntimePage {
                         progress_bar(0.0..=100.0, cpu_val)
                             .girth(dimens::RUNTIME_PROC_PROGRESS_HEIGHT),
                         text(format!("{:.1}", proc.cpu_percent))
-                            .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE)
+                            .size(dimens::TEXT_SIZE_DESC)
                             .center()
                             .width(Length::Fill)
                             .height(dimens::RUNTIME_PROC_PROGRESS_HEIGHT),
@@ -174,7 +182,7 @@ impl RuntimePage {
                         progress_bar(0.0..=100.0, mem_val)
                             .girth(dimens::RUNTIME_PROC_PROGRESS_HEIGHT),
                         text(format!("{:.1}", proc.mem_percent))
-                            .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE)
+                            .size(dimens::TEXT_SIZE_DESC)
                             .center()
                             .width(Length::Fill)
                             .height(dimens::RUNTIME_PROC_PROGRESS_HEIGHT),
@@ -201,7 +209,7 @@ impl RuntimePage {
                             .into();
                         row![
                             text(&proc.args)
-                                .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE),
+                                .size(dimens::TEXT_SIZE_DESC),
                             kill_btn,
                         ]
                         .spacing(2)
@@ -209,22 +217,22 @@ impl RuntimePage {
                         .into()
                     } else {
                         text(&proc.args)
-                            .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE)
+                            .size(dimens::TEXT_SIZE_DESC)
                             .width(Length::FillPortion(4))
                             .into()
                     };
 
                     let proc_row = row![
                         text(&proc.pid)
-                            .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE)
+                            .size(dimens::TEXT_SIZE_DESC)
                             .width(Length::FillPortion(1)),
                         text(&proc.user)
-                            .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE)
+                            .size(dimens::TEXT_SIZE_DESC)
                             .width(Length::FillPortion(1)),
                         cpu_cell,
                         mem_cell,
                         text(&proc.time)
-                            .size(dimens::RUNTIME_PROC_CELL_TEXT_SIZE)
+                            .size(dimens::TEXT_SIZE_DESC)
                             .width(Length::FillPortion(1)),
                         args_cell,
                     ]
@@ -249,6 +257,14 @@ impl RuntimePage {
     }
 }
 
+/// 构建刷新间隔选择按钮，选中状态高亮显示。
+///
+/// 入参：
+/// - `value`: 按钮对应的刷新间隔值（秒）。
+/// - `current`: 当前选中的刷新间隔值。
+///
+/// 出参：
+/// - `Element<'a, Message>`: 间隔选择按钮元素。
 fn interval_button<'a>(value: f64, current: f64) -> Element<'a, Message> {
     let label = if value == 0.5 {
         "0.5"
@@ -260,7 +276,7 @@ fn interval_button<'a>(value: f64, current: f64) -> Element<'a, Message> {
 
     let is_selected = (current - value).abs() < f64::EPSILON;
 
-    let btn = button(text(label).size(dimens::RUNTIME_CELL_TEXT_SIZE))
+    let btn = button(text(label).size(dimens::TEXT_SIZE_DEFAULT))
         .padding([
             dimens::BUTTON_PADDING_VERTICAL,
             dimens::BUTTON_PADDING_HORIZONTAL_SMALL,

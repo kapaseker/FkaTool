@@ -9,9 +9,17 @@ use crate::widget::icon_button::{icon_button, IconButtonOption};
 use crate::widget::search_input::search_input;
 use crate::widget::title_bar::title_bar;
 
+/// 设备属性页，展示 `getprop` 查询结果并支持搜索过滤。
 pub struct PropPage;
 
 impl PropPage {
+    /// 构建设备属性页视图，包含搜索栏与属性键值对列表。
+    ///
+    /// 入参：
+    /// - `state`: 属性页状态数据。
+    ///
+    /// 出参：
+    /// - `Element<'_, Message>`: 属性页对应的 UI 节点。
     pub fn view(state: &PropState) -> Element<'_, Message> {
         let mut refresh_option = IconButtonOption::new(image::ICON_REFRESH);
         refresh_option

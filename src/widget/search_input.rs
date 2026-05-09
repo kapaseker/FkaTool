@@ -7,6 +7,16 @@ use crate::widget::gray_button::button_style_gray_bg;
 
 const INPUT_RIGHT_PADDING: u16 = dimens::PADDING_SMALL + dimens::CLEAR_ICON_SIZE as u16 + CLEAR_BTN_PADDING as u16 * 2;
 
+/// 构建带清除按钮的搜索输入框，输入为空时隐藏清除按钮。
+///
+/// 入参：
+/// - `placeholder`: 输入框占位文本。
+/// - `query`: 当前搜索文本。
+/// - `on_input`: 文本变化时的回调。
+/// - `on_clear`: 点击清除按钮时发送的消息。
+///
+/// 出参：
+/// - `Element<'a, Message>`: 搜索输入框元素。
 pub fn search_input<'a, Message: Clone + 'a>(
     placeholder: &'a str,
     query: &'a str,

@@ -6,6 +6,7 @@ pub enum SortDirection {
 }
 
 impl SortDirection {
+    /// 将排序方向转换为持久化存储的键名。
     pub fn to_key(&self) -> &'static str {
         match self {
             Self::Asc => "asc",

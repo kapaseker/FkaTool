@@ -6,9 +6,17 @@ use crate::message::Message;
 use crate::resource::{dimens, strings};
 use crate::widget::title_bar::title_bar;
 
+/// APK 校验页，选择本地 APK 文件后读取其 SHA1/SHA256 签名。
 pub struct ApkPage;
 
 impl ApkPage {
+    /// 构建 APK 校验页视图，包含文件选择器与签名展示区。
+    ///
+    /// 入参：
+    /// - `state`: APK 页状态数据。
+    ///
+    /// 出参：
+    /// - `Element<'_, Message>`: APK 页对应的 UI 节点。
     pub fn view(state: &ApkState) -> Element<'_, Message> {
         let file_picker = row![
             text_input(strings::APK_FILE_PLACEHOLDER, &state.apk_path)
