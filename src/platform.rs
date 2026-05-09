@@ -162,6 +162,26 @@ pub fn open_system_settings(serial: &str) -> Result<()> {
     Ok(())
 }
 
+/// 通过 ADB 启动设备的开发者选项界面。
+///
+/// 入参：
+/// - `serial`: 设备序列号。
+///
+/// 出参：
+/// - `Result<()>`: 成功返回空值，失败返回执行错误。
+pub fn open_developer_options(serial: &str) -> Result<()> {
+    let output = Command::new("adb")
+        .args(["-s", serial, "shell", "am", "start", "-a", "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"])
+        .output()
+        .context(strings::ERR_OPEN_DEVELOPER_OPTIONS_FAILED)?;
+    if !output.status.success() {
+        let message = strings::ERR_OPEN_DEVELOPER_OPTIONS_NON_ZERO
+            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(message);
+    }
+    Ok(())
+}
+
 /// 执行 `adb -s <serial> shell getprop` 并解析设备属性列表。
 ///
 /// 入参：

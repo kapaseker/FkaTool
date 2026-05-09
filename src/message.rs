@@ -34,6 +34,8 @@ pub enum Message {
     DeviceRefreshSignature,
     /// 打开设备系统设置界面。
     DeviceOpenSystemSettings,
+    /// 打开设备开发者选项界面。
+    DeviceOpenDeveloperOptions,
     /// 设备签名信息加载完成回调。
     /// - `Ok(SignatureInfo)`: 签名信息。
     /// - `Err(String)`: 错误信息。

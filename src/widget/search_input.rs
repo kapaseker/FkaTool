@@ -1,7 +1,7 @@
 use iced::widget::{button, container, space, stack, svg, text_input};
 use iced::{Alignment, Element, Length, Padding, Theme};
 
-use crate::resource::dimens::CLEAR_BTN_PADDING;
+use crate::resource::dimens::{CLEAR_BTN_PADDING, RADIUS_DEFAULT};
 use crate::resource::{dimens, image};
 use crate::widget::gray_button::button_style_gray_bg;
 
@@ -47,7 +47,7 @@ pub fn search_input<'a, Message: Clone + 'a>(
             .padding(CLEAR_BTN_PADDING)
             .on_press(on_clear)
             .style(|_theme: &Theme, status: button::Status| {
-                button_style_gray_bg(status, CLEAR_BTN_PADDING)
+                button_style_gray_bg(status, RADIUS_DEFAULT, true)
             })
             .into()
     };

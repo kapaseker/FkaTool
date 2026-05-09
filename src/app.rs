@@ -15,8 +15,8 @@ use crate::pages::startup_page::StartupPage;
 use crate::platform::{
     adb_installed, apksigner_installed, connect_adb_wifi, fetch_framework_signature, fetch_package_list,
     fetch_runtime_info, get_apk_signature, kill_process, keytool_installed,
-    list_adb_devices, list_device_props, list_disk_info, open_system_settings, DeviceInfo, DeviceProp, DiskInfo,
-    RuntimeInfo, SignatureInfo,
+    list_adb_devices, list_device_props, list_disk_info, open_developer_options, open_system_settings,
+    DeviceInfo, DeviceProp, DiskInfo, RuntimeInfo, SignatureInfo,
 };
 use crate::resource::strings;
 use crate::util::sort::SortDirection;
@@ -378,6 +378,23 @@ impl App {
 
                 return Task::perform(
                     async move { open_system_settings(&serial).map_err(|e| e.to_string()) },
+                    |_| Message::NoOp,
+                );
+            }
+            Message::DeviceOpenDeveloperOptions => {
+                let Some(serial) = self
+                    .device_state
+                    .selected_device
+                    .as_ref()
+                    .map(|d| d.serial.clone())
+                else {
+                    self.device_state.status_message =
+                        Some(crate::resource::strings::SELECT_DEVICE_FIRST.to_string());
+                    return Task::none();
+                };
+
+                return Task::perform(
+                    async move { open_developer_options(&serial).map_err(|e| e.to_string()) },
                     |_| Message::NoOp,
                 );
             }

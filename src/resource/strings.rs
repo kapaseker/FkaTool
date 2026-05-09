@@ -4,6 +4,7 @@ pub const BACK: &str = "返回";
 pub const REFRESH: &str = "刷新";
 pub const GET_DEVICE_SIGNATURE: &str = "获取设备签名";
 pub const OPEN_SYSTEM_SETTINGS: &str = "打开系统设置";
+pub const OPEN_DEVELOPER_OPTIONS: &str = "打开开发者选项";
 pub const SAVE: &str = "保存";
 pub const CANCEL: &str = "取消";
 pub const EDIT: &str = "编辑";
@@ -90,6 +91,8 @@ pub const ERR_RUN_ADB_GETPROP_FAILED: &str = "执行 `adb getprop` 失败";
 pub const ERR_ADB_GETPROP_NON_ZERO: &str = "`adb getprop` 返回失败：{}";
 pub const ERR_OPEN_SYSTEM_SETTINGS_FAILED: &str = "打开系统设置失败";
 pub const ERR_OPEN_SYSTEM_SETTINGS_NON_ZERO: &str = "打开系统设置失败：{}";
+pub const ERR_OPEN_DEVELOPER_OPTIONS_FAILED: &str = "打开开发者选项失败";
+pub const ERR_OPEN_DEVELOPER_OPTIONS_NON_ZERO: &str = "打开开发者选项失败：{}";
 
 // Runtime page
 pub const RUNTIME_INFO_TITLE: &str = "运行时信息";

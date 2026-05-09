@@ -4,6 +4,9 @@ pub const TEXT_SIZE_DEFAULT: f32 = 14.0;
 pub const TEXT_SIZE_TITLE: f32 = 18.0;
 pub const TEXT_SIZE_HEAD: f32 = 24.0;
 
+pub const RADIUS_MINI: f32 = 2.0;
+pub const RADIUS_DEFAULT: f32 = 4.0;
+
 pub const ICON_SIZE: f32 = 20.0;
 pub const CLEAR_ICON_SIZE: f32 = 16.0;
 pub const CLEAR_BTN_PADDING: f32 = 4.0;

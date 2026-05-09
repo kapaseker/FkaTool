@@ -1,9 +1,10 @@
-use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input};
-use iced::{Element, Length};
-
+use iced::widget::{button, column, container, pick_list, row, scrollable, space, text, text_input};
+use iced::{Element, Length, Theme};
+use iced::system::theme;
 use crate::app::DeviceState;
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
+use crate::widget::gray_button::button_style_gray_bg;
 use crate::widget::icon_button::{icon_button, IconButtonOption};
 use crate::widget::overlay_sheet::overlay_sheet;
 use crate::widget::title_bar::title_bar;
@@ -38,6 +39,15 @@ impl DevicePage {
                 base
             }
         };
+        let open_developer_options_button = {
+            let base = button(strings::OPEN_DEVELOPER_OPTIONS)
+                .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL]);
+            if state.selected_device.is_some() {
+                base.on_press(Message::DeviceOpenDeveloperOptions)
+            } else {
+                base
+            }
+        };
         let get_signature_button = {
             let base = button(strings::GET_DEVICE_SIGNATURE)
                 .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL]);
@@ -68,7 +78,7 @@ impl DevicePage {
             ]
             .spacing(dimens::SPACING_MEDIUM)
             .align_y(iced::Alignment::Center),
-            open_settings_button,
+            row![open_settings_button, open_developer_options_button].spacing(dimens::SPACING_MEDIUM),
             get_signature_button,
         ]
         .spacing(dimens::SPACING_LARGE);
@@ -145,12 +155,21 @@ impl DevicePage {
                 .collect()
         };
 
-        if !filtered.is_empty() {
+        if filtered.is_empty() {
+            form = form.push(space().height(Length::Fixed(dimens::WIFI_COMBO_MENU_HEIGHT)));
+        } else {
             let mut list = column![].spacing(dimens::SPACING_SMALL);
             for addr in &filtered {
                 let btn = button(text(addr.as_str()))
                     .width(Length::Fill)
                     .padding(dimens::PADDING_SMALL)
+                    .style(|theme: &Theme, status: button::Status|
+                        {
+                            let mut style = button_style_gray_bg(status, dimens::RADIUS_DEFAULT, false);
+                            style.text_color = theme.palette().text;
+                            style
+                        }
+                    )
                     .on_press(Message::DeviceWifiSelected(addr.to_string()));
                 list = list.push(btn);
             }

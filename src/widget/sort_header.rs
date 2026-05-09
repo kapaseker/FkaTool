@@ -54,14 +54,14 @@ pub fn sort_header<'a, M: Clone + 'a>(
     .width(width)
     .style(move |theme: &Theme, status: button::Status| {
         if is_active {
-            let mut style = button_style_gray_bg(status, dimens::CLEAR_BTN_PADDING);
+            let mut style = button_style_gray_bg(status, dimens::RADIUS_DEFAULT, true);
             style.text_color = theme.palette().text;
             style
         } else {
             button::Style {
                 text_color: theme.palette().text,
                 border: Border {
-                    radius: dimens::CLEAR_BTN_PADDING.into(),
+                    radius: dimens::RADIUS_MINI.into(),
                     ..Border::default()
                 },
                 ..button::Style::default()

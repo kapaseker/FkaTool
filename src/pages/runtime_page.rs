@@ -281,17 +281,22 @@ fn interval_button<'a>(value: f64, current: f64) -> Element<'a, Message> {
             dimens::BUTTON_PADDING_VERTICAL,
             dimens::BUTTON_PADDING_HORIZONTAL_SMALL,
         ])
-        .style(move |_theme: &Theme, _status| {
+        .style(move |theme: &Theme, _status| {
             if is_selected {
                 button::Style {
-                    background: Some(iced::Background::Color(iced::Color::from_rgb(
-                        0.3, 0.5, 0.8,
-                    ))),
-                    text_color: iced::Color::WHITE,
+                    background: Some(theme.palette().primary.into()),
+                    border: Border {
+                        radius: dimens::RADIUS_MINI.into(),
+                        ..Border::default()
+                    },
+                    text_color: theme.palette().text,
                     ..button::Style::default()
                 }
             } else {
-                button::Style::default()
+                 button::Style {
+                    text_color: theme.palette().text,
+                    ..button::Style::default()
+                }
             }
         });
 
