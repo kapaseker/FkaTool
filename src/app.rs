@@ -625,7 +625,7 @@ impl App {
                 return self.load_launchers_task();
             }
             Message::StartupLaunchProgram(path) => {
-                let _ = std::process::Command::new(path).spawn();
+                let _ = crate::platform::new_command(&path).spawn();
             }
             Message::NavigateToRuntime => {
                 let Some(serial) = self

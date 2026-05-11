@@ -1,5 +1,8 @@
+#![windows_subsystem = "windows"]
+
 use fka_tool::app::App;
 use fka_tool::resource::{image, strings};
+use log::{debug, warn};
 
 /// 从资源目录加载应用图标并设置到窗口配置中。
 ///
@@ -12,7 +15,7 @@ fn setup_window_icon(settings: &mut iced::window::Settings) {
     if let Ok(icon) = iced::window::icon::from_file(image::APP_ICON_APP) {
         settings.icon = Some(icon);
     } else {
-        println!("Warning: Failed to load icon from: {}", image::APP_ICON_APP);
+        warn!("Failed to load icon from: {}", image::APP_ICON_APP);
     }
 }
 
@@ -24,7 +27,11 @@ fn setup_window_icon(settings: &mut iced::window::Settings) {
 /// 出参：
 /// - `iced::Result`: 应用运行结果。
 fn main() -> iced::Result {
-    println!("{}", env!("CARGO_MANIFEST_DIR"));
+    env_logger::Builder::from_default_env()
+        .filter_level(log::LevelFilter::Info)
+        .init();
+
+    debug!("CARGO_MANIFEST_DIR: {}", env!("CARGO_MANIFEST_DIR"));
 
     let builder = iced::application(App::default, App::update, App::view).title(strings::APP_TITLE);
 

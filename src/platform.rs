@@ -1,53 +1,35 @@
 use std::collections::HashSet;
 use std::fmt;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
+use log::{debug, warn};
 use crate::resource::strings;
 
-/// 检测本机 `PATH` 中是否可用 `adb`（`where adb`）
-///
-/// 入参：
-/// - 无。
-///
-/// 出参：
-/// - `bool`: `true` 表示可用，`false` 表示不可用。
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+pub fn new_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
 pub fn adb_installed() -> bool {
     tool_installed("adb")
 }
 
-/// 检测本机 `PATH` 中是否可用 `keytool`。
-///
-/// 入参：
-/// - 无。
-///
-/// 出参：
-/// - `bool`: `true` 表示可用，`false` 表示不可用。
 pub fn keytool_installed() -> bool {
     tool_installed("keytool")
 }
 
-/// 检测本机 `PATH` 中是否可用 `apksigner`。
-///
-/// 入参：
-/// - 无。
-///
-/// 出参：
-/// - `bool`: `true` 表示可用，`false` 表示不可用。
 pub fn apksigner_installed() -> bool {
     tool_installed("apksigner")
 }
 
-/// 通用命令可用性检测（Windows 下通过 `where`）。
-///
-/// 入参：
-/// - `tool`: 需要检测的命令名。
-///
-/// 出参：
-/// - `bool`: `true` 表示命令可执行，`false` 表示不可执行。
 fn tool_installed(tool: &str) -> bool {
-    Command::new("cmd")
+    new_command("cmd")
         .args(["/c", "where", tool])
         .output()
         .map(|o| o.status.success())
@@ -55,33 +37,23 @@ fn tool_installed(tool: &str) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// 设备信息，目前仅包含设备序列号。
 pub struct DeviceInfo {
     pub serial: String,
 }
 
 impl fmt::Display for DeviceInfo {
-    /// 将设备信息格式化为可读文本。
-    ///
-    /// 入参：
-    /// - `f`: 格式化输出器。
-    ///
-    /// 出参：
-    /// - `fmt::Result`: 格式化结果。
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.serial)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// 设备属性键值对。
 pub struct DeviceProp {
     pub key: String,
     pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// 系统签名信息，包含摘要与拉取后的文件路径。
 pub struct SignatureInfo {
     pub sha1: String,
     pub sha256: String,
@@ -89,7 +61,6 @@ pub struct SignatureInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-/// 磁盘分区信息。
 pub struct DiskInfo {
     pub filesystem: String,
     pub size: String,
@@ -99,15 +70,8 @@ pub struct DiskInfo {
     pub mounted_on: String,
 }
 
-/// 执行 `adb devices` 并解析在线设备列表。
-///
-/// 入参：
-/// - 无。
-///
-/// 出参：
-/// - `Result<Vec<DeviceInfo>>`: 成功返回在线设备集合，失败返回命令或解析错误。
 pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
-    let output = Command::new("adb")
+    let output = new_command("adb")
         .arg("devices")
         .output()
         .context(strings::ERR_RUN_ADB_DEVICES_FAILED)?;
@@ -142,15 +106,8 @@ pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
     Ok(devices)
 }
 
-/// 通过 ADB 启动设备的系统设置界面。
-///
-/// 入参：
-/// - `serial`: 设备序列号。
-///
-/// 出参：
-/// - `Result<()>`: 成功返回空值，失败返回执行错误。
 pub fn open_system_settings(serial: &str) -> Result<()> {
-    let output = Command::new("adb")
+    let output = new_command("adb")
         .args(["-s", serial, "shell", "am", "start", "-n", "com.android.settings/.Settings"])
         .output()
         .context(strings::ERR_OPEN_SYSTEM_SETTINGS_FAILED)?;
@@ -162,15 +119,8 @@ pub fn open_system_settings(serial: &str) -> Result<()> {
     Ok(())
 }
 
-/// 通过 ADB 启动设备的开发者选项界面。
-///
-/// 入参：
-/// - `serial`: 设备序列号。
-///
-/// 出参：
-/// - `Result<()>`: 成功返回空值，失败返回执行错误。
 pub fn open_developer_options(serial: &str) -> Result<()> {
-    let output = Command::new("adb")
+    let output = new_command("adb")
         .args(["-s", serial, "shell", "am", "start", "-a", "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"])
         .output()
         .context(strings::ERR_OPEN_DEVELOPER_OPTIONS_FAILED)?;
@@ -182,15 +132,8 @@ pub fn open_developer_options(serial: &str) -> Result<()> {
     Ok(())
 }
 
-/// 执行 `adb -s <serial> shell getprop` 并解析设备属性列表。
-///
-/// 入参：
-/// - `serial`: 设备序列号。
-///
-/// 出参：
-/// - `Result<Vec<DeviceProp>>`: 成功返回属性键值对集合，失败返回命令或解析错误。
 pub fn list_device_props(serial: &str) -> Result<Vec<DeviceProp>> {
-    let output = Command::new("adb")
+    let output = new_command("adb")
         .args(["-s", serial, "shell", "getprop"])
         .output()
         .context(strings::ERR_RUN_ADB_GETPROP_FAILED)?;
@@ -222,13 +165,6 @@ pub fn list_device_props(serial: &str) -> Result<Vec<DeviceProp>> {
     Ok(props)
 }
 
-/// 拉取设备系统框架包并解析签名摘要。
-///
-/// 入参：
-/// - `serial`: 设备序列号。
-///
-/// 出参：
-/// - `Result<SignatureInfo>`: 成功返回签名信息，失败返回拉取或解析错误。
 pub fn fetch_framework_signature(serial: &str) -> Result<SignatureInfo> {
     let apk_path = pull_framework_res(serial)?;
     let (sha1, sha256) = read_apk_fingerprint(&apk_path)?;
@@ -239,13 +175,6 @@ pub fn fetch_framework_signature(serial: &str) -> Result<SignatureInfo> {
     })
 }
 
-/// 从指定设备拉取 `framework-res.apk` 到本地临时目录。
-///
-/// 入参：
-/// - `serial`: 设备序列号。
-///
-/// 出参：
-/// - `Result<PathBuf>`: 成功返回本地 APK 路径，失败返回拉取错误。
 fn pull_framework_res(serial: &str) -> Result<PathBuf> {
     let cwd = std::env::current_dir().context(strings::ERR_READ_CURRENT_DIR_FAILED)?;
     let device_dir = cwd.join("temp").join(sanitize_device_dir_name(serial));
@@ -254,7 +183,7 @@ fn pull_framework_res(serial: &str) -> Result<PathBuf> {
     })?;
 
     let target_path = device_dir.join("framework-res.apk");
-    let output = Command::new("adb")
+    let output = new_command("adb")
         .args([
             "-s",
             serial,
@@ -275,26 +204,12 @@ fn pull_framework_res(serial: &str) -> Result<PathBuf> {
     Ok(target_path)
 }
 
-/// 公开接口：读取 APK 文件的 SHA1 与 SHA256 签名。
-///
-/// 入参：
-/// - `apk_path`: 目标 APK 文件路径。
-///
-/// 出参：
-/// - `Result<(String, String)>`: 成功返回 `(sha1, sha256)`，失败返回读取或解析错误。
 pub fn get_apk_signature(apk_path: &Path) -> Result<(String, String)> {
     read_apk_fingerprint(apk_path)
 }
 
-/// 优先使用 apksigner，失败后回退到 keytool 读取签名。
-///
-/// 入参：
-/// - `apk_path`: 目标 APK 文件路径。
-///
-/// 出参：
-/// - `Result<(String, String)>`: 成功返回 `(sha1, sha256)`，失败返回读取或解析错误。
 fn read_apk_fingerprint(apk_path: &Path) -> Result<(String, String)> {
-    let apksigner_output = Command::new("apksigner")
+    let apksigner_output = new_command("apksigner")
         .args(["verify", "--print-certs", apk_path.to_string_lossy().as_ref()])
         .output();
 
@@ -307,7 +222,7 @@ fn read_apk_fingerprint(apk_path: &Path) -> Result<(String, String)> {
         }
     }
 
-    let keytool_output = Command::new("keytool")
+    let keytool_output = new_command("keytool")
         .args(["-printcert", "-jarfile", apk_path.to_string_lossy().as_ref()])
         .output()
         .context(strings::ERR_RUN_KEYTOOL_FAILED)?;
@@ -322,13 +237,6 @@ fn read_apk_fingerprint(apk_path: &Path) -> Result<(String, String)> {
     parse_sha1_sha256(&stdout).ok_or_else(|| anyhow!(strings::ERR_PARSE_SHA_FAILED))
 }
 
-/// 从工具输出文本中提取 SHA1 与 SHA256 值。
-///
-/// 入参：
-/// - `text`: 待解析的命令输出文本。
-///
-/// 出参：
-/// - `Option<(String, String)>`: 成功返回 `(sha1, sha256)`，失败返回 `None`。
 fn parse_sha1_sha256(text: &str) -> Option<(String, String)> {
     let mut sha1 = None;
     let mut sha256 = None;
@@ -355,13 +263,6 @@ fn parse_sha1_sha256(text: &str) -> Option<(String, String)> {
     }
 }
 
-/// 将设备序列号转换为可用作目录名的字符串。
-///
-/// 入参：
-/// - `serial`: 原始设备序列号。
-///
-/// 出参：
-/// - `String`: 过滤非法路径字符后的目录名。
 fn sanitize_device_dir_name(serial: &str) -> String {
     serial
         .chars()
@@ -372,20 +273,13 @@ fn sanitize_device_dir_name(serial: &str) -> String {
         .collect()
 }
 
-/// 通过 `adb connect` 以无线方式连接设备。
-///
-/// 入参：
-/// - `ip`: 设备 IP 地址（可带端口号，不带则默认 5555）。
-///
-/// 出参：
-/// - `Result<String>`: 成功返回完整连接地址（如 `192.168.1.100:5555`），失败返回错误信息。
 pub fn connect_adb_wifi(ip: &str) -> Result<String> {
     let addr = if ip.contains(':') {
         ip.to_string()
     } else {
         format!("{}:5555", ip)
     };
-    let output = Command::new("adb")
+    let output = new_command("adb")
         .args(["connect", &addr])
         .output()
         .context("执行 adb connect 失败")?;
@@ -399,15 +293,8 @@ pub fn connect_adb_wifi(ip: &str) -> Result<String> {
     }
 }
 
-/// 执行 `adb -s <serial> shell df -h` 并解析磁盘分区信息。
-///
-/// 入参：
-/// - `serial`: 设备序列号。
-///
-/// 出参：
-/// - `Result<Vec<DiskInfo>>`: 成功返回磁盘分区信息集合，失败返回命令或解析错误。
 pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
-    let output = Command::new("adb")
+    let output = new_command("adb")
         .args(["-s", serial, "shell", "df", "-h"])
         .output()
         .context(strings::ERR_RUN_DF_FAILED)?;
@@ -444,7 +331,6 @@ pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
     Ok(disks)
 }
 
-/// 设备运行时信息，包含 CPU 使用率、内存用量及进程列表。
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeInfo {
     pub cpu_user: f32,
@@ -456,7 +342,6 @@ pub struct RuntimeInfo {
     pub processes: Vec<ProcessInfo>,
 }
 
-/// 单条进程信息。
 #[derive(Debug, Clone, Default)]
 pub struct ProcessInfo {
     pub pid: String,
@@ -467,31 +352,20 @@ pub struct ProcessInfo {
     pub args: String,
 }
 
-/// 执行 `adb -s <serial> shell top -b -n 1` 并解析设备运行时信息（CPU、内存、进程）。
-///
-/// 入参：
-/// - `serial`: 设备序列号。
-///
-/// 出参：
-/// - `Result<RuntimeInfo>`: 成功返回运行时信息，失败返回命令或解析错误。
 pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
-    let output = Command::new("adb")
+    let output = new_command("adb")
         .args(["-s", serial, "shell", "top", "-b", "-n", "1"])
         .output()
         .context(strings::ERR_RUN_TOP_FAILED)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        println!("[Runtime] top stderr: {}", stderr);
+        warn!("top stderr: {}", stderr);
         let message = strings::ERR_TOP_NON_ZERO
             .replace("{}", &stderr);
         bail!(message);
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // println!("[Runtime] top output (first 20 lines):");
-    // for line in stdout.lines().take(20) {
-        // println!("[Runtime]   {}", line);
-    // }
 
     let mut info = RuntimeInfo::default();
     let mut cpu_matched = false;
@@ -504,14 +378,14 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
         let lower = trimmed.to_lowercase();
 
         if !cpu_matched && lower.contains("%user") {
-            println!("[Runtime] CPU line: {}", trimmed);
+            debug!("CPU line: {}", trimmed);
             parse_cpu_line(trimmed, &mut info);
             cpu_matched = true;
             continue;
         }
 
         if !mem_matched && lower.starts_with("mem") && lower.contains("total") {
-            println!("[Runtime] MEM line: {}", trimmed);
+            debug!("MEM line: {}", trimmed);
             parse_mem_line(trimmed, &mut info);
             mem_matched = true;
             continue;
@@ -530,21 +404,13 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
         }
     }
 
-    println!("[Runtime] parsed: cpu_user={:.1}% cpu_system={:.1}% cpu_idle={:.1}% | mem total={}kB used={}kB free={}kB | {} processes",
+    debug!("parsed: cpu_user={:.1}% cpu_system={:.1}% cpu_idle={:.1}% | mem total={}kB used={}kB free={}kB | {} processes",
         info.cpu_user, info.cpu_system, info.cpu_idle,
         info.mem_total_kb, info.mem_used_kb, info.mem_free_kb, proc_count);
 
     Ok(info)
 }
 
-/// 从 `top` 输出的 CPU 汇总行中提取 user、system、idle 使用率。
-///
-/// 入参：
-/// - `line`: 包含 `%CPU`、`%user` 等关键字的行。
-/// - `info`: 待填充的运行时信息结构体。
-///
-/// 出参：
-/// - 无（直接修改 `info` 的 CPU 字段）。
 fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) {
     let mut total_cpu = 100.0f32;
     let mut user_raw = 0.0f32;
@@ -574,13 +440,6 @@ fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) {
     }
 }
 
-/// 将带有单位后缀（K/M/G）的内存值统一转换为 KB。
-///
-/// 入参：
-/// - `token`: 带单位的数值字符串（如 `128m`、`2g`）。
-///
-/// 出参：
-/// - `u64`: 转换后的 KB 值。
 fn parse_kb_value(token: &str) -> u64 {
     let trimmed = token.trim();
     let lower = trimmed.to_lowercase();
@@ -598,14 +457,6 @@ fn parse_kb_value(token: &str) -> u64 {
     }
 }
 
-/// 从 `top` 输出的内存汇总行中提取 total、used、free 值。
-///
-/// 入参：
-/// - `line`: 包含 `Mem total` 等关键字的行。
-/// - `info`: 待填充的运行时信息结构体。
-///
-/// 出参：
-/// - 无（直接修改 `info` 的内存字段）。
 fn parse_mem_line(line: &str, info: &mut RuntimeInfo) {
     let mut total = 0u64;
     let mut used = 0u64;
@@ -639,13 +490,6 @@ fn parse_mem_line(line: &str, info: &mut RuntimeInfo) {
     info.mem_free_kb = free;
 }
 
-/// 从 `top` 输出的单条进程行中提取进程信息。
-///
-/// 入参：
-/// - `line`: 包含进程信息的单行文本。
-///
-/// 出参：
-/// - `Option<ProcessInfo>`: 成功返回进程信息，格式不匹配返回 `None`。
 fn parse_process_line(line: &str) -> Option<ProcessInfo> {
     let parts: Vec<&str> = line.split_whitespace().collect();
     if parts.len() < 11 {
@@ -673,15 +517,8 @@ fn parse_process_line(line: &str) -> Option<ProcessInfo> {
     })
 }
 
-/// 执行 `adb -s <serial> shell pm list packages` 并返回已安装包名集合。
-///
-/// 入参：
-/// - `serial`: 设备序列号。
-///
-/// 出参：
-/// - `Result<HashSet<String>>`: 成功返回包名集合，失败返回错误。
 pub fn fetch_package_list(serial: &str) -> Result<HashSet<String>> {
-    let output = Command::new("adb")
+    let output = new_command("adb")
         .args(["-s", serial, "shell", "pm", "list", "packages"])
         .output()
         .context(strings::ERR_RUN_PM_LIST_FAILED)?;
@@ -703,16 +540,8 @@ pub fn fetch_package_list(serial: &str) -> Result<HashSet<String>> {
     Ok(packages)
 }
 
-/// 执行 `adb -s <serial> shell am force-stop <package_name>` 强制停止指定应用。
-///
-/// 入参：
-/// - `serial`: 设备序列号。
-/// - `package_name`: 目标应用包名。
-///
-/// 出参：
-/// - `Result<()>`: 成功返回空值，失败返回执行错误。
 pub fn kill_process(serial: &str, package_name: &str) -> Result<()> {
-    let output = Command::new("adb")
+    let output = new_command("adb")
         .args(["-s", serial, "shell", "am", "force-stop", package_name])
         .output()
         .context(strings::ERR_RUN_AM_FORCE_STOP_FAILED)?;
