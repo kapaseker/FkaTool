@@ -1,6 +1,5 @@
 use iced::widget::{button, column, container, pick_list, row, scrollable, space, text, text_input};
 use iced::{Element, Length, Theme};
-use iced::system::theme;
 use crate::app::DeviceState;
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
@@ -78,7 +77,8 @@ impl DevicePage {
             ]
             .spacing(dimens::SPACING_MEDIUM)
             .align_y(iced::Alignment::Center),
-            row![open_settings_button, open_developer_options_button].spacing(dimens::SPACING_MEDIUM),
+            row![open_settings_button, open_developer_options_button]
+                .spacing(dimens::SPACING_MEDIUM),
             get_signature_button,
         ]
         .spacing(dimens::SPACING_LARGE);
@@ -165,7 +165,7 @@ impl DevicePage {
                     .padding(dimens::PADDING_SMALL)
                     .style(|theme: &Theme, status: button::Status|
                         {
-                            let mut style = button_style_gray_bg(status, dimens::RADIUS_DEFAULT, false);
+                            let mut style = button_style_gray_bg(status, dimens::WIFI_DEVICE_ITEM_RADIUS, false);
                             style.text_color = theme.palette().text;
                             style
                         }

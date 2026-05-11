@@ -36,3 +36,4 @@ pub const KILL_ICON_SIZE: f32 = 16.0;
 pub const KILL_ICON_PADDING: u16 = 4;
 
 pub const WIFI_COMBO_MENU_HEIGHT: f32 = 200.0;
+pub const WIFI_DEVICE_ITEM_RADIUS: f32 = 4.0;
