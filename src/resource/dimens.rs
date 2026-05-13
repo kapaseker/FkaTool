@@ -32,8 +32,7 @@ pub const RUNTIME_PROC_PROGRESS_HEIGHT: f32 = 16.0;
 pub const SORT_ICON_SIZE: f32 = 14.0;
 pub const SORT_HEADER_PADDING: f32 = 2.0;
 pub const SORT_HEADER_FONT_SIZE: f32 = 14.0;
-pub const KILL_ICON_SIZE: f32 = 16.0;
+pub const KILL_ICON_SIZE: f32 = 12.0;
 pub const KILL_ICON_PADDING: u16 = 4;
 
 pub const WIFI_COMBO_MENU_HEIGHT: f32 = 200.0;
-pub const WIFI_DEVICE_ITEM_RADIUS: f32 = 4.0;

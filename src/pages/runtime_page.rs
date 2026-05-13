@@ -5,6 +5,7 @@ use crate::app::{RuntimeState, SortColumn};
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
 use crate::util::sort::SortDirection;
+use crate::widget::gray_button::button_style_gray_bg;
 use crate::widget::search_input::search_input;
 use crate::widget::sort_header::sort_header;
 use crate::widget::title_bar::title_bar;
@@ -72,6 +73,8 @@ impl RuntimePage {
             if info.mem_total_kb > 0 {
                 let mem_usage =
                     (info.mem_used_kb as f64 / info.mem_total_kb as f64 * 100.0).clamp(0.0, 100.0) as f32;
+                let mem_free =
+                    (info.mem_free_kb as f64 / info.mem_total_kb as f64 * 100.0).clamp(0.0, 100.0);
                 let mem_percent_text = format!("{:.1}%", mem_usage);
 
                 let mem_section = column![
@@ -87,11 +90,11 @@ impl RuntimePage {
                     ])
                     .width(Length::Fill),
                     text(format!(
-                        "{}: {:.1}MB / {}: {:.1}MB",
+                        "{}: {:.1}% / {}: {:.1}%",
                         strings::MEM_USED_LABEL,
-                        info.mem_used_kb as f64 / 1024.0,
-                        strings::MEM_TOTAL_LABEL,
-                        info.mem_total_kb as f64 / 1024.0,
+                        mem_usage,
+                        strings::MEM_FREE_LABEL,
+                        mem_free,
                     ))
                     .size(dimens::TEXT_SIZE_DESC),
                 ]
@@ -201,11 +204,7 @@ impl RuntimePage {
                         let kill_btn: Element<'_, Message> = button(kill_icon)
                             .padding(2)
                             .on_press(Message::RuntimeKillProcess(proc.args.clone()))
-                            .style(|_theme: &Theme, _status| button::Style {
-                                background: Some(iced::Background::Color(iced::Color::TRANSPARENT)),
-                                border: Border::default(),
-                                ..button::Style::default()
-                            })
+                            .style(|_theme: &Theme, status| button_style_gray_bg(status, dimens::RADIUS_MINI, false))
                             .into();
                         row![
                             text(&proc.args)
@@ -214,6 +213,7 @@ impl RuntimePage {
                         ]
                         .spacing(2)
                         .width(Length::FillPortion(4))
+                        .align_y(iced::Alignment::Center)
                         .into()
                     } else {
                         text(&proc.args)

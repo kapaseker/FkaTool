@@ -5,6 +5,8 @@ pub const REFRESH: &str = "刷新";
 pub const GET_DEVICE_SIGNATURE: &str = "获取设备签名";
 pub const OPEN_SYSTEM_SETTINGS: &str = "打开系统设置";
 pub const OPEN_DEVELOPER_OPTIONS: &str = "打开开发者选项";
+pub const SEND_HOME_KEY: &str = "HOME";
+pub const SEND_BACK_KEY: &str = "BACK";
 pub const SAVE: &str = "保存";
 pub const CANCEL: &str = "取消";
 pub const EDIT: &str = "编辑";
@@ -18,7 +20,7 @@ pub const INSTALLED: &str = " ✓";
 pub const NOT_INSTALLED: &str = " ✗";
 pub const DEVICE_PAGE: &str = "设备";
 pub const STARTUP_PAGE: &str = "启动工具";
-pub const APK_PAGE: &str = "APK 校验";
+pub const APK_PAGE: &str = "APK";
 
 // WiFi ADB
 pub const WIFI_ADB_TITLE: &str = "WiFi ADB 连接";
@@ -105,6 +107,7 @@ pub const CPU_SYSTEM_LABEL: &str = "系统";
 pub const CPU_IDLE_LABEL: &str = "空闲";
 pub const MEM_USED_LABEL: &str = "已用";
 pub const MEM_TOTAL_LABEL: &str = "总计";
+pub const MEM_FREE_LABEL: &str = "空闲";
 pub const ERR_RUN_TOP_FAILED: &str = "执行 `top` 失败";
 pub const ERR_TOP_NON_ZERO: &str = "`top` 返回失败：{}";
 pub const REFRESH_INTERVAL: &str = "刷新间隔";

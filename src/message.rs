@@ -36,6 +36,10 @@ pub enum Message {
     DeviceOpenSystemSettings,
     /// 打开设备开发者选项界面。
     DeviceOpenDeveloperOptions,
+    /// 向设备发送 HOME 按键事件。
+    DevicePressHome,
+    /// 向设备发送 BACK 按键事件。
+    DevicePressBack,
     /// 设备签名信息加载完成回调。
     /// - `Ok(SignatureInfo)`: 签名信息。
     /// - `Err(String)`: 错误信息。

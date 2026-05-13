@@ -68,6 +68,17 @@ impl DevicePage {
             ])
             .on_press(Message::DeviceLoadDevices);
 
+        let home_button = button(strings::SEND_HOME_KEY)
+            .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
+            .on_press_maybe(
+                state.selected_device.as_ref().map(|_| Message::DevicePressHome),
+            );
+        let back_button = button(strings::SEND_BACK_KEY)
+            .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
+            .on_press_maybe(
+                state.selected_device.as_ref().map(|_| Message::DevicePressBack),
+            );
+
         let mut body = column![
             row![
                 text(strings::DEVICE_LABEL).width(Length::Shrink),
@@ -78,6 +89,8 @@ impl DevicePage {
             .spacing(dimens::SPACING_MEDIUM)
             .align_y(iced::Alignment::Center),
             row![open_settings_button, open_developer_options_button]
+                .spacing(dimens::SPACING_MEDIUM),
+            row![home_button, back_button]
                 .spacing(dimens::SPACING_MEDIUM),
             get_signature_button,
         ]
@@ -165,7 +178,7 @@ impl DevicePage {
                     .padding(dimens::PADDING_SMALL)
                     .style(|theme: &Theme, status: button::Status|
                         {
-                            let mut style = button_style_gray_bg(status, dimens::WIFI_DEVICE_ITEM_RADIUS, false);
+                            let mut style = button_style_gray_bg(status, dimens::RADIUS_DEFAULT, false);
                             style.text_color = theme.palette().text;
                             style
                         }

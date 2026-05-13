@@ -132,6 +132,21 @@ pub fn open_developer_options(serial: &str) -> Result<()> {
     Ok(())
 }
 
+pub const KEYCODE_HOME: &str = "KEYCODE_HOME";
+pub const KEYCODE_BACK: &str = "KEYCODE_BACK";
+
+pub fn send_key_event(serial: &str, keycode: &str) -> Result<()> {
+    let output = new_command("adb")
+        .args(["-s", serial, "shell", "input", "keyevent", keycode])
+        .output()
+        .context("Failed to send key event")?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        bail!("Key event failed: {}", message);
+    }
+    Ok(())
+}
+
 pub fn list_device_props(serial: &str) -> Result<Vec<DeviceProp>> {
     let output = new_command("adb")
         .args(["-s", serial, "shell", "getprop"])
@@ -462,25 +477,24 @@ fn parse_mem_line(line: &str, info: &mut RuntimeInfo) {
     let mut used = 0u64;
     let mut free = 0u64;
 
-    for token in line.split(|c: char| c == ',' || c == ' ') {
-        let t = token.trim();
+    for segment in line.split(',') {
+        let t = segment.trim();
         if t.is_empty() {
             continue;
         }
         let lower = t.to_lowercase();
 
-        let has_num = t.chars().any(|c| c.is_ascii_digit());
-        if !has_num {
+        if !t.chars().any(|c| c.is_ascii_digit()) {
             continue;
         }
 
         let val_kb = parse_kb_value(t);
 
-        if total == 0 && lower.contains("total") {
+        if total == 0 && lower.contains("total") && val_kb > 0 {
             total = val_kb;
-        } else if used == 0 && lower.contains("used") {
+        } else if used == 0 && lower.contains("used") && val_kb > 0 {
             used = val_kb;
-        } else if free == 0 && lower.contains("free") {
+        } else if free == 0 && lower.contains("free") && val_kb > 0 {
             free = val_kb;
         }
     }
