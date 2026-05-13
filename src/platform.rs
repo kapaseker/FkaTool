@@ -6,9 +6,12 @@ use std::process::Command;
 
 use anyhow::{Context, Result, anyhow, bail};
 use log::{debug, warn};
+use quick_xml::events::Event;
+use quick_xml::Reader;
 use crate::resource::strings;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+pub const BRANCH_FETCH_CONCURRENCY: usize = 4;
 
 pub fn new_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
@@ -26,6 +29,18 @@ pub fn keytool_installed() -> bool {
 
 pub fn apksigner_installed() -> bool {
     tool_installed("apksigner")
+}
+
+pub fn git_installed() -> bool {
+    tool_installed("git")
+}
+
+pub fn is_git_repo(path: &Path) -> bool {
+    path.join(".git").exists()
+}
+
+pub fn is_repo_dir(path: &Path) -> bool {
+    path.join(".repo/manifests/default.xml").exists()
 }
 
 fn tool_installed(tool: &str) -> bool {
@@ -565,4 +580,127 @@ pub fn kill_process(serial: &str, package_name: &str) -> Result<()> {
         bail!(message);
     }
     Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct RepoProject {
+    pub path: String,
+    pub name: String,
+    pub xml_branch: Option<String>,
+    pub local_branch: Option<String>,
+    pub actual_remote_branch: Option<String>,
+}
+
+pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
+    let manifest_path = Path::new(repo_path).join(".repo/manifests/default.xml");
+    if !manifest_path.exists() {
+        bail!(strings::NO_MANIFEST_FILE);
+    }
+
+    let content = std::fs::read_to_string(&manifest_path)
+        .with_context(|| format!("读取 {} 失败", manifest_path.display()))?;
+
+    let mut reader = Reader::from_str(&content);
+    reader.config_mut().trim_text(true);
+
+    let mut projects = Vec::new();
+    let mut buf = Vec::new();
+    let mut default_revision: Option<String> = None;
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == b"default" => {
+                for attr in e.attributes().flatten() {
+                    if attr.key.as_ref() == b"revision" {
+                        default_revision = attr.unescape_value().ok().map(|v| v.into_owned());
+                    }
+                }
+            }
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == b"project" => {
+                let mut path = None;
+                let mut name = None;
+                let mut revision = None;
+                for attr in e.attributes().flatten() {
+                    match attr.key.as_ref() {
+                        b"path" => path = attr.unescape_value().ok().map(|v| v.into_owned()),
+                        b"name" => name = attr.unescape_value().ok().map(|v| v.into_owned()),
+                        b"revision" => revision = attr.unescape_value().ok().map(|v| v.into_owned()),
+                        _ => {}
+                    }
+                }
+                if let (Some(p), Some(n)) = (path, name) {
+                    let xml_branch = revision.or(default_revision.clone());
+                    projects.push(RepoProject {
+                        path: p,
+                        name: n,
+                        xml_branch,
+                        local_branch: None,
+                        actual_remote_branch: None,
+                    });
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    Ok(projects)
+}
+
+pub fn fetch_project_branches(repo_path: &str, projects: &mut [RepoProject]) {
+    for project in projects.iter_mut() {
+        let project_dir = Path::new(repo_path).join(&project.path);
+        if !project_dir.exists() {
+            continue;
+        }
+
+        let local = new_command("git")
+            .current_dir(&project_dir)
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string());
+        project.local_branch = local;
+
+        let remote = new_command("git")
+            .current_dir(&project_dir)
+            .args(["rev-parse", "--abbrev-ref", "@{upstream}"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string());
+        project.actual_remote_branch = remote;
+    }
+}
+
+pub fn fetch_single_project_branch(repo_path: &str, project_path: &str) -> (Option<String>, Option<String>) {
+    let project_dir = Path::new(repo_path).join(project_path);
+    if !project_dir.exists() {
+        return (None, None);
+    }
+
+    let local = new_command("git")
+        .current_dir(&project_dir)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string());
+
+    let remote = new_command("git")
+        .current_dir(&project_dir)
+        .args(["rev-parse", "--abbrev-ref", "@{upstream}"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string());
+
+    (local, remote)
 }

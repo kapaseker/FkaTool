@@ -9,6 +9,14 @@ pub struct Launcher {
     pub path: String,
 }
 
+#[derive(Debug, Clone)]
+/// Repo 实体，表示一个 Git 仓库目录配置。
+pub struct Repo {
+    pub id: i64,
+    pub name: String,
+    pub path: String,
+}
+
 /// SQLite 数据访问层，负责启动器配置的持久化。
 pub struct Db {
     conn: Mutex<Connection>,
@@ -36,6 +44,14 @@ impl Db {
             "CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            )",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS repos (
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                path TEXT NOT NULL
             )",
             [],
         )?;
@@ -112,6 +128,48 @@ impl Db {
     pub fn delete_launcher(&self, id: i64) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM launchers WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn get_repos(&self) -> Result<Vec<Repo>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id, name, path FROM repos")?;
+        let repo_iter = stmt.query_map([], |row| {
+            Ok(Repo {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                path: row.get(2)?,
+            })
+        })?;
+
+        let mut repos = Vec::new();
+        for repo in repo_iter {
+            repos.push(repo?);
+        }
+        Ok(repos)
+    }
+
+    pub fn add_repo(&self, name: &str, path: &str) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO repos (name, path) VALUES (?1, ?2)",
+            params![name, path],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn delete_repo(&self, id: i64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM repos WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn update_repo(&self, id: i64, name: &str, path: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE repos SET name = ?1, path = ?2 WHERE id = ?3",
+            params![name, path, id],
+        )?;
         Ok(())
     }
 

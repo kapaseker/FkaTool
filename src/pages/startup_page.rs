@@ -1,10 +1,11 @@
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::widget::{button, column, row, scrollable, text, text_input};
 use iced::{Element, Length};
 
 use crate::app::StartupState;
 use crate::message::Message;
 use crate::resource::{dimens, image, strings};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
+use crate::widget::list_item::{delete_confirm_buttons, list_item};
 use crate::widget::overlay_sheet::overlay_sheet;
 use crate::widget::title_bar::title_bar;
 
@@ -20,6 +21,12 @@ impl StartupPage {
     /// 出参：
     /// - `Element<'_, Message>`: 启动页对应的 UI 节点。
     pub fn view(state: &StartupState) -> Element<'_, Message> {
+        let edit_action = {
+            let mut opt = IconButtonOption::new(image::ICON_SETTING);
+            opt.on_press(Message::StartupToggleEditMode);
+            opt.tip(strings::TOOLTIP_EDIT_MODE);
+            icon_button(opt)
+        };
         let add_action = {
             let mut opt = IconButtonOption::new(image::ICON_ADD);
             opt.on_press(Message::StartupStartCreate);
@@ -28,37 +35,47 @@ impl StartupPage {
         let header = title_bar(
             strings::STARTUP_PAGE,
             Message::NavigateToHome,
-            [add_action],
+            [edit_action, add_action],
         );
 
-        let mut launchers_column = column![].spacing(dimens::SPACING_LARGE);
+        let mut launchers_column = column![].spacing(dimens::SPACING_SMALL);
 
         for launcher in &state.launchers {
             let id = launcher.id;
             let path = launcher.path.clone();
-            let row_content = row![
-                column![
-                    text(&launcher.name).size(dimens::TEXT_SIZE_TITLE),
-                    text(&launcher.path)
-                        .size(dimens::TEXT_SIZE_DEFAULT)
-                        .style(text::secondary),
-                ]
-                .width(Length::Fill),
-                button(strings::LAUNCH)
-                    .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
-                    .on_press(Message::StartupLaunchProgram(path)),
-                button(strings::EDIT)
-                    .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
-                    .on_press(Message::StartupEditLauncher(id)),
-                button(strings::DELETE)
-                    .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
-                    .on_press(Message::StartupDeleteLauncher(id)),
-            ]
-            .spacing(dimens::SPACING_MEDIUM)
-            .align_y(iced::Alignment::Center);
 
-            launchers_column =
-                launchers_column.push(container(row_content).padding(dimens::PADDING_SMALL));
+            let mut actions: Vec<Element<'_, Message>> = Vec::new();
+            if state.deleting_id == Some(id) {
+                let [confirm, cancel] = delete_confirm_buttons(
+                    Message::StartupDeleteLauncher(id),
+                    Message::StartupCancelDelete,
+                );
+                actions.push(confirm);
+                actions.push(cancel);
+            } else if state.edit_mode {
+                actions.push(
+                    button(strings::EDIT)
+                        .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
+                        .on_press(Message::StartupEditLauncher(id))
+                        .into(),
+                );
+                actions.push(
+                    button(strings::DELETE)
+                        .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
+                        .on_press(Message::StartupConfirmDelete(id))
+                        .into(),
+                );
+            }
+
+            let item = list_item(
+                &launcher.name,
+                &launcher.path,
+                actions,
+                Some(Message::StartupLaunchProgram(path)),
+                state.edit_mode,
+            );
+
+            launchers_column = launchers_column.push(item);
         }
 
         let form = column![

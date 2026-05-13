@@ -16,6 +16,8 @@ pub enum Message {
     NavigateToDisk,
     /// 导航到运行时信息页。
     NavigateToRuntime,
+    /// 导航到 Repo 管理页。
+    NavigateToRepo,
 
     /// 空操作，不触发任何状态变更。
     NoOp,
@@ -115,6 +117,56 @@ pub enum Message {
     /// 触发启动指定程序。
     /// - `String`: 目标程序的可执行文件路径。
     StartupLaunchProgram(String),
+    /// 切换启动器页编辑模式。
+    StartupToggleEditMode,
+    /// 启动器删除二次确认（进入确认态）。
+    /// - `i64`: 待确认删除的启动器 ID。
+    StartupConfirmDelete(i64),
+    /// 取消启动器删除确认。
+    StartupCancelDelete,
+
+    // ==================== Repo 管理 ====================
+    /// 触发加载 Repo 列表。
+    RepoLoadRepos,
+    /// Repo 列表加载完成回调。
+    RepoReposLoaded(Result<Vec<crate::db::Repo>, String>),
+    /// 触发创建新 Repo。
+    RepoStartCreate,
+    /// Repo 名称输入框内容变化。
+    RepoNameInputChanged(String),
+    /// Repo 路径输入框内容变化。
+    RepoPathInputChanged(String),
+    /// 触发打开目录选择对话框。
+    RepoPickFolder,
+    /// 目录选择对话框关闭回调。
+    RepoFolderPicked(Option<String>),
+    /// 触发保存 Repo。
+    RepoSaveRepo,
+    /// 取消编辑 Repo。
+    RepoCancelEdit,
+    /// 触发删除指定 Repo。
+    RepoDeleteRepo(i64),
+    /// 切换 Repo 页编辑模式。
+    RepoToggleEditMode,
+    /// 触发编辑指定 Repo。
+    /// - `i64`: 待编辑 Repo 的 ID。
+    RepoEditRepo(i64),
+    /// Repo 删除二次确认（进入确认态）。
+    /// - `i64`: 待确认删除的 Repo ID。
+    RepoConfirmDelete(i64),
+    /// 取消 Repo 删除确认。
+    RepoCancelDelete,
+    /// 触发打开 Repo 所在目录。
+    /// - `String`: 目标目录路径。
+    RepoOpenFolder(String),
+    /// 导航到 Repo 详情页。
+    NavigateToRepoDetail { id: i64, name: String, path: String },
+    /// 从 Repo 详情页返回。
+    RepoDetailBack,
+    /// Repo Manifest 解析完成回调。
+    RepoDetailManifestLoaded(Result<Vec<crate::platform::RepoProject>, String>),
+    /// 单个项目分支信息加载完成回调（项目索引, 本地分支, 实际远端分支）。
+    RepoDetailBranchLoaded(usize, Option<String>, Option<String>),
 
     // ==================== 运行时信息 ====================
     /// 定时刷新 tick，触发重新获取运行时信息。

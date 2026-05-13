@@ -2,6 +2,7 @@ use iced::Element;
 use iced::Task;
 use std::collections::HashSet;
 use std::sync::Arc;
+use tokio::sync::Semaphore;
 
 use crate::db::Db;
 use crate::message::Message;
@@ -12,11 +13,14 @@ use crate::pages::home_page::HomePage;
 use crate::pages::prop_page::PropPage;
 use crate::pages::runtime_page::RuntimePage;
 use crate::pages::startup_page::StartupPage;
+use crate::pages::repo_detail_page::RepoDetailPage;
+use crate::pages::repo_page::RepoPage;
 use crate::platform::{
     adb_installed, apksigner_installed, connect_adb_wifi, fetch_framework_signature, fetch_package_list,
-    fetch_runtime_info, get_apk_signature, kill_process, keytool_installed,
-    list_adb_devices, list_device_props, list_disk_info, open_developer_options, open_system_settings, send_key_event, KEYCODE_BACK, KEYCODE_HOME,
-    DeviceInfo, DeviceProp, DiskInfo, RuntimeInfo, SignatureInfo,
+    fetch_runtime_info, get_apk_signature, git_installed, kill_process, keytool_installed,
+    list_adb_devices, list_device_props, list_disk_info, open_developer_options, open_system_settings,
+    fetch_single_project_branch, parse_repo_manifest, send_key_event, KEYCODE_BACK, KEYCODE_HOME,
+    BRANCH_FETCH_CONCURRENCY, DeviceInfo, DeviceProp, DiskInfo, RepoProject, RuntimeInfo, SignatureInfo,
 };
 use crate::resource::strings;
 use crate::util::sort::SortDirection;
@@ -104,6 +108,8 @@ pub enum ActivePage {
     Disk,
     Runtime,
     Apk,
+    Repo,
+    RepoDetail,
 }
 
 /// 应用根状态，负责持有页面状态与共享资源。
@@ -118,6 +124,8 @@ pub struct App {
     runtime_state: RuntimeState,
     startup_state: StartupState,
     apk_state: ApkState,
+    repo_state: RepoState,
+    repo_detail_state: RepoDetailState,
     db: Arc<Db>,
 }
 
@@ -219,6 +227,8 @@ pub struct StartupState {
     pub input_path: String,
     pub editing_id: Option<i64>,
     pub editor_open: bool,
+    pub edit_mode: bool,
+    pub deleting_id: Option<i64>,
 }
 
 #[derive(Debug, Default)]
@@ -228,6 +238,33 @@ pub struct ApkState {
     pub signature: Option<(String, String)>,
     pub loading: bool,
     pub status_message: Option<String>,
+}
+
+#[derive(Debug, Default)]
+/// Repo 管理页状态。
+pub struct RepoState {
+    pub repos: Vec<crate::db::Repo>,
+    pub input_name: String,
+    pub input_path: String,
+    pub editor_open: bool,
+    pub git_installed: bool,
+    pub error_message: Option<String>,
+    pub edit_mode: bool,
+    pub deleting_id: Option<i64>,
+    pub editing_id: Option<i64>,
+}
+
+#[derive(Debug, Default)]
+/// Repo 详情页状态。
+pub struct RepoDetailState {
+    pub repo_id: i64,
+    pub repo_name: String,
+    pub repo_path: String,
+    pub projects: Vec<RepoProject>,
+    pub loading: bool,
+    pub scanning_branches: bool,
+    pub branch_tasks_remaining: usize,
+    pub error_message: Option<String>,
 }
 
 impl Default for App {
@@ -251,6 +288,11 @@ impl Default for App {
             runtime_state: RuntimeState::default(),
             startup_state: StartupState::default(),
             apk_state: ApkState::default(),
+            repo_state: RepoState {
+                git_installed: git_installed(),
+                ..RepoState::default()
+            },
+            repo_detail_state: RepoDetailState::default(),
             db: Arc::new(db),
         }
     }
@@ -661,6 +703,201 @@ impl App {
             Message::StartupLaunchProgram(path) => {
                 let _ = crate::platform::new_command(&path).spawn();
             }
+            Message::StartupToggleEditMode => {
+                self.startup_state.edit_mode = !self.startup_state.edit_mode;
+                if !self.startup_state.edit_mode {
+                    self.startup_state.deleting_id = None;
+                }
+            }
+            Message::StartupConfirmDelete(id) => {
+                self.startup_state.deleting_id = Some(id);
+            }
+            Message::StartupCancelDelete => {
+                self.startup_state.deleting_id = None;
+            }
+            Message::NavigateToRepo => {
+                self.active_page = ActivePage::Repo;
+                return self.load_repos_task();
+            }
+            Message::RepoLoadRepos => {
+                return self.load_repos_task();
+            }
+            Message::RepoReposLoaded(result) => {
+                if let Ok(repos) = result {
+                    self.repo_state.repos = repos;
+                }
+            }
+            Message::RepoStartCreate => {
+                self.repo_state.input_name.clear();
+                self.repo_state.input_path.clear();
+                self.repo_state.editor_open = true;
+                self.repo_state.error_message = None;
+            }
+            Message::RepoNameInputChanged(name) => {
+                self.repo_state.input_name = name;
+            }
+            Message::RepoPathInputChanged(path) => {
+                self.repo_state.input_path = path;
+            }
+            Message::RepoPickFolder => {
+                return Task::perform(
+                    async {
+                        let folder = rfd::AsyncFileDialog::new()
+                            .pick_folder()
+                            .await;
+                        folder.map(|f| f.path().to_string_lossy().to_string())
+                    },
+                    Message::RepoFolderPicked,
+                );
+            }
+            Message::RepoFolderPicked(path) => {
+                if let Some(p) = path {
+                    let path_buf = std::path::PathBuf::from(&p);
+                    if !crate::platform::is_repo_dir(&path_buf) {
+                        self.repo_state.error_message = Some(strings::NOT_REPO_DIR.to_string());
+                    } else {
+                        self.repo_state.input_path = p;
+                        if self.repo_state.input_name.trim().is_empty() {
+                            self.repo_state.input_name = path_buf
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                        }
+                        self.repo_state.error_message = None;
+                    }
+                }
+            }
+            Message::RepoSaveRepo => {
+                let name = self.repo_state.input_name.trim();
+                let path = self.repo_state.input_path.trim();
+
+                if name.is_empty() || path.is_empty() {
+                    return Task::none();
+                }
+
+                if let Some(id) = self.repo_state.editing_id {
+                    let _ = self.db.update_repo(id, name, path);
+                } else {
+                    let _ = self.db.add_repo(name, path);
+                }
+
+                self.repo_state.input_name.clear();
+                self.repo_state.input_path.clear();
+                self.repo_state.editing_id = None;
+                self.repo_state.editor_open = false;
+                self.repo_state.error_message = None;
+
+                return self.load_repos_task();
+            }
+            Message::RepoCancelEdit => {
+                self.repo_state.input_name.clear();
+                self.repo_state.input_path.clear();
+                self.repo_state.editing_id = None;
+                self.repo_state.editor_open = false;
+                self.repo_state.error_message = None;
+            }
+            Message::RepoDeleteRepo(id) => {
+                let _ = self.db.delete_repo(id);
+                self.repo_state.deleting_id = None;
+                return self.load_repos_task();
+            }
+            Message::RepoToggleEditMode => {
+                self.repo_state.edit_mode = !self.repo_state.edit_mode;
+                if !self.repo_state.edit_mode {
+                    self.repo_state.deleting_id = None;
+                }
+            }
+            Message::RepoEditRepo(id) => {
+                if let Some(repo) = self.repo_state.repos.iter().find(|r| r.id == id) {
+                    self.repo_state.input_name = repo.name.clone();
+                    self.repo_state.input_path = repo.path.clone();
+                    self.repo_state.editing_id = Some(id);
+                    self.repo_state.editor_open = true;
+                    self.repo_state.error_message = None;
+                }
+            }
+            Message::RepoConfirmDelete(id) => {
+                self.repo_state.deleting_id = Some(id);
+            }
+            Message::RepoCancelDelete => {
+                self.repo_state.deleting_id = None;
+            }
+            Message::RepoOpenFolder(path) => {
+                let _ = crate::platform::new_command(&path).spawn();
+            }
+            Message::NavigateToRepoDetail { id, name, path } => {
+                self.active_page = ActivePage::RepoDetail;
+                self.repo_detail_state.repo_id = id;
+                self.repo_detail_state.repo_name = name;
+                self.repo_detail_state.repo_path = path.clone();
+                self.repo_detail_state.projects.clear();
+                self.repo_detail_state.loading = true;
+                self.repo_detail_state.scanning_branches = false;
+                self.repo_detail_state.branch_tasks_remaining = 0;
+                self.repo_detail_state.error_message = None;
+                return Task::perform(
+                    async move {
+                        parse_repo_manifest(&path).map_err(|e| e.to_string())
+                    },
+                    Message::RepoDetailManifestLoaded,
+                );
+            }
+            Message::RepoDetailBack => {
+                self.active_page = ActivePage::Repo;
+                self.repo_detail_state.scanning_branches = false;
+                self.repo_detail_state.branch_tasks_remaining = 0;
+            }
+            Message::RepoDetailManifestLoaded(result) => {
+                match result {
+                    Ok(projects) => {
+                        self.repo_detail_state.error_message = None;
+                        self.repo_detail_state.loading = false;
+                        self.repo_detail_state.scanning_branches = true;
+                        self.repo_detail_state.projects = projects;
+                        let repo_path = self.repo_detail_state.repo_path.clone();
+                        let count = self.repo_detail_state.projects.len();
+                        self.repo_detail_state.branch_tasks_remaining = count;
+                        let semaphore = Arc::new(Semaphore::new(BRANCH_FETCH_CONCURRENCY));
+                        let tasks: Vec<_> = (0..count)
+                            .map(|i| {
+                                let path = self.repo_detail_state.projects[i].path.clone();
+                                let rp = repo_path.clone();
+                                let sem = semaphore.clone();
+                                Task::perform(
+                                    async move {
+                                        let _permit = sem.acquire().await.unwrap();
+                                        let (local, remote) = tokio::task::spawn_blocking(move || {
+                                            fetch_single_project_branch(&rp, &path)
+                                        }).await.unwrap();
+                                        (i, local, remote)
+                                    },
+                                    |(i, local, remote)| Message::RepoDetailBranchLoaded(i, local, remote),
+                                )
+                            })
+                            .collect();
+                        return Task::batch(tasks);
+                    }
+                    Err(err) => {
+                        self.repo_detail_state.loading = false;
+                        self.repo_detail_state.projects.clear();
+                        self.repo_detail_state.error_message = Some(err);
+                    }
+                }
+            }
+            Message::RepoDetailBranchLoaded(idx, local, remote) => {
+                if !self.repo_detail_state.scanning_branches {
+                    return Task::none();
+                }
+                if let Some(project) = self.repo_detail_state.projects.get_mut(idx) {
+                    project.local_branch = local;
+                    project.actual_remote_branch = remote;
+                }
+                self.repo_detail_state.branch_tasks_remaining =
+                    self.repo_detail_state.branch_tasks_remaining.saturating_sub(1);
+                if self.repo_detail_state.branch_tasks_remaining == 0 {
+                    self.repo_detail_state.scanning_branches = false;
+                }
+            }
             Message::NavigateToRuntime => {
                 let Some(serial) = self
                     .device_state
@@ -856,7 +1093,7 @@ impl App {
     pub fn view(&self) -> Element<'_, Message> {
         match self.active_page {
             ActivePage::Home => {
-                HomePage::view(self.adb_installed, self.keytool_installed, self.apksigner_installed)
+                HomePage::view(self.adb_installed, self.keytool_installed, self.apksigner_installed, self.repo_state.git_installed)
             }
             ActivePage::Device => DevicePage::view(&self.device_state),
             ActivePage::Prop => PropPage::view(&self.prop_state),
@@ -864,6 +1101,8 @@ impl App {
             ActivePage::Runtime => RuntimePage::view(&self.runtime_state),
             ActivePage::Startup => StartupPage::view(&self.startup_state),
             ActivePage::Apk => ApkPage::view(&self.apk_state),
+            ActivePage::Repo => RepoPage::view(&self.repo_state),
+            ActivePage::RepoDetail => RepoDetailPage::view(&self.repo_detail_state),
         }
     }
 
@@ -917,6 +1156,16 @@ impl App {
                 db.get_launchers().map_err(|e| e.to_string())
             },
             Message::StartupLaunchersLoaded,
+        )
+    }
+
+    fn load_repos_task(&self) -> Task<Message> {
+        let db = Arc::clone(&self.db);
+        Task::perform(
+            async move {
+                db.get_repos().map_err(|e| e.to_string())
+            },
+            Message::RepoReposLoaded,
         )
     }
 }

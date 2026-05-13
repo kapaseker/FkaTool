@@ -11,6 +11,7 @@ pub const ICON_SIZE: f32 = 20.0;
 pub const CLEAR_ICON_SIZE: f32 = 16.0;
 pub const CLEAR_BTN_PADDING: f32 = 4.0;
 
+pub const PADDING_LIST_ITEM: u16 = 4;
 pub const PADDING_SMALL: u16 = 8;
 pub const PADDING_MEDIUM: u16 = 12;
 pub const PADDING_LARGE: u16 = 16;

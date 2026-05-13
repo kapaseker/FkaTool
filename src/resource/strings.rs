@@ -135,3 +135,26 @@ pub const SELECT_APK_FILE: &str = "选择 APK 文件";
 pub const FILE_FILTER_APK: &str = "APK 文件";
 pub const READING_SIGNATURE: &str = "正在读取签名...";
 pub const APK_PATH_LABEL: &str = "APK 路径";
+
+// Repo page
+pub const REPO_PAGE: &str = "Repo 管理";
+pub const TOOL_GIT: &str = "git";
+pub const ADD_REPO: &str = "添加 Repo";
+pub const REPO_NAME_PLACEHOLDER: &str = "请输入 Repo 名称";
+pub const REPO_PATH_PLACEHOLDER: &str = "请选择 Git 仓库目录";
+pub const SELECT_FOLDER: &str = "选择目录";
+pub const NOT_REPO_DIR: &str = "不是 Repo 目录";
+pub const CONFIRM_DELETE: &str = "确认";
+pub const EDIT_MODE: &str = "编辑模式";
+pub const EDIT_REPO: &str = "编辑 Repo";
+pub const TOOLTIP_EDIT_MODE: &str = "编辑模式";
+
+// Repo detail page
+pub const LOADING_MANIFEST: &str = "正在解析 Manifest...";
+pub const LOADING_BRANCHES: &str = "正在扫描分支信息...";
+pub const ERR_MANIFEST_PARSE: &str = "解析 Manifest 失败：{}";
+pub const NO_MANIFEST_FILE: &str = "未找到 .repo/manifests/default.xml";
+pub const BRANCH_LOCAL: &str = "本地分支";
+pub const BRANCH_REMOTE_ACTUAL: &str = "实际远端";
+pub const BRANCH_REMOTE_XML: &str = "配置远端";
+pub const BRANCH_UNKNOWN: &str = "-";
