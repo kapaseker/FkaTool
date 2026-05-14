@@ -24,11 +24,12 @@ pub fn sort_header<'a, M: Clone + 'a>(
     on_sort: M,
 ) -> Element<'a, M> {
     let icon: Element<'a, M> = if is_active {
-        let icon_path = match direction {
+        let icon_data = match direction {
             SortDirection::Asc => crate::resource::image::ICON_SORT_UP,
             SortDirection::Desc => crate::resource::image::ICON_SORT_DOWN,
         };
-        svg::Svg::from_path(icon_path)
+        let handle = svg::Handle::from_memory(icon_data.to_vec());
+        svg::Svg::new(handle)
             .width(dimens::SORT_ICON_SIZE)
             .height(dimens::SORT_ICON_SIZE)
             .style(|theme: &Theme, _status| svg::Style {

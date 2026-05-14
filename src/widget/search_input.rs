@@ -33,7 +33,8 @@ pub fn search_input<'a, Message: Clone + 'a>(
         })
         .width(Length::Fill);
 
-    let clear_icon = svg::Svg::from_path(image::ICON_CLEAR)
+    let handle = svg::Handle::from_memory(image::ICON_CLEAR.to_vec());
+    let clear_icon = svg::Svg::new(handle)
         .width(dimens::CLEAR_ICON_SIZE)
         .height(dimens::CLEAR_ICON_SIZE)
         .style(|theme: &Theme, _status| svg::Style {

@@ -28,7 +28,7 @@ fn collect_images(dir: &Path, base: &Path, entries: &mut Vec<String>) {
                     .replace('\\', "/");
                 let const_name = to_const_name(&relative);
                 entries.push(format!(
-                    "pub const {}: &str = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/assets/image/{}\");",
+                    "pub const {}: &[u8] = include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/assets/image/{}\"));",
                     const_name, relative
                 ));
             }

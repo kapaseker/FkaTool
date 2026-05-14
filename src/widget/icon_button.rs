@@ -6,7 +6,7 @@ use iced::{Border, Element, Theme};
 use crate::resource::dimens;
 
 pub struct IconButtonOption<'a, Message: Clone + 'a> {
-    icon_path: &'a str,
+    icon_data: &'a [u8],
     on_press: Option<Message>,
     icon_size: f32,
     padding: iced::Padding,
@@ -15,9 +15,9 @@ pub struct IconButtonOption<'a, Message: Clone + 'a> {
 
 impl<'a, Message: Clone + 'a> IconButtonOption<'a, Message> {
 
-    pub fn new(icon_path: &'a str) -> Self {
+    pub fn new(icon_data: &'a [u8]) -> Self {
         Self {
-            icon_path,
+            icon_data,
             on_press: None,
             icon_size: dimens::ICON_SIZE,
             padding: dimens::PADDING_SMALL.into(),
@@ -49,7 +49,8 @@ impl<'a, Message: Clone + 'a> IconButtonOption<'a, Message> {
 }
 
 pub fn icon_button<'a, Message: Clone + 'a>(option: IconButtonOption<'a, Message>) -> Element<'a, Message> {
-    let icon = svg::Svg::from_path(option.icon_path)
+    let handle = svg::Handle::from_memory(option.icon_data.to_vec());
+    let icon = svg::Svg::new(handle)
         .width(option.icon_size)
         .height(option.icon_size)
         .style(|theme: &Theme, _status| svg::Style { color: Some(theme.palette().text) });

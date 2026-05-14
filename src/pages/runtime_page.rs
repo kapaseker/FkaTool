@@ -195,7 +195,8 @@ impl RuntimePage {
                     let can_kill = !state.packages_loading && state.packages.contains(&proc.args);
 
                     let args_cell: Element<'_, Message> = if can_kill {
-                        let kill_icon = svg::Svg::from_path(image::ICON_CLOSE)
+                        let handle = svg::Handle::from_memory(image::ICON_CLOSE.to_vec());
+                        let kill_icon = svg::Svg::new(handle)
                             .width(dimens::KILL_ICON_SIZE)
                             .height(dimens::KILL_ICON_SIZE)
                             .style(|theme: &Theme, _status| svg::Style {

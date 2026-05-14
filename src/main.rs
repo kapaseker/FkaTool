@@ -12,10 +12,10 @@ use log::{debug, warn};
 /// 出参：
 /// - 无（直接修改 `settings.icon`）。
 fn setup_window_icon(settings: &mut iced::window::Settings) {
-    if let Ok(icon) = iced::window::icon::from_file(image::APP_ICON_APP) {
+    if let Ok(icon) = iced::window::icon::from_file_data(image::APP_ICON_APP, None) {
         settings.icon = Some(icon);
     } else {
-        warn!("Failed to load icon from: {}", image::APP_ICON_APP);
+        warn!("Failed to load icon from embedded data");
     }
 }
 
