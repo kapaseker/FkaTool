@@ -100,6 +100,7 @@ pub const LOADING_PERMISSIONS: &str = "正在加载设备权限...";
 pub const NO_PERMISSIONS: &str = "未获取到设备权限";
 pub const NO_MATCHING_PERMISSIONS: &str = "没有匹配的权限";
 pub const PERMISSION_PROTECTION_LEVEL: &str = "protectionLevel";
+pub const FILTER_PROTECTION_LEVEL: &str = "保护级别过滤：";
 pub const ERR_RUN_ADB_PERMISSIONS_FAILED: &str = "执行 `pm list permissions` 失败";
 pub const ERR_ADB_PERMISSIONS_NON_ZERO: &str = "`pm list permissions` 返回失败：{}";
 pub const ERR_OPEN_SYSTEM_SETTINGS_FAILED: &str = "打开系统设置失败";

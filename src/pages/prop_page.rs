@@ -1,5 +1,6 @@
-use iced::widget::{button, column, row, scrollable, text};
+use iced::widget::{button, checkbox, column, row, scrollable, space, text};
 use iced::{Border, Element, Length, Task, Theme};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::app::ViewModel;
@@ -26,6 +27,7 @@ pub struct PropState {
     pub permissions: Vec<DevicePermission>,
     pub permission_search_query: String,
     pub loading_permissions: bool,
+    pub selected_protection_levels: Vec<String>,
 }
 
 impl Default for PropState {
@@ -39,6 +41,7 @@ impl Default for PropState {
             permissions: Vec::new(),
             permission_search_query: String::new(),
             loading_permissions: false,
+            selected_protection_levels: Vec::new(),
         }
     }
 }
@@ -53,6 +56,7 @@ pub enum PropMessage {
     PermissionsLoaded(Result<Vec<DevicePermission>, String>),
     SearchChanged(String),
     SearchClear,
+    ProtectionLevelToggled(String, bool),
     GoToDevice,
 }
 
@@ -68,6 +72,7 @@ impl ViewModel<PropMessage> for PropState {
                 self.permissions.clear();
                 self.permission_search_query.clear();
                 self.loading_permissions = false;
+                self.selected_protection_levels.clear();
                 Task::perform(
                     async move { list_device_props(&serial).map_err(|e| e.to_string()) },
                     PropMessage::PropsLoaded,
@@ -140,6 +145,7 @@ impl ViewModel<PropMessage> for PropState {
                 self.loading_permissions = true;
                 self.permissions.clear();
                 self.permission_search_query.clear();
+                self.selected_protection_levels.clear();
                 Task::perform(
                     async move { list_device_permissions(&serial).map_err(|e| e.to_string()) },
                     PropMessage::PermissionsLoaded,
@@ -168,6 +174,16 @@ impl ViewModel<PropMessage> for PropState {
                 match self.active_tab {
                     PropTab::Props => self.prop_search_query.clear(),
                     PropTab::Permissions => self.permission_search_query.clear(),
+                }
+                Task::none()
+            }
+            PropMessage::ProtectionLevelToggled(level, is_checked) => {
+                if is_checked {
+                    if !self.selected_protection_levels.contains(&level) {
+                        self.selected_protection_levels.push(level);
+                    }
+                } else {
+                    self.selected_protection_levels.retain(|l| l != &level);
                 }
                 Task::none()
             }
@@ -248,40 +264,80 @@ impl PropPage {
                 } else if state.permissions.is_empty() {
                     content = content.push(text(strings::NO_PERMISSIONS));
                 } else {
+                    let mut all_levels = BTreeSet::new();
+                    for perm in &state.permissions {
+                        if let Some(level) = &perm.protection_level {
+                            for part in level.split('|') {
+                                all_levels.insert(part.trim().to_string());
+                            }
+                        }
+                    }
+
+                    let mut filter_row = row![].spacing(dimens::SPACING_MEDIUM).align_y(iced::Alignment::Center);
+                    filter_row = filter_row.push(text(strings::FILTER_PROTECTION_LEVEL).size(dimens::TEXT_SIZE_DEFAULT));
+                    for level in &all_levels {
+                        let is_checked = state.selected_protection_levels.contains(level);
+                        let lvl1 = level.clone();
+                        let lvl2 = level.clone();
+                        filter_row = filter_row.push(
+                            checkbox(is_checked)
+                                .label(lvl1)
+                                .on_toggle(move |checked| {
+                                    PropMessage::ProtectionLevelToggled(lvl2.clone(), checked)
+                                }),
+                        );
+                    }
+                    content = content.push(filter_row.align_y(iced::Alignment::Center));
+
                     let query = search_query.to_lowercase();
+                    let selected = &state.selected_protection_levels;
                     let filtered: Vec<&DevicePermission> = state
                         .permissions
                         .iter()
-                        .filter(|p| query.is_empty() || p.name.to_lowercase().contains(&query))
+                        .filter(|p| {
+                            let name_match = query.is_empty() || p.name.to_lowercase().contains(&query);
+                            let level_match = if selected.is_empty() {
+                                true
+                            } else {
+                                match &p.protection_level {
+                                    Some(level) => selected.iter().all(|sel| {
+                                        level.split('|').any(|part| part.trim() == sel.as_str())
+                                    }),
+                                    None => false,
+                                }
+                            };
+                            name_match && level_match
+                        })
                         .collect();
 
                     if filtered.is_empty() {
                         content = content.push(text(strings::NO_MATCHING_PERMISSIONS));
                     } else {
                         for perm in &filtered {
-                            let mut item = column![text(&perm.name).size(dimens::TEXT_SIZE_DEFAULT)]
-                                .spacing(dimens::SPACING_SMALL);
+
+                            let mut item = column![text(&perm.name).size(dimens::TEXT_SIZE_TITLE)].spacing(dimens::SPACING_SMALL);
+
+                            if let Some(level) = &perm.protection_level {
+                                item = item.push(
+                                    text(format!("{}: {}", strings::PERMISSION_PROTECTION_LEVEL, level))
+                                        .size(dimens::TEXT_SIZE_DEFAULT),
+                                );
+                            }
 
                             if let Some(label) = &perm.label {
                                 item = item.push(
                                     text(format!("label: {}", label))
-                                        .size(dimens::TEXT_SIZE_DESC)
-                                        .style(text::secondary),
+                                        .size(dimens::TEXT_SIZE_DEFAULT)
                                 );
                             }
                             if let Some(desc) = &perm.description {
                                 item = item.push(
                                     text(format!("description: {}", desc))
-                                        .size(dimens::TEXT_SIZE_DESC)
-                                        .style(text::secondary),
+                                        .size(dimens::TEXT_SIZE_DEFAULT)
                                 );
                             }
-                            if let Some(level) = &perm.protection_level {
-                                item = item.push(
-                                    text(format!("{}: {}", strings::PERMISSION_PROTECTION_LEVEL, level))
-                                        .size(dimens::TEXT_SIZE_DESC),
-                                );
-                            }
+
+                            item = item.push(space().height(Length::Fixed(dimens::SPACING_MEDIUM)));
 
                             content = content.push(item);
                         }
@@ -302,7 +358,7 @@ impl PropPage {
         column![
             header,
             search_el,
-            scrollable(content).height(Length::Fill),
+            scrollable(content).width(Length::Fill).height(Length::Fill),
         ]
         .spacing(dimens::SPACING_MEDIUM)
         .padding(dimens::PADDING_LARGE)
