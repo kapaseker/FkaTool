@@ -69,6 +69,15 @@ pub struct DeviceProp {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevicePermission {
+    pub name: String,
+    pub package: String,
+    pub label: Option<String>,
+    pub description: Option<String>,
+    pub protection_level: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignatureInfo {
     pub sha1: String,
     pub sha256: String,
@@ -193,6 +202,58 @@ pub fn list_device_props(serial: &str) -> Result<Vec<DeviceProp>> {
         .collect();
 
     Ok(props)
+}
+
+pub fn list_device_permissions(serial: &str) -> Result<Vec<DevicePermission>> {
+    let output = new_command("adb")
+        .args(["-s", serial, "shell", "pm", "list", "permissions", "-f"])
+        .output()
+        .context(strings::ERR_RUN_ADB_PERMISSIONS_FAILED)?;
+    if !output.status.success() {
+        let message = strings::ERR_ADB_PERMISSIONS_NON_ZERO
+            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(message);
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut permissions = Vec::new();
+    let mut current: Option<DevicePermission> = None;
+
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+
+        if let Some(name) = trimmed.strip_prefix("+ permission:") {
+            if let Some(perm) = current.take() {
+                permissions.push(perm);
+            }
+            current = Some(DevicePermission {
+                name: name.to_string(),
+                package: String::new(),
+                label: None,
+                description: None,
+                protection_level: None,
+            });
+            continue;
+        }
+
+        if let Some(ref mut perm) = current {
+            if let Some(pkg) = trimmed.strip_prefix("package:") {
+                perm.package = pkg.to_string();
+            } else if let Some(val) = trimmed.strip_prefix("label:") {
+                perm.label = if val == "null" { None } else { Some(val.to_string()) };
+            } else if let Some(val) = trimmed.strip_prefix("description:") {
+                perm.description = if val == "null" { None } else { Some(val.to_string()) };
+            } else if let Some(val) = trimmed.strip_prefix("protectionLevel:") {
+                perm.protection_level = if val == "null" { None } else { Some(val.to_string()) };
+            }
+        }
+    }
+
+    if let Some(perm) = current {
+        permissions.push(perm);
+    }
+
+    Ok(permissions)
 }
 
 pub fn fetch_framework_signature(serial: &str) -> Result<SignatureInfo> {

@@ -91,6 +91,17 @@ pub const NO_PROPS: &str = "未获取到设备属性";
 pub const NO_MATCHING_PROPS: &str = "没有匹配的属性";
 pub const ERR_RUN_ADB_GETPROP_FAILED: &str = "执行 `adb getprop` 失败";
 pub const ERR_ADB_GETPROP_NON_ZERO: &str = "`adb getprop` 返回失败：{}";
+
+// Device permissions
+pub const TAB_PROPS: &str = "属性";
+pub const TAB_PERMISSIONS: &str = "权限";
+pub const PERMISSION_SEARCH_PLACEHOLDER: &str = "搜索权限名...";
+pub const LOADING_PERMISSIONS: &str = "正在加载设备权限...";
+pub const NO_PERMISSIONS: &str = "未获取到设备权限";
+pub const NO_MATCHING_PERMISSIONS: &str = "没有匹配的权限";
+pub const PERMISSION_PROTECTION_LEVEL: &str = "protectionLevel";
+pub const ERR_RUN_ADB_PERMISSIONS_FAILED: &str = "执行 `pm list permissions` 失败";
+pub const ERR_ADB_PERMISSIONS_NON_ZERO: &str = "`pm list permissions` 返回失败：{}";
 pub const ERR_OPEN_SYSTEM_SETTINGS_FAILED: &str = "打开系统设置失败";
 pub const ERR_OPEN_SYSTEM_SETTINGS_NON_ZERO: &str = "打开系统设置失败：{}";
 pub const ERR_OPEN_DEVELOPER_OPTIONS_FAILED: &str = "打开开发者选项失败";

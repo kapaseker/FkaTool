@@ -1,8 +1,12 @@
+use iced::Task;
 use iced::widget::{button, column, container, progress_bar, row, scrollable, stack, svg, text};
 use iced::{Border, Element, Length, Theme};
+use std::collections::HashSet;
+use std::sync::Arc;
 
-use crate::app::{RuntimeState, SortColumn};
-use crate::message::Message;
+use crate::app::ViewModel;
+use crate::db::Db;
+use crate::platform::{RuntimeInfo, fetch_runtime_info, fetch_package_list, kill_process};
 use crate::resource::{dimens, image, strings};
 use crate::util::sort::SortDirection;
 use crate::widget::gray_button::button_style_gray_bg;
@@ -10,21 +14,221 @@ use crate::widget::search_input::search_input;
 use crate::widget::sort_header::sort_header;
 use crate::widget::title_bar::title_bar;
 
-/// 运行时信息页，展示 CPU / 内存使用率与进程列表，支持定时刷新。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortColumn {
+    Pid,
+    User,
+    Cpu,
+    Mem,
+    Time,
+    Args,
+}
+
+impl SortColumn {
+    pub fn to_key(&self) -> &'static str {
+        match self {
+            Self::Pid => "pid",
+            Self::User => "user",
+            Self::Cpu => "cpu",
+            Self::Mem => "mem",
+            Self::Time => "time",
+            Self::Args => "args",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Self> {
+        match s {
+            "pid" => Some(Self::Pid),
+            "user" => Some(Self::User),
+            "cpu" => Some(Self::Cpu),
+            "mem" => Some(Self::Mem),
+            "time" => Some(Self::Time),
+            "args" => Some(Self::Args),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct RuntimeState {
+    pub device_serial: String,
+    pub info: Option<RuntimeInfo>,
+    pub loading: bool,
+    pub status_message: Option<String>,
+    pub refresh_interval: f64,
+    pub proc_search_query: String,
+    pub sort_column: SortColumn,
+    pub sort_direction: SortDirection,
+    pub packages: HashSet<String>,
+    pub packages_loading: bool,
+    pub kill_result: Option<Result<String, String>>,
+}
+
+impl Default for RuntimeState {
+    fn default() -> Self {
+        Self {
+            device_serial: String::new(),
+            info: None,
+            loading: false,
+            status_message: None,
+            refresh_interval: 1.0,
+            proc_search_query: String::new(),
+            sort_column: SortColumn::Pid,
+            sort_direction: SortDirection::Asc,
+            packages: HashSet::new(),
+            packages_loading: false,
+            kill_result: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum RuntimeMessage {
+    Init { serial: String },
+    RefreshTick,
+    InfoLoaded(Result<RuntimeInfo, String>),
+    IntervalChanged(f64),
+    SearchChanged(String),
+    SearchClear,
+    SortChanged(SortColumn),
+    PackagesLoaded(Result<HashSet<String>, String>),
+    KillProcess(String),
+    KillResult(Result<String, String>),
+    GoToHome,
+    GoToDevice,
+}
+
+impl ViewModel<RuntimeMessage> for RuntimeState {
+    fn update(&mut self, msg: RuntimeMessage, db: &Arc<Db>) -> Task<RuntimeMessage> {
+        match msg {
+            RuntimeMessage::Init { serial } => {
+                self.device_serial = serial.clone();
+                self.info = None;
+                self.loading = true;
+                self.status_message = Some(strings::LOADING_RUNTIME_INFO.to_string());
+                self.proc_search_query.clear();
+                self.packages.clear();
+                self.packages_loading = true;
+                self.kill_result = None;
+
+                if let Ok(Some(val)) = db.get_setting("runtime_refresh_interval")
+                    && let Ok(interval) = val.parse::<f64>() {
+                        self.refresh_interval = interval;
+                    }
+
+                if let Ok(Some(val)) = db.get_setting("runtime_proc_sort") {
+                    let mut parts = val.splitn(2, ':');
+                    let col = parts.next().unwrap_or("pid");
+                    let dir = parts.next().unwrap_or("asc");
+                    self.sort_column = SortColumn::from_key(col).unwrap_or(SortColumn::Pid);
+                    self.sort_direction = SortDirection::from_key(dir).unwrap_or(SortDirection::Asc);
+                } else {
+                    self.sort_column = SortColumn::Pid;
+                    self.sort_direction = SortDirection::Asc;
+                }
+
+                let serial_clone = serial.clone();
+                Task::batch(vec![
+                    Task::perform(
+                        async move { fetch_runtime_info(&serial).map_err(|e| e.to_string()) },
+                        RuntimeMessage::InfoLoaded,
+                    ),
+                    Task::perform(
+                        async move { fetch_package_list(&serial_clone).map_err(|e| e.to_string()) },
+                        RuntimeMessage::PackagesLoaded,
+                    ),
+                ])
+            }
+            RuntimeMessage::RefreshTick => {
+                let serial = self.device_serial.clone();
+                if serial.is_empty() {
+                    return Task::none();
+                }
+                Task::perform(
+                    async move { fetch_runtime_info(&serial).map_err(|e| e.to_string()) },
+                    RuntimeMessage::InfoLoaded,
+                )
+            }
+            RuntimeMessage::InfoLoaded(result) => {
+                self.loading = false;
+                match result {
+                    Ok(info) => {
+                        self.info = Some(info);
+                        self.status_message = None;
+                    }
+                    Err(err) => {
+                        self.info = None;
+                        self.status_message = Some(err);
+                    }
+                }
+                Task::none()
+            }
+            RuntimeMessage::IntervalChanged(interval) => {
+                self.refresh_interval = interval;
+                let _ = db.set_setting("runtime_refresh_interval", &interval.to_string());
+                Task::none()
+            }
+            RuntimeMessage::SearchChanged(query) => {
+                self.proc_search_query = query;
+                Task::none()
+            }
+            RuntimeMessage::SearchClear => {
+                self.proc_search_query.clear();
+                Task::none()
+            }
+            RuntimeMessage::SortChanged(column) => {
+                if self.sort_column == column {
+                    self.sort_direction = self.sort_direction.toggle();
+                } else {
+                    self.sort_column = column;
+                    self.sort_direction = SortDirection::Asc;
+                }
+                let key = format!("{}:{}", column.to_key(), self.sort_direction.to_key());
+                let _ = db.set_setting("runtime_proc_sort", &key);
+                Task::none()
+            }
+            RuntimeMessage::PackagesLoaded(result) => {
+                self.packages_loading = false;
+                match result {
+                    Ok(packages) => {
+                        self.packages = packages;
+                    }
+                    Err(_) => {
+                        self.packages.clear();
+                    }
+                }
+                Task::none()
+            }
+            RuntimeMessage::KillProcess(package_name) => {
+                let serial = self.device_serial.clone();
+                if serial.is_empty() {
+                    return Task::none();
+                }
+                Task::perform(
+                    async move {
+                        kill_process(&serial, &package_name)
+                            .map(|_| package_name)
+                            .map_err(|e| e.to_string())
+                    },
+                    RuntimeMessage::KillResult,
+                )
+            }
+            RuntimeMessage::KillResult(result) => {
+                self.kill_result = Some(result);
+                Task::none()
+            }
+            RuntimeMessage::GoToHome | RuntimeMessage::GoToDevice => Task::none(),
+        }
+    }
+}
+
 pub struct RuntimePage;
 
 impl RuntimePage {
-    /// 构建运行时信息页视图，包含 CPU/内存仪表盘、进程表格及刷新间隔选择。
-    ///
-    /// 入参：
-    /// - `state`: 运行时页状态数据。
-    ///
-    /// 出参：
-    /// - `Element<'_, Message>`: 运行时页对应的 UI 节点。
-    pub fn view(state: &RuntimeState) -> Element<'_, Message> {
+    pub fn view(state: &RuntimeState) -> Element<'_, RuntimeMessage> {
         let header = title_bar(
             strings::RUNTIME_INFO_TITLE,
-            Message::NavigateToDevice,
+            RuntimeMessage::GoToDevice,
             [
                 interval_button(0.5, state.refresh_interval),
                 interval_button(1.0, state.refresh_interval),
@@ -33,7 +237,7 @@ impl RuntimePage {
         );
 
         let mut content = column![].spacing(dimens::SPACING_LARGE);
-        let mut search_el: Option<Element<'_, Message>> = None;
+        let mut search_el: Option<Element<'_, RuntimeMessage>> = None;
 
         if state.loading && state.info.is_none() {
             content = content.push(text(strings::LOADING_RUNTIME_INFO));
@@ -109,8 +313,8 @@ impl RuntimePage {
                 search_el = Some(search_input(
                     strings::PROCESS_SEARCH_PLACEHOLDER,
                     &state.proc_search_query,
-                    |s| Message::RuntimeSearchChanged(s),
-                    Message::RuntimeSearchClear,
+                    RuntimeMessage::SearchChanged,
+                    RuntimeMessage::SearchClear,
                 ));
 
                 content = content.push(
@@ -126,12 +330,12 @@ impl RuntimePage {
                 }
 
                 let proc_header = row![
-                    sort_header(strings::PROCESS_TABLE_HEADER_PID, state.sort_column == SortColumn::Pid, state.sort_direction, Length::FillPortion(1), Message::RuntimeSortChanged(SortColumn::Pid)),
-                    sort_header(strings::PROCESS_TABLE_HEADER_USER, state.sort_column == SortColumn::User, state.sort_direction, Length::FillPortion(1), Message::RuntimeSortChanged(SortColumn::User)),
-                    sort_header(strings::PROCESS_TABLE_HEADER_CPU, state.sort_column == SortColumn::Cpu, state.sort_direction, Length::FillPortion(2), Message::RuntimeSortChanged(SortColumn::Cpu)),
-                    sort_header(strings::PROCESS_TABLE_HEADER_MEM, state.sort_column == SortColumn::Mem, state.sort_direction, Length::FillPortion(2), Message::RuntimeSortChanged(SortColumn::Mem)),
-                    sort_header(strings::PROCESS_TABLE_HEADER_TIME, state.sort_column == SortColumn::Time, state.sort_direction, Length::FillPortion(1), Message::RuntimeSortChanged(SortColumn::Time)),
-                    sort_header(strings::PROCESS_TABLE_HEADER_ARGS, state.sort_column == SortColumn::Args, state.sort_direction, Length::FillPortion(4), Message::RuntimeSortChanged(SortColumn::Args)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_PID, state.sort_column == SortColumn::Pid, state.sort_direction, Length::FillPortion(1), RuntimeMessage::SortChanged(SortColumn::Pid)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_USER, state.sort_column == SortColumn::User, state.sort_direction, Length::FillPortion(1), RuntimeMessage::SortChanged(SortColumn::User)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_CPU, state.sort_column == SortColumn::Cpu, state.sort_direction, Length::FillPortion(2), RuntimeMessage::SortChanged(SortColumn::Cpu)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_MEM, state.sort_column == SortColumn::Mem, state.sort_direction, Length::FillPortion(2), RuntimeMessage::SortChanged(SortColumn::Mem)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_TIME, state.sort_column == SortColumn::Time, state.sort_direction, Length::FillPortion(1), RuntimeMessage::SortChanged(SortColumn::Time)),
+                    sort_header(strings::PROCESS_TABLE_HEADER_ARGS, state.sort_column == SortColumn::Args, state.sort_direction, Length::FillPortion(4), RuntimeMessage::SortChanged(SortColumn::Args)),
                 ]
                 .spacing(dimens::SPACING_MEDIUM);
                 content = content.push(proc_header);
@@ -194,7 +398,7 @@ impl RuntimePage {
 
                     let can_kill = !state.packages_loading && state.packages.contains(&proc.args);
 
-                    let args_cell: Element<'_, Message> = if can_kill {
+                    let args_cell: Element<'_, RuntimeMessage> = if can_kill {
                         let handle = svg::Handle::from_memory(image::ICON_CLOSE.to_vec());
                         let kill_icon = svg::Svg::new(handle)
                             .width(dimens::KILL_ICON_SIZE)
@@ -202,9 +406,9 @@ impl RuntimePage {
                             .style(|theme: &Theme, _status| svg::Style {
                                 color: Some(theme.palette().text),
                             });
-                        let kill_btn: Element<'_, Message> = button(kill_icon)
+                        let kill_btn: Element<'_, RuntimeMessage> = button(kill_icon)
                             .padding(2)
-                            .on_press(Message::RuntimeKillProcess(proc.args.clone()))
+                            .on_press(RuntimeMessage::KillProcess(proc.args.clone()))
                             .style(|_theme: &Theme, status| button_style_gray_bg(status, dimens::RADIUS_MINI, false))
                             .into();
                         row![
@@ -258,15 +462,7 @@ impl RuntimePage {
     }
 }
 
-/// 构建刷新间隔选择按钮，选中状态高亮显示。
-///
-/// 入参：
-/// - `value`: 按钮对应的刷新间隔值（秒）。
-/// - `current`: 当前选中的刷新间隔值。
-///
-/// 出参：
-/// - `Element<'a, Message>`: 间隔选择按钮元素。
-fn interval_button<'a>(value: f64, current: f64) -> Element<'a, Message> {
+fn interval_button<'a>(value: f64, current: f64) -> Element<'a, RuntimeMessage> {
     let label = if value == 0.5 {
         "0.5"
     } else if value == 1.0 {
@@ -304,6 +500,6 @@ fn interval_button<'a>(value: f64, current: f64) -> Element<'a, Message> {
     if is_selected {
         btn.into()
     } else {
-        btn.on_press(Message::RuntimeIntervalChanged(value)).into()
+        btn.on_press(RuntimeMessage::IntervalChanged(value)).into()
     }
 }

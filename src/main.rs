@@ -1,8 +1,10 @@
 #![windows_subsystem = "windows"]
 
 use fka_tool::app::App;
+use fka_tool::db::Db;
 use fka_tool::resource::{image, strings};
 use log::{debug, warn};
+use std::sync::Arc;
 
 /// 从资源目录加载应用图标并设置到窗口配置中。
 ///
@@ -33,7 +35,13 @@ fn main() -> iced::Result {
 
     debug!("CARGO_MANIFEST_DIR: {}", env!("CARGO_MANIFEST_DIR"));
 
-    let builder = iced::application(App::default, App::update, App::view).title(strings::APP_TITLE);
+    let db = Arc::new(Db::new().unwrap());
+
+    let builder = iced::application(
+        move || App::new(Arc::clone(&db)),
+        App::update,
+        App::view,
+    ).title(strings::APP_TITLE);
 
     let mut settings = iced::window::Settings::default();
     setup_window_icon(&mut settings);
