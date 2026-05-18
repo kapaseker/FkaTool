@@ -5,11 +5,12 @@ use crate::app::ViewModel;
 use crate::db::{Db, Launcher};
 use crate::platform;
 use crate::resource::{dimens, image, strings};
-use iced::widget::{button, column, row, scrollable, text, text_input};
+use iced::widget::{button, column, row, scrollable, text};
 use iced::{Element, Length};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
 use crate::widget::list_item::{delete_confirm_buttons, list_item};
 use crate::widget::overlay_sheet::overlay_sheet;
+use crate::widget::search_input::search_input;
 use crate::widget::title_bar::title_bar;
 
 #[derive(Debug, Default)]
@@ -28,7 +29,9 @@ pub enum StartupMessage {
     LoadLaunchers,
     LaunchersLoaded(Result<Vec<Launcher>, String>),
     NameInputChanged(String),
+    NameClear,
     PathInputChanged(String),
+    PathClear,
     StartCreate,
     PickFile,
     FilePicked(Option<String>),
@@ -63,8 +66,16 @@ impl ViewModel<StartupMessage> for StartupState {
                 self.input_name = name;
                 Task::none()
             }
+            StartupMessage::NameClear => {
+                self.input_name.clear();
+                Task::none()
+            }
             StartupMessage::PathInputChanged(path) => {
                 self.input_path = path;
+                Task::none()
+            }
+            StartupMessage::PathClear => {
+                self.input_path.clear();
                 Task::none()
             }
             StartupMessage::StartCreate => {
@@ -225,14 +236,19 @@ impl StartupPage {
                 strings::ADD_LAUNCHER
             })
             .size(dimens::TEXT_SIZE_TITLE),
-            text_input(strings::LAUNCHER_NAME_PLACEHOLDER, &state.input_name)
-                .on_input(StartupMessage::NameInputChanged)
-                .padding(dimens::PADDING_SMALL),
+            search_input(
+                strings::LAUNCHER_NAME_PLACEHOLDER,
+                &state.input_name,
+                StartupMessage::NameInputChanged,
+                StartupMessage::NameClear,
+            ),
             row![
-                text_input(strings::LAUNCHER_PATH_PLACEHOLDER, &state.input_path)
-                    .on_input(StartupMessage::PathInputChanged)
-                    .padding(dimens::PADDING_SMALL)
-                    .width(Length::Fill),
+                search_input(
+                    strings::LAUNCHER_PATH_PLACEHOLDER,
+                    &state.input_path,
+                    StartupMessage::PathInputChanged,
+                    StartupMessage::PathClear,
+                ),
                 button(strings::SELECT_FILE)
                     .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
                     .on_press(StartupMessage::PickFile),

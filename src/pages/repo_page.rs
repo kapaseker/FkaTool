@@ -1,4 +1,4 @@
-use iced::widget::{button, column, row, scrollable, text, text_input};
+use iced::widget::{button, column, row, scrollable, text};
 use iced::{Element, Length, Task};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,6 +10,7 @@ use crate::resource::{dimens, image, strings};
 use crate::widget::icon_button::{icon_button, IconButtonOption};
 use crate::widget::list_item::{delete_confirm_buttons, list_item};
 use crate::widget::overlay_sheet::overlay_sheet;
+use crate::widget::search_input::search_input;
 use crate::widget::title_bar::title_bar;
 
 pub struct RepoState {
@@ -46,7 +47,9 @@ pub enum RepoMessage {
     ReposLoaded(Result<Vec<Repo>, String>),
     StartCreate,
     NameInputChanged(String),
+    NameClear,
     PathInputChanged(String),
+    PathClear,
     PickFolder,
     FolderPicked(Option<String>),
     SaveRepo,
@@ -89,8 +92,16 @@ impl ViewModel<RepoMessage> for RepoState {
                 self.input_name = name;
                 Task::none()
             }
+            RepoMessage::NameClear => {
+                self.input_name.clear();
+                Task::none()
+            }
             RepoMessage::PathInputChanged(path) => {
                 self.input_path = path;
+                Task::none()
+            }
+            RepoMessage::PathClear => {
+                self.input_path.clear();
                 Task::none()
             }
             RepoMessage::PickFolder => {
@@ -283,14 +294,19 @@ impl RepoPage {
                     strings::ADD_REPO
                 })
                 .size(dimens::TEXT_SIZE_TITLE),
-                text_input(strings::REPO_NAME_PLACEHOLDER, &state.input_name)
-                    .on_input(RepoMessage::NameInputChanged)
-                    .padding(dimens::PADDING_SMALL),
+                search_input(
+                    strings::REPO_NAME_PLACEHOLDER,
+                    &state.input_name,
+                    RepoMessage::NameInputChanged,
+                    RepoMessage::NameClear,
+                ),
                 row![
-                    text_input(strings::REPO_PATH_PLACEHOLDER, &state.input_path)
-                        .on_input(RepoMessage::PathInputChanged)
-                        .padding(dimens::PADDING_SMALL)
-                        .width(Length::Fill),
+                    search_input(
+                        strings::REPO_PATH_PLACEHOLDER,
+                        &state.input_path,
+                        RepoMessage::PathInputChanged,
+                        RepoMessage::PathClear,
+                    ),
                     button(strings::SELECT_FOLDER)
                         .padding([dimens::BUTTON_PADDING_VERTICAL, dimens::BUTTON_PADDING_HORIZONTAL])
                         .on_press(RepoMessage::PickFolder),

@@ -1,4 +1,4 @@
-use iced::widget::{button, column, container, pick_list, row, scrollable, space, text, text_input};
+use iced::widget::{button, column, container, pick_list, row, scrollable, space, text};
 use iced::{Element, Length, Task, Theme};
 use std::sync::Arc;
 
@@ -12,6 +12,7 @@ use crate::resource::{dimens, image, strings};
 use crate::widget::gray_button::button_style_gray_bg;
 use crate::widget::icon_button::{icon_button, IconButtonOption};
 use crate::widget::overlay_sheet::overlay_sheet;
+use crate::widget::search_input::search_input;
 use crate::widget::title_bar::title_bar;
 
 /// 设备页状态，包含设备列表、选中项与签名查询状态。
@@ -46,6 +47,7 @@ pub enum DeviceMessage {
     WifiDialogOpen,
     WifiDialogClose,
     WifiIpChanged(String),
+    WifiIpClear,
     WifiSelected(String),
     WifiConnect,
     WifiConnected(Result<String, String>),
@@ -190,6 +192,10 @@ impl ViewModel<DeviceMessage> for DeviceState {
             }
             DeviceMessage::WifiIpChanged(ip) => {
                 self.wifi_ip_input = ip;
+                Task::none()
+            }
+            DeviceMessage::WifiIpClear => {
+                self.wifi_ip_input.clear();
                 Task::none()
             }
             DeviceMessage::WifiSelected(addr) => {
@@ -378,10 +384,12 @@ impl DevicePage {
 
         let mut form = column![
             text(strings::WIFI_ADB_TITLE).size(dimens::TEXT_SIZE_TITLE),
-            text_input(strings::WIFI_IP_PLACEHOLDER, &state.wifi_ip_input)
-                .on_input(DeviceMessage::WifiIpChanged)
-                .padding(dimens::PADDING_SMALL)
-                .width(Length::Fill),
+            search_input(
+                strings::WIFI_IP_PLACEHOLDER,
+                &state.wifi_ip_input,
+                DeviceMessage::WifiIpChanged,
+                DeviceMessage::WifiIpClear,
+            ),
         ]
         .spacing(dimens::SPACING_LARGE);
 
