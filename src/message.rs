@@ -4,6 +4,7 @@ use crate::pages::disk_page::DiskMessage;
 use crate::pages::runtime_page::RuntimeMessage;
 use crate::pages::startup_page::StartupMessage;
 use crate::pages::apk_page::ApkMessage;
+use crate::pages::git_detail_page::GitDetailMessage;
 use crate::pages::repo_page::RepoMessage;
 use crate::pages::repo_detail_page::RepoDetailMessage;
 
@@ -37,6 +38,7 @@ pub enum Message {
     Apk(ApkMessage),
     Repo(RepoMessage),
     RepoDetail(RepoDetailMessage),
+    GitDetail(GitDetailMessage),
 }
 
 impl Message {
@@ -96,6 +98,13 @@ impl Message {
             RepoDetailMessage::GoToHome => Self::NavigateToHome,
             RepoDetailMessage::Back => Self::NavigateToRepo,
             _ => Self::RepoDetail(msg),
+        }
+    }
+
+    pub fn from_git_detail(msg: GitDetailMessage) -> Self {
+        match msg {
+            GitDetailMessage::GoToHome => Self::NavigateToHome,
+            _ => Self::GitDetail(msg),
         }
     }
 }

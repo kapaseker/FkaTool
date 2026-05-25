@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -650,6 +650,32 @@ pub struct RepoProject {
     pub xml_branch: Option<String>,
     pub local_branch: Option<String>,
     pub actual_remote_branch: Option<String>,
+    pub status_codes: Vec<GitStatusCode>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GitStatusCode {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+    Unmerged,
+    Untracked,
+}
+
+impl GitStatusCode {
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::Added => "A",
+            Self::Modified => "M",
+            Self::Deleted => "D",
+            Self::Renamed => "R",
+            Self::Copied => "C",
+            Self::Unmerged => "U",
+            Self::Untracked => "?",
+        }
+    }
 }
 
 pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
@@ -697,6 +723,7 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
                         xml_branch,
                         local_branch: None,
                         actual_remote_branch: None,
+                        status_codes: Vec::new(),
                     });
                 }
             }
@@ -764,4 +791,159 @@ pub fn fetch_single_project_branch(repo_path: &str, project_path: &str) -> (Opti
         .map(|s| s.trim().to_string());
 
     (local, remote)
+}
+
+pub fn disable_single_project_filemode_diff(repo_path: &str, project_path: &str) {
+    let project_dir = Path::new(repo_path).join(project_path);
+    if !project_dir.exists() {
+        return;
+    }
+
+    let _ = new_command("git")
+        .current_dir(&project_dir)
+        .args(["config", "core.filemode", "false"])
+        .output();
+}
+
+pub fn fetch_single_project_status_summary(repo_path: &str, project_path: &str) -> Vec<GitStatusCode> {
+    let lines = fetch_single_project_status_lines_ignoring_symlinks(repo_path, project_path);
+    let mut unique = BTreeSet::new();
+
+    for line in lines {
+        let bytes = line.as_bytes();
+        if bytes.len() < 2 {
+            continue;
+        }
+        let x = bytes[0] as char;
+        let y = bytes[1] as char;
+        for code in map_git_status_chars(x, y) {
+            unique.insert(code);
+        }
+    }
+
+    unique.into_iter().collect()
+}
+
+pub fn fetch_single_project_status_lines(repo_path: &str, project_path: &str) -> Vec<String> {
+    let project_dir = Path::new(repo_path).join(project_path);
+    if !project_dir.exists() {
+        return Vec::new();
+    }
+
+    let output = new_command("git")
+        .current_dir(&project_dir)
+        .args(["status", "-s"])
+        .output();
+
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| line.trim_end().to_string())
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+pub fn fetch_single_project_status_lines_ignoring_symlinks(
+    repo_path: &str,
+    project_path: &str,
+) -> Vec<String> {
+    let lines = fetch_single_project_status_lines(repo_path, project_path);
+    let project_dir = Path::new(repo_path).join(project_path);
+    lines
+        .into_iter()
+        .filter(|line| {
+            parse_git_status_path(line)
+                .as_deref()
+                .is_none_or(|p| !is_tracked_symlink_path(&project_dir, p))
+        })
+        .collect()
+}
+
+fn map_git_status_chars(x: char, y: char) -> Vec<GitStatusCode> {
+    let mut codes = BTreeSet::new();
+
+    if x == '?' && y == '?' {
+        codes.insert(GitStatusCode::Untracked);
+    }
+
+    for ch in [x, y] {
+        match ch {
+            'A' => {
+                codes.insert(GitStatusCode::Added);
+            }
+            'M' => {
+                codes.insert(GitStatusCode::Modified);
+            }
+            'D' => {
+                codes.insert(GitStatusCode::Deleted);
+            }
+            'R' => {
+                codes.insert(GitStatusCode::Renamed);
+            }
+            'C' => {
+                codes.insert(GitStatusCode::Copied);
+            }
+            'U' => {
+                codes.insert(GitStatusCode::Unmerged);
+            }
+            _ => {}
+        }
+    }
+
+    codes.into_iter().collect()
+}
+
+fn parse_git_status_path(line: &str) -> Option<String> {
+    let mut chars = line.chars();
+    chars.next()?;
+    chars.next()?;
+    let rest: String = chars.collect();
+    let raw = rest.trim_start();
+    if raw.is_empty() {
+        return None;
+    }
+
+    let candidate = if let Some((_, dst)) = raw.split_once(" -> ") {
+        dst.trim()
+    } else {
+        raw
+    };
+    if candidate.is_empty() {
+        return None;
+    }
+
+    Some(strip_wrapping_quotes(candidate))
+}
+
+fn strip_wrapping_quotes(value: &str) -> String {
+    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
+        value[1..value.len() - 1].to_string()
+    } else {
+        value.to_string()
+    }
+}
+
+fn is_tracked_symlink_path(project_dir: &Path, relative_path: &str) -> bool {
+    let output = new_command("git")
+        .current_dir(project_dir)
+        .args(["ls-files", "--stage", "--", relative_path])
+        .output();
+
+    let Ok(output) = output else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .any(|mode| mode == "120000")
 }

@@ -10,6 +10,7 @@ use crate::pages::disk_page::{DiskState, DiskMessage, DiskPage};
 use crate::pages::runtime_page::{RuntimeState, RuntimeMessage, RuntimePage};
 use crate::pages::startup_page::{StartupState, StartupMessage, StartupPage};
 use crate::pages::apk_page::{ApkState, ApkPage};
+use crate::pages::git_detail_page::{GitDetailState, GitDetailMessage, GitDetailPage};
 use crate::pages::repo_page::{RepoState, RepoMessage, RepoPage};
 use crate::pages::repo_detail_page::{RepoDetailState, RepoDetailMessage, RepoDetailPage};
 use crate::pages::home_page::HomePage;
@@ -42,6 +43,7 @@ pub enum ActivePage {
     Apk,
     Repo,
     RepoDetail,
+    GitDetail,
 }
 
 /// 应用根状态：只持有页面 State 和共享资源，不处理业务逻辑。
@@ -60,6 +62,7 @@ pub struct App {
     apk_state: ApkState,
     repo_state: RepoState,
     repo_detail_state: RepoDetailState,
+    git_detail_state: GitDetailState,
     db: Arc<Db>,
 }
 
@@ -85,6 +88,7 @@ impl App {
             apk_state: ApkState::default(),
             repo_state: RepoState::default(),
             repo_detail_state: RepoDetailState::default(),
+            git_detail_state: GitDetailState::default(),
             db,
         }
     }
@@ -210,11 +214,35 @@ impl App {
                     .update(inner, &self.db)
                     .map(Message::from_repo)
             }
-            Message::RepoDetail(inner) => {
-                self.repo_detail_state
+            Message::RepoDetail(inner) => match inner {
+                RepoDetailMessage::OpenGitDetail { path, name } => {
+                    self.active_page = ActivePage::GitDetail;
+                    self.git_detail_state
+                        .update(
+                            GitDetailMessage::Init {
+                                repo_path: self.repo_detail_state.repo_path.clone(),
+                                project_path: path,
+                                project_name: name,
+                            },
+                            &self.db,
+                        )
+                        .map(Message::from_git_detail)
+                }
+                _ => self
+                    .repo_detail_state
                     .update(inner, &self.db)
-                    .map(Message::from_repo_detail)
-            }
+                    .map(Message::from_repo_detail),
+            },
+            Message::GitDetail(inner) => match inner {
+                GitDetailMessage::Back => {
+                    self.active_page = ActivePage::RepoDetail;
+                    Task::none()
+                }
+                _ => self
+                    .git_detail_state
+                    .update(inner, &self.db)
+                    .map(Message::from_git_detail),
+            },
         }
     }
 
@@ -252,6 +280,10 @@ impl App {
             ActivePage::RepoDetail => {
                 RepoDetailPage::view(&self.repo_detail_state)
                     .map(Message::from_repo_detail)
+            }
+            ActivePage::GitDetail => {
+                GitDetailPage::view(&self.git_detail_state)
+                    .map(Message::from_git_detail)
             }
         }
     }

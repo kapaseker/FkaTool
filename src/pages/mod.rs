@@ -5,5 +5,6 @@ pub mod prop_page;
 pub mod runtime_page;
 pub mod startup_page;
 pub mod apk_page;
+pub mod git_detail_page;
 pub mod repo_detail_page;
 pub mod repo_page;

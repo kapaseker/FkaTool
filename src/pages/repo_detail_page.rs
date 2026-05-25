@@ -1,19 +1,26 @@
 use std::sync::Arc;
-use iced::widget::{column, row, scrollable, text};
+use iced::widget::{button, column, container, row, scrollable, text};
+use iced::{Background, Border};
 use iced::{Element, Length, Task};
 use tokio::sync::Semaphore;
 
 use crate::app::ViewModel;
 use crate::db::Db;
-use crate::platform::{fetch_single_project_branch, parse_repo_manifest, RepoProject, BRANCH_FETCH_CONCURRENCY};
+use crate::platform::{
+    disable_single_project_filemode_diff, fetch_single_project_branch,
+    fetch_single_project_status_summary, parse_repo_manifest,
+    GitStatusCode, RepoProject, BRANCH_FETCH_CONCURRENCY,
+};
 use crate::resource::{colors, dimens, strings};
+use crate::widget::gray_button::button_style_gray_bg;
 use crate::widget::title_bar::title_bar;
 
 #[derive(Debug, Clone)]
 pub enum RepoDetailMessage {
     Init { id: i64, name: String, path: String },
     ManifestLoaded(Result<Vec<RepoProject>, String>),
-    BranchLoaded(usize, Option<String>, Option<String>),
+    BranchAndStatusLoaded(usize, Option<String>, Option<String>, Vec<GitStatusCode>),
+    OpenGitDetail { path: String, name: String },
     Back,
     GoToHome,
 }
@@ -67,12 +74,21 @@ impl ViewModel<RepoDetailMessage> for RepoDetailState {
                                 Task::perform(
                                     async move {
                                         let _permit = sem.acquire().await.unwrap();
-                                        let (local, remote) = tokio::task::spawn_blocking(move || {
-                                            fetch_single_project_branch(&rp, &path)
+                                        let path_for_status = path.clone();
+                                        let (local, remote, statuses) = tokio::task::spawn_blocking(move || {
+                                            disable_single_project_filemode_diff(&rp, &path);
+                                            let (local, remote) = fetch_single_project_branch(&rp, &path);
+                                            let statuses =
+                                                fetch_single_project_status_summary(&rp, &path_for_status);
+                                            (local, remote, statuses)
                                         }).await.unwrap();
-                                        (i, local, remote)
+                                        (i, local, remote, statuses)
                                     },
-                                    |(i, local, remote)| RepoDetailMessage::BranchLoaded(i, local, remote),
+                                    |(i, local, remote, statuses)| {
+                                        RepoDetailMessage::BranchAndStatusLoaded(
+                                            i, local, remote, statuses,
+                                        )
+                                    },
                                 )
                             })
                             .collect();
@@ -86,13 +102,14 @@ impl ViewModel<RepoDetailMessage> for RepoDetailState {
                     }
                 }
             }
-            RepoDetailMessage::BranchLoaded(idx, local, remote) => {
+            RepoDetailMessage::BranchAndStatusLoaded(idx, local, remote, statuses) => {
                 if !self.scanning_branches {
                     return Task::none();
                 }
                 if let Some(project) = self.projects.get_mut(idx) {
                     project.local_branch = local;
                     project.actual_remote_branch = remote;
+                    project.status_codes = statuses;
                 }
                 self.branch_tasks_remaining = self.branch_tasks_remaining.saturating_sub(1);
                 if self.branch_tasks_remaining == 0 {
@@ -100,6 +117,7 @@ impl ViewModel<RepoDetailMessage> for RepoDetailState {
                 }
                 Task::none()
             }
+            RepoDetailMessage::OpenGitDetail { .. } => Task::none(),
             RepoDetailMessage::Back => Task::none(),
             RepoDetailMessage::GoToHome => Task::none(),
         }
@@ -179,16 +197,54 @@ impl RepoDetailPage {
                 .spacing(dimens::SPACING_SMALL)
                 .wrap();
 
-                content_column = content_column.push(
-                    column![
+                let badges_row = row(
+                    project
+                        .status_codes
+                        .iter()
+                        .map(|code| {
+                            let badge = container(
+                                text(code.short()).size(dimens::TEXT_SIZE_DEFAULT).style(text::base),
+                            )
+                            .padding([1, 6])
+                            .style(move |_theme| container::Style {
+                                background: Some(Background::Color(status_color(*code))),
+                                border: Border {
+                                    radius: dimens::RADIUS_MINI.into(),
+                                    ..Border::default()
+                                },
+                                ..container::Style::default()
+                            });
+                            badge.into()
+                        }),
+                )
+                .spacing(dimens::SPACING_SMALL);
+
+                let card = column![
+                    row![
                         text(&project.path)
                             .size(dimens::TEXT_SIZE_TITLE)
-                            .style(text::base),
-                        branch_row,
+                            .style(text::base)
+                            .width(Length::Fill),
+                        badges_row,
                     ]
-                    .spacing(dimens::SPACING_SMALL)
-                    .padding(dimens::PADDING_SMALL),
-                );
+                    .align_y(iced::Alignment::Center)
+                    .spacing(dimens::SPACING_SMALL),
+                    branch_row,
+                ]
+                .spacing(dimens::SPACING_SMALL)
+                .padding(dimens::PADDING_SMALL);
+
+                let item = button(card)
+                    .width(Length::Fill)
+                    .style(|_theme, status| {
+                        button_style_gray_bg(status, dimens::RADIUS_DEFAULT, false)
+                    })
+                    .on_press(RepoDetailMessage::OpenGitDetail {
+                        path: project.path.clone(),
+                        name: project.name.clone(),
+                    });
+
+                content_column = content_column.push(item);
             }
         }
 
@@ -201,5 +257,17 @@ impl RepoDetailPage {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+    }
+}
+
+fn status_color(code: GitStatusCode) -> iced::Color {
+    match code {
+        GitStatusCode::Added => colors::GIT_STATUS_ADDED,
+        GitStatusCode::Modified => colors::GIT_STATUS_MODIFIED,
+        GitStatusCode::Deleted => colors::GIT_STATUS_DELETED,
+        GitStatusCode::Renamed => colors::GIT_STATUS_RENAMED,
+        GitStatusCode::Copied => colors::GIT_STATUS_COPIED,
+        GitStatusCode::Unmerged => colors::GIT_STATUS_UNMERGED,
+        GitStatusCode::Untracked => colors::GIT_STATUS_UNTRACKED,
     }
 }
