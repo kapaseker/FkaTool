@@ -141,7 +141,7 @@ impl AppShell {
             device_page: cx.new(|cx| DevicePage::new(db.clone(), window, cx)),
             startup_page: cx.new(|cx| StartupPage::new(db.clone(), window, cx)),
             apk_page: cx.new(|_| ApkPage::new()),
-            repo_page: cx.new(|_| RepoPage::new()),
+            repo_page: cx.new(|cx| RepoPage::new(db.clone(), window, cx)),
             tools_task: None,
             _ui_test_task,
             _db: db,
@@ -177,6 +177,13 @@ impl AppShell {
     pub fn open_apk_path(&mut self, path: String, cx: &mut Context<Self>) {
         self.apk_page
             .update(cx, |page, cx| page.open_path(path, cx));
+    }
+
+    /// ui-test 专用：直接进入仓库详情壳。
+    #[cfg(feature = "ui-test")]
+    pub fn open_repo_detail(&mut self, name: String, path: String, cx: &mut Context<Self>) {
+        self.repo_page
+            .update(cx, |page, cx| page.open_detail(name, path, cx));
     }
 
     /// 探测工具链；generation 保证只接受最新一次结果。

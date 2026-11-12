@@ -26,6 +26,8 @@ enum Step {
     Type(&'static str),
     /// ui-test 专用：绕过文件对话框，直接让 APK 页读取指定路径。
     OpenApk(&'static str),
+    /// ui-test 专用：直接进入仓库详情壳（名称, 路径）。
+    OpenRepo(&'static str, &'static str),
 }
 
 /// 一条验证脚本。
@@ -52,7 +54,16 @@ const SMOKE: Scenario = Scenario {
     hold: Duration::from_secs(3),
 };
 
-const SCENARIOS: &[&Scenario] = &[&SMOKE, &STARTUP, &STARTUP_FULL, &APK, &APK_ERROR];
+const SCENARIOS: &[&Scenario] = &[
+    &SMOKE,
+    &STARTUP,
+    &STARTUP_FULL,
+    &APK,
+    &APK_ERROR,
+    &REPO,
+    &REPO_DIALOG,
+    &REPO_DETAIL,
+];
 
 /// APK 页脚本：切到 APK 页停留（选择文件对话框无法脚本化），留出截图时间。
 const APK: Scenario = Scenario {
@@ -123,6 +134,39 @@ const APK_ERROR: Scenario = Scenario {
     hold: Duration::from_secs(6),
 };
 
+/// 仓库页脚本：切到仓库页停留（列表为空态），留出截图时间。
+const REPO: Scenario = Scenario {
+    name: "repo",
+    steps: &[Step::Wait(800), Step::Click("rail-repo"), Step::Wait(400)],
+    hold: Duration::from_secs(6),
+};
+
+/// 仓库页脚本：打开「添加仓库」弹窗，验证弹窗布局与字段。
+const REPO_DIALOG: Scenario = Scenario {
+    name: "repo-dialog",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-repo"),
+        Step::Wait(300),
+        Step::Click("repo-add"),
+        Step::Wait(400),
+    ],
+    hold: Duration::from_secs(6),
+};
+
+/// 仓库详情壳脚本：验证进入详情不 panic，留出截图时间。
+const REPO_DETAIL: Scenario = Scenario {
+    name: "repo-detail",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-repo"),
+        Step::Wait(300),
+        Step::OpenRepo("AOSP-frameworks", "E:\\aosp\\frameworks\\base"),
+        Step::Wait(500),
+    ],
+    hold: Duration::from_secs(6),
+};
+
 /// 解析 `--ui-test <name>`，未给出时返回 None。
 pub fn scenario_from_args() -> Option<&'static Scenario> {
     let mut args = std::env::args().skip(1);
@@ -184,6 +228,16 @@ pub fn run(
                         ));
                         let _ = this.update(cx, |shell, cx| {
                             shell.open_apk_path(path.to_string(), cx);
+                        });
+                    }
+                    Step::OpenRepo(name, path) => {
+                        log(&format!(
+                            "{}/{} open repo {name}",
+                            index + 1,
+                            scenario.steps.len()
+                        ));
+                        let _ = this.update(cx, |shell, cx| {
+                            shell.open_repo_detail(name.to_string(), path.to_string(), cx);
                         });
                     }
                     Step::Click(id) => {
