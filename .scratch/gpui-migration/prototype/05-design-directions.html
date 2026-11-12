@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FkaTool · 设计方向对比（PROTOTYPE）</title>
+<!--
+  PROTOTYPE · 工单 05（设计方向与信息架构）
+  非生产代码。三个结构完全不同的方向稿，用 ?variant=A|B|C 或底部浮条切换。
+  A 工作台：左图标栏 + 设备列 + 主区 + 检查器
+  B 控制台：顶部命令栏 + 横向 Tab + 进程表 + 底部输出坞
+  C 纸面：书签式导航 + 大留白正文 + 事实栏
+-->
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{overflow:hidden;background:#0b0c0d;font-family:"Microsoft YaHei UI","Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased;color:#e8eaed}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+input,select{font:inherit;color:inherit;background:none;border:0;outline:none}
+h1,h2,h3,p,dl,dd{margin:0}
+code,.mono{font-family:"Cascadia Mono","Consolas","SFMono-Regular",monospace}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ic-18{width:18px;height:18px}
+.ic-20{width:20px;height:20px}
+.ic-22{width:22px;height:22px}
+.sprite{position:absolute;width:0;height:0;overflow:hidden}
+.screen{display:none;height:100vh;flex-direction:column;overflow:hidden}
+body[data-variant="A"] .screen[data-screen="A"],
+body[data-variant="B"] .screen[data-screen="B"],
+body[data-variant="C"] .screen[data-screen="C"]{display:flex}
+
+/* ---------- 共通控件 ---------- */
+.dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex:none}
+.dot.ok{background:#3ecf8e;box-shadow:0 0 0 2px rgba(62,207,142,.16)}
+.dot.off{background:#5b646d}
+.tag{height:18px;display:inline-flex;align-items:center;padding:0 6px;border-radius:3px;font-size:10px;letter-spacing:.04em}
+.btn{height:30px;padding:0 12px;display:inline-flex;align-items:center;gap:6px;border:1px solid #2a323a;background:#171c21;color:#cfd5da;border-radius:4px;font-size:12px}
+.btn:hover{background:#1e242a;border-color:#38424c;color:#fff}
+.btn.primary{background:#f2a93b;border-color:#f2a93b;color:#191307;font-weight:600}
+.btn.primary:hover{background:#ffbc55;border-color:#ffbc55;color:#191307}
+.btn.tiny{height:24px;padding:0 8px;font-size:11px;border-radius:3px}
+.btn.danger{border-color:#6b2f2c;color:#ff9a90}
+.btn.danger:hover{background:#3a1e1c;border-color:#8a3a35}
+.icon-btn{width:26px;height:26px;display:inline-grid;place-items:center;border-radius:4px;color:#8b949e}
+.icon-btn:hover{background:#1c2228;color:#e8eaed}
+.capital{font-size:10px;letter-spacing:.14em;text-transform:uppercase}
+
+/* =========================================================
+   A · 工作台
+   ========================================================= */
+.screen[data-screen="A"]{background:#0d0f11;color:#e8eaed}
+.a-title{height:34px;background:#0a0c0e;border-bottom:1px solid #1d2227;display:flex;align-items:center;justify-content:space-between;padding-left:12px;flex:none}
+.a-brand{display:flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.02em}
+.a-brand .ic{width:16px;height:16px;color:#f2a93b}
+.a-brand em{font-style:normal;color:#6d7681;font-size:11px;padding-left:8px;border-left:1px solid #242a31}
+.a-wc{display:flex;height:34px}
+.a-wc button{width:46px;height:34px;display:grid;place-items:center;color:#8b949e;font-size:13px}
+.a-wc button:hover{background:#1a1e23;color:#e8eaed}
+.a-wc button.close:hover{background:#b8392f;color:#fff}
+.a-shell{flex:1;display:grid;grid-template-columns:64px 232px minmax(0,1fr) 288px;min-height:0}
+
+.a-rail{border-right:1px solid #1d2227;background:#0a0c0e;display:flex;flex-direction:column;align-items:center;padding:8px 0 10px;gap:2px;overflow:hidden}
+.a-logo{width:44px;height:44px;display:grid;place-items:center;color:#f2a93b;margin-bottom:6px}
+.a-logo .ic{width:22px;height:22px}
+.a-rail-item{width:56px;height:46px;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#7d8791;font-size:10px;position:relative;flex:none}
+.a-rail-item .ic{width:18px;height:18px}
+.a-rail-item:hover{background:#14181c;color:#cfd5da}
+.a-rail-item.is-active{background:#191e23;color:#f2a93b}
+.a-rail-item.is-active::before{content:"";position:absolute;left:-4px;top:11px;bottom:11px;width:2px;border-radius:2px;background:#f2a93b}
+.a-rail-spacer{flex:1}
+
+.a-devices{border-right:1px solid #1d2227;background:#0f1215;display:flex;flex-direction:column;min-height:0}
+.a-dev-head{height:42px;display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 14px;flex:none}
+.a-dev-head span{font-size:10px;letter-spacing:.14em;color:#7d8791}
+.a-search{height:30px;margin:0 10px 8px;display:flex;align-items:center;gap:6px;padding:0 8px;border:1px solid #232a31;background:#0b0e10;border-radius:4px;color:#6d7681}
+.a-search input{width:150px;font-size:12px}
+.a-search input::placeholder{color:#5b646d}
+.a-dev-list{flex:1;overflow:auto;padding:0 6px}
+.a-device{width:100%;height:60px;padding:8px 10px;border-radius:4px;display:flex;flex-direction:column;justify-content:center;gap:4px;border-left:2px solid transparent}
+.a-device:hover{background:#14181c}
+.a-device.is-selected{background:#191e23;border-left-color:#f2a93b}
+.a-device-row{display:flex;align-items:center;gap:6px}
+.a-device-row strong{font-size:12px;font-weight:600;color:#e8eaed;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.a-device-row .tag{margin-left:auto;background:#12312a;color:#5fe0b0}
+.a-device-sub{font-size:10px;color:#6d7681;font-family:"Cascadia Mono","Consolas",monospace}
+.a-dev-foot{margin:8px 10px;height:30px;border:1px dashed #2a323a;border-radius:4px;display:flex;align-items:center;justify-content:center;gap:6px;color:#9aa4ad;font-size:11px}
+.a-dev-foot:hover{border-color:#f2a93b;color:#f2a93b}
+.a-dev-status{height:26px;border-top:1px solid #1d2227;display:flex;align-items:center;padding:0 12px;font-size:10px;color:#5b646d;flex:none}
+
+.a-main{display:flex;flex-direction:column;min-height:0;background:#0d0f11}
+.a-pagehead{height:76px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 18px;border-bottom:1px solid #1d2227}
+.a-eyebrow{font-size:10px;letter-spacing:.14em;color:#6d7681;margin-bottom:3px}
+.a-title-row{display:flex;align-items:center;gap:8px}
+.a-title-row h1{margin:0;font-size:19px;font-weight:600;letter-spacing:-.01em}
+.chip{height:19px;display:inline-flex;align-items:center;gap:5px;padding:0 7px;border-radius:3px;font-size:10px;background:#12312a;color:#5fe0b0}
+.a-sub{font-size:10px;color:#6d7681;font-family:"Cascadia Mono","Consolas",monospace;margin-top:3px}
+.a-actions{display:flex;align-items:center;gap:6px}
+.a-scroll{flex:1;overflow:auto;padding:14px 18px 18px;display:flex;flex-direction:column;gap:12px;min-height:0}
+.a-panel{border:1px solid #1f252b;background:#101316;border-radius:4px;overflow:hidden;flex:none}
+.a-panel-head{height:38px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid #1f252b}
+.a-panel-head h2{margin:0;font-size:12px;font-weight:600;letter-spacing:.03em}
+.a-panel-head em{font-style:normal;font-size:10px;color:#5b646d;font-family:"Cascadia Mono","Consolas",monospace}
+.a-mini{display:flex;align-items:center;gap:6px}
+.a-filter{width:150px;height:26px;padding:0 8px;border:1px solid #232a31;background:#0b0e10;border-radius:3px;font-size:11px;color:#cfd5da}
+.a-filter::placeholder{color:#5b646d}
+.a-sig{display:flex;flex-direction:column}
+.a-sig-row{height:36px;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid #191e23}
+.a-sig-row:last-child{border-bottom:0}
+.a-sig-key{width:52px;font-size:10px;letter-spacing:.06em;color:#7d8791;flex:none}
+.a-sig-row code{flex:1;font-size:11px;color:#cfd5da;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.a-copy{width:24px;height:24px;display:grid;place-items:center;border-radius:3px;color:#6d7681}
+.a-copy:hover{background:#1c2228;color:#f2a93b}
+.a-table{width:100%;border-collapse:collapse;table-layout:fixed}
+.a-table th{height:28px;padding:0 12px;text-align:left;font-size:10px;font-weight:500;letter-spacing:.06em;color:#6d7681;background:#0e1114;border-bottom:1px solid #1f252b;position:sticky;top:0;z-index:1}
+.a-table td{height:28px;padding:0 12px;border-bottom:1px solid #171c21;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.a-table tr:last-child td{border-bottom:0}
+.a-table tr:hover td{background:#14181c}
+.a-table td:first-child{font-family:"Cascadia Mono","Consolas",monospace;font-size:11px;color:#8b949e;width:44%}
+.a-table td:last-child{font-family:"Cascadia Mono","Consolas",monospace;font-size:11px;color:#cfd5da}
+
+.a-inspector{background:#0c0f11;border-left:1px solid #1d2227;display:flex;flex-direction:column;min-height:0;overflow:auto}
+.a-insp-head{height:42px;display:flex;align-items:center;padding:0 14px;border-bottom:1px solid #1d2227;font-size:10px;letter-spacing:.14em;color:#7d8791;flex:none}
+.a-insp-body{padding:12px;display:flex;flex-direction:column;gap:10px}
+.a-metric{border:1px solid #1f252b;background:#101316;border-radius:4px;padding:10px 12px}
+.a-metric-top{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:7px}
+.a-metric-top span{font-size:10px;letter-spacing:.08em;color:#7d8791}
+.a-metric-top strong{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.a-metric-top strong small{font-size:10px;color:#6d7681;font-weight:400;margin-left:2px}
+.a-bar{height:4px;background:#1d242a;border-radius:2px;overflow:hidden}
+.a-bar i{display:block;height:4px;background:#f2a93b;border-radius:2px}
+.a-bar i.blue{background:#4c9ff0}
+.a-bar i.green{background:#3ecf8e}
+.a-metric-sub{display:flex;justify-content:space-between;margin-top:6px;font-size:10px;color:#5b646d}
+.a-recent-title{height:30px;display:flex;align-items:center;font-size:10px;letter-spacing:.12em;color:#5b646d;border-bottom:1px solid #1d2227;margin-top:2px}
+.a-recent{display:flex;flex-direction:column}
+.a-recent-row{height:30px;display:flex;align-items:center;gap:8px;font-size:11px;color:#8b949e;border-bottom:1px solid #14181c}
+.a-recent-row em{font-style:normal;font-family:"Cascadia Mono","Consolas",monospace;font-size:10px;color:#4f5a63;width:34px;flex:none}
+.a-status{height:24px;background:#0a0c0e;border-top:1px solid #1d2227;display:flex;align-items:center;gap:18px;padding:0 12px;font-size:10px;color:#5b646d;flex:none}
+.a-status .right{margin-left:auto;display:flex;gap:14px}
+
+/* =========================================================
+   B · 控制台
+   ========================================================= */
+.screen[data-screen="B"]{background:#07090b;color:#dbe4e8}
+.b-title{height:34px;background:#050708;border-bottom:1px solid #151d22;display:flex;align-items:center;justify-content:space-between;padding-left:12px;flex:none}
+.b-brand{display:flex;align-items:center;gap:8px;font-size:12px}
+.b-brand .ic{color:#35d0c0;width:15px;height:15px}
+.b-brand em{font-style:normal;font-size:10px;color:#5f7681;letter-spacing:.12em}
+.b-wc{display:flex;height:34px}
+.b-wc button{width:46px;height:34px;display:grid;place-items:center;color:#6f858f;font-size:12px}
+.b-wc button:hover{background:#10181d;color:#dbe4e8}
+.b-wc button.close:hover{background:#a33a34;color:#fff}
+.b-cmdbar{height:56px;display:flex;align-items:center;gap:14px;padding:0 16px;background:#080b0e;border-bottom:1px solid #151d22;flex:none}
+.b-crumb{display:flex;align-items:center;gap:8px;font-size:12px;color:#5f7681;width:320px;flex:none;white-space:nowrap;overflow:hidden}
+.b-crumb strong{color:#dbe4e8;font-weight:600}
+.b-crumb i{font-style:normal;color:#2c3a42}
+.b-cmd{flex:1;height:34px;border:1px solid #1c2a31;background:#0b1013;border-radius:3px;display:flex;align-items:center;gap:8px;padding:0 10px;color:#4f6873;font-size:12px}
+.b-cmd .kbd{margin-left:auto;display:flex;gap:4px}
+kbd{height:19px;min-width:19px;padding:0 5px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #223038;border-radius:3px;font-family:inherit;font-size:10px;color:#5f7681;background:#0a0f12}
+.b-device{height:34px;min-width:220px;border:1px solid #1c2a31;background:#0b1013;border-radius:3px;display:flex;align-items:center;gap:8px;padding:0 10px;font-size:11px;color:#b9c8cf}
+.b-device .ic{color:#35d0c0;width:14px;height:14px}
+.b-device .path{font-family:"Cascadia Mono","Consolas",monospace;color:#5f7681;font-size:10px;margin-left:auto}
+.b-connect{height:34px;border-radius:3px;padding:0 14px;background:#35d0c0;color:#04211d;font-weight:600;font-size:12px}
+.b-connect:hover{background:#57e2d4}
+.b-tabs{height:36px;display:flex;align-items:stretch;padding:0 8px;background:#080b0e;border-bottom:1px solid #151d22;flex:none}
+.b-tabs button{height:36px;padding:0 14px;font-size:12px;color:#5f7681;border-bottom:2px solid transparent;letter-spacing:.02em}
+.b-tabs button:hover{color:#b9c8cf}
+.b-tabs button.is-active{color:#35d0c0;border-bottom-color:#35d0c0}
+.b-tabs .spacer{flex:1}
+.b-tabs .meta{display:flex;align-items:center;gap:8px;padding-right:6px;font-size:10px;color:#4f6873}
+.b-body{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 320px;min-height:0}
+.b-process{display:flex;flex-direction:column;min-height:0;border-right:1px solid #151d22}
+.b-toolbar{height:44px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid #151d22;background:#070a0c;flex:none}
+.b-toolbar strong{font-size:12px;font-weight:600}
+.b-count{font-size:10px;color:#4f6873;font-family:"Cascadia Mono","Consolas",monospace}
+.b-search{margin-left:auto;width:250px;height:28px;display:flex;align-items:center;gap:6px;border:1px solid #1c262c;background:#0a0f12;border-radius:3px;padding:0 8px;color:#4f6873}
+.b-search input{width:190px;font-size:11px}
+.b-search input::placeholder{color:#3d515b}
+.b-toolbar .btn.tiny{background:#0b1013;border-color:#1c262c;color:#8ea3ad}
+.b-toolbar .btn.tiny:hover{color:#dbe4e8;border-color:#2b3f49}
+.b-table-wrap{flex:1;overflow:auto;min-height:0}
+.b-table{width:100%;border-collapse:collapse;table-layout:fixed}
+.b-table th{height:28px;padding:0 10px;text-align:left;font-size:10px;font-weight:500;letter-spacing:.08em;color:#4f6873;background:#070a0c;border-bottom:1px solid #151d22;position:sticky;top:0;z-index:1}
+.b-table td{height:26px;padding:0 10px;border-bottom:1px solid #0f171c;font-family:"Cascadia Mono","Consolas",monospace;font-size:11px;color:#a8bcc5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.b-table tr:hover td{background:#0b1216}
+.b-table td.num{color:#6f858f;text-align:right;font-variant-numeric:tabular-nums}
+.b-table td.hot{color:#f5c451}
+.b-table td.danger{color:#ff8b7f}
+.b-side{border-left:0;background:#06080a;display:flex;flex-direction:column;min-height:0;overflow:auto}
+.b-side-head{height:44px;display:flex;align-items:center;padding:0 14px;border-bottom:1px solid #151d22;font-size:10px;letter-spacing:.12em;color:#4f6873;flex:none}
+.b-metric{padding:12px 14px;border-bottom:1px solid #10181d}
+.b-metric-top{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px}
+.b-metric-top span{font-size:10px;letter-spacing:.1em;color:#4f6873}
+.b-metric-top strong{font-size:22px;line-height:1;font-weight:600;font-family:"Cascadia Mono","Consolas",monospace;color:#dbe4e8}
+.b-metric-top strong small{font-size:10px;color:#4f6873;margin-left:2px}
+.b-bars{display:flex;height:5px;gap:2px;overflow:hidden}
+.b-bars i{height:5px;display:block;flex:none}
+.b-legend{display:flex;gap:12px;margin-top:7px;font-size:10px;color:#4f6873}
+.b-legend span{display:flex;align-items:center;gap:4px}
+.b-legend b{width:5px;height:5px;border-radius:50%;display:inline-block}
+.b-kv{display:flex;justify-content:space-between;height:26px;align-items:center;font-size:11px;color:#6f858f;border-bottom:1px solid #0f171c}
+.b-kv:last-child{border-bottom:0}
+.b-kv code{color:#b9c8cf;font-size:11px}
+.b-dock{height:176px;flex:none;background:#050708;border-top:1px solid #151d22;display:flex;flex-direction:column}
+.b-dock-head{height:32px;display:flex;align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid #10181d;flex:none}
+.b-dock-head strong{font-size:11px;letter-spacing:.08em;color:#8ea3ad}
+.b-dock-tabs{display:flex;gap:10px;font-size:10px;color:#4f6873}
+.b-dock-tabs span.on{color:#35d0c0}
+.b-dock-head .icon-btn{margin-left:auto;color:#4f6873}
+.b-logs{flex:1;overflow:hidden;padding:5px 14px;font-family:"Cascadia Mono","Consolas",monospace;font-size:10px;line-height:21px;color:#7f939c}
+.b-logs .t{color:#3d515b;margin-right:8px}
+.b-logs .tag{height:16px;padding:0 4px;margin-right:6px;font-size:9px;border-radius:2px}
+.b-logs .adb{background:#0d2b2a;color:#35d0c0}
+.b-logs .task{background:#1d2440;color:#7fa4ff}
+.b-logs .git{background:#2b2310;color:#f5c451}
+.b-logs .warn{background:#2e1a12;color:#ff9f6b}
+.b-logs .ok{color:#7fe0b4}
+
+/* =========================================================
+   C · 纸面
+   ========================================================= */
+.screen[data-screen="C"]{background:#f5f2ea;color:#1b1d21}
+.c-title{height:36px;background:#f5f2ea;border-bottom:1px solid #d9d2c2;display:flex;align-items:center;justify-content:space-between;padding-left:16px;flex:none}
+.c-brand{display:flex;align-items:center;gap:9px;font-size:12px;letter-spacing:.04em}
+.c-brand .ic{width:16px;height:16px;color:#1f4fd8}
+.c-brand em{font-style:normal;color:#8a8478;font-size:10px;letter-spacing:.12em;padding-left:9px;border-left:1px solid #d9d2c2}
+.c-wc{display:flex;height:36px}
+.c-wc button{width:46px;height:36px;display:grid;place-items:center;color:#8a8478;font-size:12px}
+.c-wc button:hover{background:#ece7db;color:#1b1d21}
+.c-shell{flex:1;display:grid;grid-template-columns:200px minmax(0,1fr) 268px;min-height:0}
+.c-books{border-right:1px solid #d9d2c2;background:#f0ece2;padding:20px 0;display:flex;flex-direction:column;min-height:0}
+.c-book-title{padding:0 20px 12px;font-size:9px;letter-spacing:.2em;color:#8a8478}
+.c-book{width:100%;height:42px;display:flex;align-items:center;gap:12px;padding:0 20px;color:#5f5b52;font-size:13px;border-bottom:1px solid #e3ddcf}
+.c-book:hover{background:#f7f4ec;color:#1b1d21}
+.c-book em{font-style:normal;font-size:9px;color:#a39c8e;font-variant-numeric:tabular-nums;letter-spacing:.04em}
+.c-book.is-active{color:#1f4fd8;background:#fbf9f3;box-shadow:inset 2px 0 0 #1f4fd8}
+.c-book.is-active em{color:#7d90c9}
+.c-book-note{margin-top:auto;padding:16px 20px 0;font-size:10px;line-height:1.7;color:#a39c8e;border-top:1px solid #e3ddcf}
+.c-main{overflow:auto;padding:34px 48px 56px;min-height:0}
+.c-eyebrow{font-size:9px;letter-spacing:.2em;color:#8a8478}
+.c-main h1{margin:9px 0 7px;font-size:34px;line-height:1.12;font-weight:600;letter-spacing:-.015em}
+.c-meta{font-size:11px;color:#6b675e;font-family:"Cascadia Mono","Consolas",monospace;display:flex;align-items:center;gap:10px}
+.c-live{color:#2f7d52;font-family:"Microsoft YaHei UI","Segoe UI",sans-serif;font-size:11px}
+.c-actions{display:flex;gap:0;margin:22px 0 30px;border-top:1px solid #d9d2c2;border-bottom:1px solid #d9d2c2}
+.c-link{height:38px;padding:0 16px;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#5f5b52;border-right:1px solid #e3ddcf}
+.c-link:first-child{padding-left:0}
+.c-link:last-child{border-right:0}
+.c-link:hover{color:#1f4fd8}
+.c-section{margin-bottom:34px}
+.c-sec-head{display:flex;align-items:baseline;gap:12px;padding-bottom:10px;border-bottom:1px solid #1b1d21}
+.c-sec-head span{font-size:9px;letter-spacing:.1em;color:#1f4fd8;font-family:"Cascadia Mono","Consolas",monospace}
+.c-sec-head h2{margin:0;font-size:15px;font-weight:600;letter-spacing:.01em}
+.c-sec-head em{margin-left:auto;font-style:normal;font-size:10px;color:#8a8478;font-family:"Cascadia Mono","Consolas",monospace}
+.c-sig{display:grid;grid-template-columns:1fr 1fr;gap:0;border-bottom:1px solid #d9d2c2}
+.c-sig > div{padding:14px 0;border-right:1px solid #e3ddcf}
+.c-sig > div:last-child{border-right:0;padding-left:24px}
+.c-sig label{display:block;font-size:9px;letter-spacing:.16em;color:#8a8478;margin-bottom:6px}
+.c-sig code{display:block;font-size:12px;color:#1b1d21;letter-spacing:.02em;line-height:1.5;overflow-wrap:anywhere}
+.c-table{width:100%;border-collapse:collapse;table-layout:fixed}
+.c-table td{height:36px;border-bottom:1px solid #e3ddcf;font-size:12px;vertical-align:middle;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-table td:first-child{font-family:"Cascadia Mono","Consolas",monospace;font-size:11px;color:#6b675e;width:46%}
+.c-table td:last-child{font-family:"Cascadia Mono","Consolas",monospace;font-size:11px;color:#1b1d21}
+.c-table tr:hover td{background:#fbf9f3}
+.c-facts{border-left:1px solid #d9d2c2;background:#f7f4ec;padding:28px 24px;overflow:auto;min-height:0}
+.c-fact-title{font-size:9px;letter-spacing:.2em;color:#8a8478;padding-bottom:12px;border-bottom:1px solid #d9d2c2;margin-bottom:6px}
+.c-facts dl{display:flex;flex-direction:column}
+.c-facts .row{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid #e7e1d4;font-size:11px}
+.c-facts dt{color:#8a8478;flex:none}
+.c-facts dd{margin:0;text-align:right;font-family:"Cascadia Mono","Consolas",monospace;font-size:11px;color:#3a3833;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c-note{margin-top:28px;padding:14px 0 0;border-top:1px solid #c8452d;color:#8a5a4f;font-size:11px;line-height:1.65}
+.c-note strong{display:block;font-size:9px;letter-spacing:.18em;color:#c8452d;margin-bottom:7px}
+.c-status{height:26px;border-top:1px solid #d9d2c2;background:#f0ece2;display:flex;align-items:center;gap:18px;padding:0 14px;font-size:10px;color:#8a8478;flex:none}
+.c-status .right{margin-left:auto;display:flex;gap:14px}
+
+/* ---------- 原型切换条 ---------- */
+.proto-badge{position:fixed;left:14px;bottom:16px;z-index:90;height:22px;display:flex;align-items:center;padding:0 8px;border-radius:3px;background:rgba(16,18,20,.82);border:1px solid #2c3238;color:#8b949e;font-size:9px;letter-spacing:.16em}
+.proto-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);height:46px;display:flex;align-items:center;gap:4px;padding:0 8px;background:rgba(16,18,20,.96);border:1px solid #2c3238;border-radius:999px;box-shadow:0 10px 30px rgba(0,0,0,.5);z-index:95;color:#e8eaed;backdrop-filter:blur(8px)}
+.proto-bar button{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:#aeb6bd}
+.proto-bar button:hover{background:#1b2025;color:#fff}
+.proto-label{min-width:230px;text-align:center;line-height:1.15}
+.proto-label strong{display:block;font-size:12px;font-weight:600}
+.proto-label span{display:block;font-size:9px;color:#8b949e;margin-top:3px;letter-spacing:.04em}
+.proto-dots{display:flex;gap:4px;padding:0 6px}
+.proto-dots i{width:5px;height:5px;border-radius:50%;background:#3a4249}
+.proto-dots i.on{background:#f2a93b}
+</style>
+</head>
+<body data-variant="A">
+
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3"/><path d="M13 15h4"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V21H3z"/><path d="M9 21v-6h6v6"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 19h2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+  <symbol id="i-drive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M5 15c-1 2-1 4-1 5 1 0 3 0 5-1"/><path d="M9 15l-2-2c0-5 4-9 11-10-1 7-5 11-10 11z"/><circle cx="14.5" cy="8.5" r="1.4"/></symbol>
+  <symbol id="i-package" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
+  <symbol id="i-git" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 8v8M8 6h3a5 5 0 015 5v0"/><path d="M16 9h-2"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.6 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.6-1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.6 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 10-2.3 6.3"/><path d="M20 4v7h-7"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 8.5a15 15 0 0119 0M5.5 12a10.5 10.5 0 0113 0M8.5 15.5a6 6 0 017 0"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V5.5A1.5 1.5 0 0014.5 4h-9A1.5 1.5 0 004 5.5v9A1.5 1.5 0 005.5 16H8"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+</svg>
+
+<!-- =========================================================
+     A · 工作台
+     ========================================================= -->
+<section class="screen" data-screen="A">
+  <header class="a-title">
+    <div class="a-brand">
+      <svg class="ic"><use href="#i-terminal"/></svg>
+      <span>FkaTool</span>
+      <em>ANDROID SOURCE TOOLKIT</em>
+    </div>
+    <div class="a-wc"><button>—</button><button>▢</button><button class="close">✕</button></div>
+  </header>
+
+  <div class="a-shell">
+    <nav class="a-rail">
+      <div class="a-logo"><svg class="ic"><use href="#i-terminal"/></svg></div>
+      <button class="a-rail-item"><svg class="ic"><use href="#i-home"/></svg><span>首页</span></button>
+      <button class="a-rail-item is-active"><svg class="ic"><use href="#i-phone"/></svg><span>设备</span></button>
+      <button class="a-rail-item"><svg class="ic"><use href="#i-sliders"/></svg><span>属性</span></button>
+      <button class="a-rail-item"><svg class="ic"><use href="#i-drive"/></svg><span>存储</span></button>
+      <button class="a-rail-item"><svg class="ic"><use href="#i-cpu"/></svg><span>性能</span></button>
+      <button class="a-rail-item"><svg class="ic"><use href="#i-rocket"/></svg><span>启动器</span></button>
+      <button class="a-rail-item"><svg class="ic"><use href="#i-package"/></svg><span>APK</span></button>
+      <button class="a-rail-item"><svg class="ic"><use href="#i-git"/></svg><span>仓库</span></button>
+      <div class="a-rail-spacer"></div>
+      <button class="a-rail-item"><svg class="ic"><use href="#i-settings"/></svg><span>设置</span></button>
+    </nav>
+
+    <aside class="a-devices">
+      <div class="a-dev-head">
+        <span>设备</span>
+        <button class="icon-btn" title="刷新"><svg class="ic"><use href="#i-refresh"/></svg></button>
+      </div>
+      <div class="a-search">
+        <svg class="ic"><use href="#i-search"/></svg>
+        <input placeholder="搜索序列号或型号" value="">
+      </div>
+      <div class="a-dev-list">
+        <button class="a-device is-selected">
+          <div class="a-device-row"><i class="dot ok"></i><strong>Pixel 8 Pro</strong><span class="tag">在线</span></div>
+          <div class="a-device-sub">4128FDCJH0021K · Android 15</div>
+        </button>
+        <button class="a-device">
+          <div class="a-device-row"><i class="dot ok"></i><strong>Xiaomi 14</strong></div>
+          <div class="a-device-sub">a1b2c3d4 · Android 14</div>
+        </button>
+        <button class="a-device">
+          <div class="a-device-row"><i class="dot off"></i><strong>Redmi Note 12</strong></div>
+          <div class="a-device-sub">emulator-5554 · 离线</div>
+        </button>
+      </div>
+      <button class="a-dev-foot"><svg class="ic"><use href="#i-wifi"/></svg>WiFi ADB 连接</button>
+      <div class="a-dev-status">adb 1.0.41 · 3 台设备</div>
+    </aside>
+
+    <main class="a-main">
+      <div class="a-pagehead">
+        <div>
+          <div class="a-eyebrow">设备工作区</div>
+          <div class="a-title-row"><h1>Pixel 8 Pro</h1><span class="chip"><i class="dot ok"></i>已连接</span></div>
+          <div class="a-sub">4128FDCJH0021K · Android 15 · arm64-v8a · userdebug</div>
+        </div>
+        <div class="a-actions">
+          <button class="btn primary">HOME</button>
+          <button class="btn">BACK</button>
+          <button class="btn">系统设置</button>
+          <button class="btn">开发者选项</button>
+          <button class="btn icon-only" title="更多"><svg class="ic"><use href="#i-chevron-down"/></svg></button>
+        </div>
+      </div>
+
+      <div class="a-scroll">
+        <section class="a-panel">
+          <div class="a-panel-head">
+            <h2>系统签名</h2>
+            <em>framework-res.apk · 已就绪</em>
+          </div>
+          <div class="a-sig">
+            <div class="a-sig-row">
+              <span class="a-sig-key">SHA-1</span>
+              <code>3A:7F:1C:92:0D:5B:E4:6A:88:21:9F:3C:74:D0:11:8E:52:6B:01:AC</code>
+              <button class="a-copy" title="复制"><svg class="ic"><use href="#i-copy"/></svg></button>
+            </div>
+            <div class="a-sig-row">
+              <span class="a-sig-key">SHA-256</span>
+              <code>91:C4:0E:7A:38:5D:B2:66:F0:1A:9C:4E:73:28:5B:AF:0D:62:E1:94:3C:77:8A:50:1F:6D:B3:09:EE:24:7C:58</code>
+              <button class="a-copy" title="复制"><svg class="ic"><use href="#i-copy"/></svg></button>
+            </div>
+          </div>
+        </section>
+
+        <section class="a-panel">
+          <div class="a-panel-head">
+            <h2>设备属性</h2>
+            <div class="a-mini">
+              <input class="a-filter" placeholder="过滤属性">
+              <button class="btn tiny">刷新</button>
+            </div>
+          </div>
+          <table class="a-table">
+            <thead><tr><th>属性</th><th>值</th></tr></thead>
+            <tbody>
+              <tr><td>ro.build.version.release</td><td>15</td></tr>
+              <tr><td>ro.build.version.sdk</td><td>35</td></tr>
+              <tr><td>ro.product.model</td><td>Pixel 8 Pro</td></tr>
+              <tr><td>ro.product.manufacturer</td><td>Google</td></tr>
+              <tr><td>ro.product.cpu.abi</td><td>arm64-v8a</td></tr>
+              <tr><td>ro.build.type</td><td>userdebug</td></tr>
+              <tr><td>ro.debuggable</td><td>1</td></tr>
+              <tr><td>ro.secure</td><td>0</td></tr>
+              <tr><td>ro.build.fingerprint</td><td>google/husky/husky:15/AP4A.241205.013/12602146:userdebug/dev-keys</td></tr>
+              <tr><td>persist.sys.timezone</td><td>Asia/Shanghai</td></tr>
+            </tbody>
+          </table>
+        </section>
+      </div>
+    </main>
+
+    <aside class="a-inspector">
+      <div class="a-insp-head">检查器</div>
+      <div class="a-insp-body">
+        <div class="a-metric">
+          <div class="a-metric-top"><span>CPU</span><strong>23<small>%</small></strong></div>
+          <div class="a-bar"><i style="width:23%"></i></div>
+          <div class="a-metric-sub"><span>用户 14%</span><span>系统 9%</span></div>
+        </div>
+        <div class="a-metric">
+          <div class="a-metric-top"><span>内存</span><strong>5.4<small>/ 12 GB</small></strong></div>
+          <div class="a-bar"><i class="blue" style="width:45%"></i></div>
+          <div class="a-metric-sub"><span>已用 45%</span><span>空闲 6.6 GB</span></div>
+        </div>
+        <div class="a-metric">
+          <div class="a-metric-top"><span>存储</span><strong>92<small>/ 256 GB</small></strong></div>
+          <div class="a-bar"><i class="green" style="width:36%"></i></div>
+          <div class="a-metric-sub"><span>已用 36%</span><span>可用 164 GB</span></div>
+        </div>
+        <div class="a-metric">
+          <div class="a-metric-top"><span>电池 / 温度</span><strong>78<small>%</small></strong></div>
+          <div class="a-bar"><i style="width:78%"></i></div>
+          <div class="a-metric-sub"><span>34 °C</span><span>未充电</span></div>
+        </div>
+        <div class="a-recent-title">最近操作</div>
+        <div class="a-recent">
+          <div class="a-recent-row"><em>09:41</em>拉取系统签名</div>
+          <div class="a-recent-row"><em>09:40</em>切换设备 Pixel 8 Pro</div>
+          <div class="a-recent-row"><em>09:38</em>刷新设备列表</div>
+          <div class="a-recent-row"><em>09:32</em>WiFi ADB 连接</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="a-status">
+    <span>adb 1.0.41</span><span>设备 3</span><span>仓库 3</span>
+    <div class="right"><span>PID 进程 312</span><span>FkaTool 0.1.0</span></div>
+  </footer>
+</section>
+
+<!-- =========================================================
+     B · 控制台
+     ========================================================= -->
+<section class="screen" data-screen="B">
+  <header class="b-title">
+    <div class="b-brand">
+      <svg class="ic"><use href="#i-terminal"/></svg>
+      <span>FkaTool</span>
+      <em>CONSOLE</em>
+    </div>
+    <div class="b-wc"><button>—</button><button>▢</button><button class="close">✕</button></div>
+  </header>
+
+  <div class="b-cmdbar">
+    <div class="b-crumb">工作区 <i>/</i> 设备 <i>/</i> <strong>Pixel 8 Pro</strong></div>
+    <div class="b-cmd">
+      <svg class="ic"><use href="#i-search"/></svg>
+      <span>输入命令、页面或设备…</span>
+      <div class="kbd"><kbd>Ctrl</kbd><kbd>K</kbd></div>
+    </div>
+    <button class="b-device">
+      <i class="dot ok"></i>Pixel 8 Pro
+      <span class="path">4128FDCJH0021K</span>
+      <svg class="ic"><use href="#i-chevron-down"/></svg>
+    </button>
+    <button class="b-connect">连接</button>
+  </div>
+
+  <nav class="b-tabs">
+    <button>概览</button>
+    <button class="is-active">性能</button>
+    <button>属性</button>
+    <button>存储</button>
+    <button>启动器</button>
+    <button>APK</button>
+    <button>仓库</button>
+    <div class="spacer"></div>
+    <div class="meta"><i class="dot ok"></i>实时 · 1s</div>
+  </nav>
+
+  <div class="b-body">
+    <section class="b-process">
+      <div class="b-toolbar">
+        <strong>进程</strong>
+        <span class="b-count">312 项</span>
+        <div class="b-search">
+          <svg class="ic"><use href="#i-search"/></svg>
+          <input placeholder="过滤 PID / 包名 / 参数">
+        </div>
+        <button class="btn tiny">CPU ↓</button>
+        <button class="btn tiny">内存 ↓</button>
+        <button class="btn tiny danger">结束进程</button>
+      </div>
+      <div class="b-table-wrap">
+        <table class="b-table">
+          <colgroup><col style="width:64px"><col style="width:86px"><col style="width:64px"><col style="width:64px"><col style="width:92px"><col></colgroup>
+          <thead><tr><th>PID</th><th>USER</th><th>CPU%</th><th>MEM%</th><th>TIME</th><th>ARGS</th></tr></thead>
+          <tbody>
+            <tr><td>1234</td><td>root</td><td class="num hot">12.4</td><td class="num">3.1</td><td>04:12:33</td><td>/system/bin/surfaceflinger</td></tr>
+            <tr><td>987</td><td>system</td><td class="num hot">8.7</td><td class="num">11.2</td><td>19:41:07</td><td>system_server</td></tr>
+            <tr><td>4521</td><td>u0_a128</td><td class="num">6.1</td><td class="num">4.8</td><td>00:58:12</td><td>com.android.systemui</td></tr>
+            <tr><td>5140</td><td>u0_a201</td><td class="num">4.9</td><td class="num">7.3</td><td>00:31:44</td><td>com.google.android.gms.persistent</td></tr>
+            <tr><td>6012</td><td>u0_a88</td><td class="num">2.2</td><td class="num">2.6</td><td>00:12:09</td><td>com.android.chrome</td></tr>
+            <tr><td>345</td><td>shell</td><td class="num">1.8</td><td class="num">1.2</td><td>00:04:55</td><td>adbd --root_seclabel=u:r:shell:s0</td></tr>
+            <tr><td>778</td><td>logd</td><td class="num">1.1</td><td class="num">0.4</td><td>03:22:10</td><td>/system/bin/logd</td></tr>
+            <tr><td>2195</td><td>u0_a64</td><td class="num">0.9</td><td class="num">3.9</td><td>00:21:33</td><td>com.google.android.apps.nexuslauncher</td></tr>
+            <tr><td>4302</td><td>u0_a153</td><td class="num">0.6</td><td class="num">1.7</td><td>00:07:41</td><td>com.android.settings</td></tr>
+            <tr><td>8892</td><td>u0_a204</td><td class="num">0.3</td><td class="num">0.9</td><td>00:00:38</td><td>com.topjohnwu.magisk</td></tr>
+            <tr><td>9110</td><td>u0_a31</td><td class="num">0.2</td><td class="num">1.1</td><td>00:00:22</td><td>com.android.phone</td></tr>
+            <tr><td>9331</td><td>u0_a77</td><td class="num">0.1</td><td class="num">0.6</td><td>00:00:11</td><td>com.google.android.deskclock</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <aside class="b-side">
+      <div class="b-side-head">实时指标</div>
+      <div class="b-metric">
+        <div class="b-metric-top"><span>CPU</span><strong>23<small>%</small></strong></div>
+        <div class="b-bars">
+          <i style="width:14%;background:#35d0c0"></i>
+          <i style="width:9%;background:#7fa4ff"></i>
+          <i style="width:77%;background:#1b2a31"></i>
+        </div>
+        <div class="b-legend">
+          <span><b style="background:#35d0c0"></b>用户 14%</span>
+          <span><b style="background:#7fa4ff"></b>系统 9%</span>
+          <span><b style="background:#1b2a31"></b>空闲 77%</span>
+        </div>
+      </div>
+      <div class="b-metric">
+        <div class="b-metric-top"><span>内存</span><strong>5.4<small>/ 12 GB</small></strong></div>
+        <div class="b-bars"><i style="width:45%;background:#35d0c0"></i><i style="width:55%;background:#1b2a31"></i></div>
+        <div class="b-legend"><span>已用 45%</span><span>空闲 6.6 GB</span></div>
+      </div>
+      <div class="b-metric">
+        <div class="b-metric-top"><span>存储</span><strong>92<small>/ 256 GB</small></strong></div>
+        <div class="b-bars"><i style="width:36%;background:#9be15d"></i><i style="width:64%;background:#1b2a31"></i></div>
+        <div class="b-legend"><span>已用 36%</span><span>可用 164 GB</span></div>
+      </div>
+      <div class="b-metric">
+        <div class="b-kv"><span>设备序列号</span><code>4128FDCJH0021K</code></div>
+        <div class="b-kv"><span>系统版本</span><code>Android 15 · API 35</code></div>
+        <div class="b-kv"><span>构建类型</span><code>userdebug</code></div>
+        <div class="b-kv"><span>ABI</span><code>arm64-v8a</code></div>
+        <div class="b-kv"><span>电池温度</span><code>34 °C</code></div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="b-dock">
+    <div class="b-dock-head">
+      <strong>输出</strong>
+      <div class="b-dock-tabs"><span class="on">全部</span><span>adb</span><span>git</span><span>task</span></div>
+      <button class="icon-btn" title="清空"><svg class="ic"><use href="#i-refresh"/></svg></button>
+    </div>
+    <div class="b-logs">
+      <div><span class="t">09:41:02</span><span class="tag adb">adb</span>devices -l</div>
+      <div><span class="t">09:41:02</span><span class="tag adb">adb</span>4128FDCJH0021K device product:husky model:Pixel_8_Pro</div>
+      <div><span class="t">09:41:05</span><span class="tag task">task</span>fetch properties · 118 项</div>
+      <div><span class="t">09:41:06</span><span class="tag git">git</span>repo list · 3 个工作区</div>
+      <div><span class="t">09:41:11</span><span class="tag task">task</span>framework-res.apk 签名读取完成</div>
+      <div><span class="t">09:41:13</span><span class="tag warn">warn</span>电池温度 34 °C，高于常态 2 °C</div>
+      <div><span class="t">09:41:14</span><span class="tag task">task</span><span class="ok">刷新完成 · 312 个进程</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- =========================================================
+     C · 纸面
+     ========================================================= -->
+<section class="screen" data-screen="C">
+  <header class="c-title">
+    <div class="c-brand">
+      <svg class="ic"><use href="#i-terminal"/></svg>
+      <span>FkaTool</span>
+      <em>ANDROID SOURCE TOOLKIT</em>
+    </div>
+    <div class="c-wc"><button>—</button><button>▢</button><button>✕</button></div>
+  </header>
+
+  <div class="c-shell">
+    <nav class="c-books">
+      <div class="c-book-title">目录</div>
+      <button class="c-book is-active"><em>01</em>设备</button>
+      <button class="c-book"><em>02</em>属性</button>
+      <button class="c-book"><em>03</em>存储</button>
+      <button class="c-book"><em>04</em>性能</button>
+      <button class="c-book"><em>05</em>启动器</button>
+      <button class="c-book"><em>06</em>APK</button>
+      <button class="c-book"><em>07</em>仓库</button>
+      <button class="c-book"><em>08</em>设置</button>
+      <div class="c-book-note">FkaTool 0.1.0<br>本地工作区 · adb 1.0.41</div>
+    </nav>
+
+    <main class="c-main">
+      <div class="c-eyebrow">设备 / 当前上下文</div>
+      <h1>Pixel 8 Pro</h1>
+      <div class="c-meta">4128FDCJH0021K · Android 15 · userdebug <span class="c-live">● 在线</span></div>
+
+      <div class="c-actions">
+        <button class="c-link">刷新设备</button>
+        <button class="c-link">WiFi ADB</button>
+        <button class="c-link">HOME</button>
+        <button class="c-link">BACK</button>
+        <button class="c-link">系统设置</button>
+        <button class="c-link">开发者选项</button>
+      </div>
+
+      <section class="c-section">
+        <div class="c-sec-head"><span>01</span><h2>系统签名</h2><em>framework-res.apk</em></div>
+        <div class="c-sig">
+          <div><label>SHA-1</label><code>3A:7F:1C:92:0D:5B:E4:6A:88:21:9F:3C:74:D0:11:8E:52:6B:01:AC</code></div>
+          <div><label>SHA-256</label><code>91:C4:0E:7A:38:5D:B2:66:F0:1A:9C:4E:73:28:5B:AF:0D:62:E1:94:3C:77:8A:50:1F:6D:B3:09:EE:24:7C:58</code></div>
+        </div>
+      </section>
+
+      <section class="c-section">
+        <div class="c-sec-head"><span>02</span><h2>设备属性</h2><em>10 项 · 已过滤只读</em></div>
+        <table class="c-table">
+          <tbody>
+            <tr><td>ro.build.version.release</td><td>15</td></tr>
+            <tr><td>ro.build.version.sdk</td><td>35</td></tr>
+            <tr><td>ro.product.model</td><td>Pixel 8 Pro</td></tr>
+            <tr><td>ro.product.manufacturer</td><td>Google</td></tr>
+            <tr><td>ro.product.cpu.abi</td><td>arm64-v8a</td></tr>
+            <tr><td>ro.build.type</td><td>userdebug</td></tr>
+            <tr><td>ro.debuggable</td><td>1</td></tr>
+            <tr><td>ro.secure</td><td>0</td></tr>
+            <tr><td>ro.build.fingerprint</td><td>google/husky/husky:15/AP4A.241205.013/12602146:userdebug/dev-keys</td></tr>
+            <tr><td>persist.sys.timezone</td><td>Asia/Shanghai</td></tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+
+    <aside class="c-facts">
+      <div class="c-fact-title">概览</div>
+      <dl>
+        <div class="row"><dt>当前设备</dt><dd>Pixel 8 Pro</dd></div>
+        <div class="row"><dt>序列号</dt><dd>4128FDCJH0021K</dd></div>
+        <div class="row"><dt>系统</dt><dd>Android 15</dd></div>
+        <div class="row"><dt>API</dt><dd>35</dd></div>
+        <div class="row"><dt>构建</dt><dd>userdebug</dd></div>
+        <div class="row"><dt>ABI</dt><dd>arm64-v8a</dd></div>
+        <div class="row"><dt>存储</dt><dd>92 / 256 GB</dd></div>
+        <div class="row"><dt>内存</dt><dd>5.4 / 12 GB</dd></div>
+        <div class="row"><dt>电池</dt><dd>78% · 34 °C</dd></div>
+        <div class="row"><dt>连接</dt><dd>USB</dd></div>
+        <div class="row"><dt>仓库</dt><dd>3 个</dd></div>
+      </dl>
+      <div class="c-note">
+        <strong>批注</strong>
+        属性表优先展示可写字段；只读项退到次级。签名区常驻，避免每次进页面重复拉取。
+      </div>
+    </aside>
+  </div>
+
+  <footer class="c-status">
+    <span>adb 1.0.41</span><span>设备 3</span><span>仓库 3</span>
+    <div class="right"><span>进程 312</span><span>FkaTool 0.1.0</span></div>
+  </footer>
+</section>
+
+<div class="proto-badge">PROTOTYPE · 05</div>
+
+<div class="proto-bar" role="group" aria-label="设计方向切换">
+  <button id="prev" title="上一个方向（←）"><svg class="ic"><use href="#i-arrow-left"/></svg></button>
+  <div class="proto-label"><strong id="v-name">A · 工作台</strong><span id="v-desc">左图标栏 + 设备列 + 检查器</span></div>
+  <div class="proto-dots"><i class="on"></i><i></i><i></i></div>
+  <button id="next" title="下一个方向（→）"><svg class="ic"><use href="#i-arrow-right"/></svg></button>
+</div>
+
+<script>
+(function () {
+  var variants = [
+    { key: 'A', name: 'A · 工作台', desc: '左图标栏 + 设备列 + 检查器' },
+    { key: 'B', name: 'B · 控制台', desc: '命令栏 + 横向 Tab + 输出坞' },
+    { key: 'C', name: 'C · 纸面', desc: '书签导航 + 大留白 + 事实栏' }
+  ];
+  var index = 0;
+
+  function readParam() {
+    var m = /[?&]variant=([abcABC])/.exec(location.search);
+    if (!m) return 0;
+    var k = m[1].toUpperCase();
+    for (var i = 0; i < variants.length; i++) if (variants[i].key === k) return i;
+    return 0;
+  }
+
+  function apply(i, push) {
+    index = (i + variants.length) % variants.length;
+    var v = variants[index];
+    document.body.setAttribute('data-variant', v.key);
+    document.getElementById('v-name').textContent = v.name;
+    document.getElementById('v-desc').textContent = v.desc;
+    var dots = document.querySelectorAll('.proto-dots i');
+    for (var d = 0; d < dots.length; d++) dots[d].className = d === index ? 'on' : '';
+    if (push) {
+      var url = location.pathname + '?variant=' + v.key;
+      history.replaceState(null, '', url);
+    }
+  }
+
+  document.getElementById('prev').addEventListener('click', function () { apply(index - 1, true); });
+  document.getElementById('next').addEventListener('click', function () { apply(index + 1, true); });
+
+  document.addEventListener('keydown', function (e) {
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); apply(index - 1, true); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); apply(index + 1, true); }
+  });
+
+  apply(readParam(), false);
+})();
+</script>
+</body>
+</html>
