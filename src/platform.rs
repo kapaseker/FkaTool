@@ -51,9 +51,19 @@ fn tool_installed(tool: &str) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceState {
+    Online,
+    Offline,
+    Unauthorized,
+    Other,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub serial: String,
+    pub state: DeviceState,
+    pub model: Option<String>,
 }
 
 impl fmt::Display for DeviceInfo {
@@ -96,7 +106,7 @@ pub struct DiskInfo {
 
 pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
     let output = new_command("adb")
-        .arg("devices")
+        .args(["devices", "-l"])
         .output()
         .context(strings::ERR_RUN_ADB_DEVICES_FAILED)?;
     if !output.status.success() {
@@ -111,19 +121,27 @@ pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
         .skip(1)
         .filter_map(|line| {
             let trimmed = line.trim();
-            if trimmed.is_empty() {
+            if trimmed.is_empty() || trimmed.starts_with('*') {
                 return None;
             }
             let mut parts = trimmed.split_whitespace();
             let serial = parts.next()?;
             let status = parts.next()?;
-            if status == "device" {
-                Some(DeviceInfo {
-                    serial: serial.to_string(),
-                })
-            } else {
-                None
-            }
+            let state = match status {
+                "device" => DeviceState::Online,
+                "offline" => DeviceState::Offline,
+                "unauthorized" => DeviceState::Unauthorized,
+                _ => DeviceState::Other,
+            };
+            let model = trimmed
+                .split_whitespace()
+                .find_map(|part| part.strip_prefix("model:"))
+                .map(|model| model.replace('_', " "));
+            Some(DeviceInfo {
+                serial: serial.to_string(),
+                state,
+                model,
+            })
         })
         .collect();
 

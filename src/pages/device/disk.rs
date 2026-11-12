@@ -1,0 +1,330 @@
+use gpui_kit::gpui::{
+    self, AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Task, Window, px,
+};
+use gpui_kit::AppContext;
+
+use crate::platform::{self, DiskInfo};
+use crate::resource::{icons::Icon, strings};
+use crate::ui::state::LoadState;
+use crate::ui::{button, panel, progress, table, theme};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SortKey {
+    Filesystem,
+    Size,
+    Used,
+    Available,
+    Percent,
+    MountedOn,
+}
+
+impl SortKey {
+    fn label(self) -> &'static str {
+        match self {
+            SortKey::Filesystem => "文件系统",
+            SortKey::Size => "总容量",
+            SortKey::Used => "已用",
+            SortKey::Available => "可用",
+            SortKey::Percent => "使用率",
+            SortKey::MountedOn => "挂载点",
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            SortKey::Filesystem => "disk-sort-fs",
+            SortKey::Size => "disk-sort-size",
+            SortKey::Used => "disk-sort-used",
+            SortKey::Available => "disk-sort-avail",
+            SortKey::Percent => "disk-sort-percent",
+            SortKey::MountedOn => "disk-sort-mounted",
+        }
+    }
+
+    fn width(self) -> Option<f32> {
+        match self {
+            SortKey::Filesystem => None,
+            SortKey::Size | SortKey::Used | SortKey::Available => Some(88.),
+            SortKey::Percent => Some(220.),
+            SortKey::MountedOn => Some(196.),
+        }
+    }
+
+    fn right(self) -> bool {
+        matches!(
+            self,
+            SortKey::Size | SortKey::Used | SortKey::Available | SortKey::Percent
+        )
+    }
+}
+
+/// 磁盘 Tab：df -h 六列 + 全列排序 + 使用率条。
+pub struct DiskTab {
+    serial: Option<String>,
+    disks: LoadState<Vec<DiskInfo>>,
+    sort: Option<(SortKey, bool)>,
+    generation: u64,
+    task: Option<Task<()>>,
+}
+
+impl DiskTab {
+    pub fn new() -> Self {
+        Self {
+            serial: None,
+            disks: LoadState::Idle,
+            sort: None,
+            generation: 0,
+            task: None,
+        }
+    }
+
+    pub fn on_activate(&mut self, serial: String, cx: &mut Context<Self>) {
+        self.serial = Some(serial);
+        self.sort = None;
+        self.reload(cx);
+    }
+
+    pub fn on_deactivate(&mut self) {
+        self.task = None;
+    }
+
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(serial) = self.serial.clone() else {
+            return;
+        };
+        self.generation += 1;
+        let generation = self.generation;
+        self.disks = LoadState::Loading;
+        cx.notify();
+
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(
+                    async move { platform::list_disk_info(&serial).map_err(|e| e.to_string()) },
+                )
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation != generation {
+                    return;
+                }
+                this.disks = match result {
+                    Ok(disks) => LoadState::Ready(disks),
+                    Err(error) => LoadState::Failed(error),
+                };
+                cx.notify();
+            });
+        }));
+    }
+
+    fn toggle_sort(&mut self, key: SortKey) {
+        self.sort = match self.sort {
+            Some((current, ascending)) if current == key => Some((key, !ascending)),
+            _ => Some((key, true)),
+        };
+    }
+
+    fn sorted(&self, disks: &[DiskInfo]) -> Vec<DiskInfo> {
+        let mut rows = disks.to_vec();
+        if let Some((key, ascending)) = self.sort {
+            rows.sort_by(|a, b| {
+                let ordering = match key {
+                    SortKey::Filesystem => a.filesystem.cmp(&b.filesystem),
+                    SortKey::MountedOn => a.mounted_on.cmp(&b.mounted_on),
+                    SortKey::Size => parse_size(&a.size).total_cmp(&parse_size(&b.size)),
+                    SortKey::Used => parse_size(&a.used).total_cmp(&parse_size(&b.used)),
+                    SortKey::Available => {
+                        parse_size(&a.available).total_cmp(&parse_size(&b.available))
+                    }
+                    SortKey::Percent => {
+                        parse_percent(&a.use_percent).total_cmp(&parse_percent(&b.use_percent))
+                    }
+                };
+                if ascending { ordering } else { ordering.reverse() }
+            });
+        }
+        rows
+    }
+}
+
+fn parse_size(text: &str) -> f64 {
+    let text = text.trim();
+    let (number, scale) = match text.chars().last() {
+        Some('K') | Some('k') => (&text[..text.len().saturating_sub(1)], 1024.0),
+        Some('M') | Some('m') => (&text[..text.len().saturating_sub(1)], 1024.0 * 1024.0),
+        Some('G') | Some('g') => (&text[..text.len().saturating_sub(1)], 1024.0 * 1024.0 * 1024.0),
+        Some('T') | Some('t') => {
+            (&text[..text.len().saturating_sub(1)], 1024.0 * 1024.0 * 1024.0 * 1024.0)
+        }
+        _ => (text, 1.0),
+    };
+    number.parse::<f64>().unwrap_or(0.0) * scale
+}
+
+fn parse_percent(text: &str) -> f64 {
+    text.trim().trim_end_matches('%').parse::<f64>().unwrap_or(0.0)
+}
+
+fn percent_color(percent: f64, t: &theme::AppTokens) -> gpui::Hsla {
+    if percent >= 95. {
+        t.error
+    } else if percent >= 80. {
+        t.warning
+    } else {
+        t.primary
+    }
+}
+
+impl Render for DiskTab {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = theme::app(cx);
+        if self.serial.is_none() {
+            return panel::centered(&t, strings::SELECT_DEVICE_FIRST).into_any_element();
+        }
+
+        let reload = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
+        let mut head = table::head(&t);
+        for key in [
+            SortKey::Filesystem,
+            SortKey::Size,
+            SortKey::Used,
+            SortKey::Available,
+            SortKey::Percent,
+            SortKey::MountedOn,
+        ] {
+            let listener = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.toggle_sort(key);
+                cx.notify();
+            });
+            let sorted = match self.sort {
+                Some((current, ascending)) if current == key => Some(ascending),
+                _ => None,
+            };
+            head = head.child(table::sort_th(
+                key.id(),
+                key.label(),
+                key.width(),
+                key.right(),
+                true,
+                sorted,
+                &t,
+                listener,
+            ));
+        }
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        match &self.disks {
+            LoadState::Idle | LoadState::Loading => {
+                body.push(table::skeleton(&t, &[0.8, 0.5, 0.7, 0.4, 0.9, 0.6]).into_any_element());
+            }
+            LoadState::Failed(error) => {
+                let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
+                body.push(table::error(&t, error.clone(), retry).into_any_element());
+            }
+            LoadState::Ready(disks) => {
+                if disks.is_empty() {
+                    body.push(table::hint(&t, strings::NO_DISK_INFO).into_any_element());
+                }
+                for disk in self.sorted(disks) {
+                    let percent = parse_percent(&disk.use_percent);
+                    let color = percent_color(percent, &t);
+                    body.push(
+                        table::row(&t)
+                            .child(table::td(
+                                SortKey::Filesystem.width(),
+                                false,
+                                true,
+                                disk.filesystem.clone(),
+                                &t,
+                            ))
+                            .child(table::td(
+                                SortKey::Size.width(),
+                                true,
+                                true,
+                                disk.size.clone(),
+                                &t,
+                            ))
+                            .child(table::td(
+                                SortKey::Used.width(),
+                                true,
+                                true,
+                                disk.used.clone(),
+                                &t,
+                            ))
+                            .child(table::td(
+                                SortKey::Available.width(),
+                                true,
+                                true,
+                                disk.available.clone(),
+                                &t,
+                            ))
+                            .child(
+                                gpui::div()
+                                    .w(px(220.))
+                                    .h_full()
+                                    .px(px(12.))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        gpui::div()
+                                            .flex_1()
+                                            .child(progress::bar(
+                                                &t,
+                                                (percent / 100.) as f32,
+                                                color,
+                                            )),
+                                    )
+                                    .child(
+                                        gpui::div()
+                                            .w(px(38.))
+                                            .text_size(px(11.))
+                                            .font_family(t.mono.clone())
+                                            .text_color(color)
+                                            .child(disk.use_percent.clone()),
+                                    ),
+                            )
+                            .child(table::td(
+                                SortKey::MountedOn.width(),
+                                false,
+                                true,
+                                disk.mounted_on.clone(),
+                                &t,
+                            ))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+
+        gpui::div()
+            .h_full()
+            .w_full()
+            .p(px(18.))
+            .py(px(14.))
+            .child(
+                panel::panel(&t)
+                    .h_full()
+                    .child(panel::head(
+                        &t,
+                        gpui::div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(panel::title(strings::DISK_INFO_TITLE, &t))
+                            .child(panel::meta(strings::DISK_META, &t)),
+                        button::icon_button("disk-refresh", Icon::Refresh, &t, reload),
+                    ))
+                    .child(head)
+                    .child(
+                        gpui::div()
+                            .id("disk-scroll")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .children(body),
+                    ),
+            )
+            .into_any_element()
+    }
+}

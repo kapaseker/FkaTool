@@ -1,0 +1,175 @@
+use gpui_kit::gpui::prelude::FluentBuilder;
+use gpui_kit::gpui::{
+    self, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, px,
+};
+
+use super::button::svg_icon;
+use super::metrics::TABLE_ROW_H;
+use super::theme::AppTokens;
+use crate::resource::icons::Icon;
+
+/// 表头容器：sticky 视觉（独立底色 + 下边线）。
+pub fn head(t: &AppTokens) -> Div {
+    gpui::div()
+        .flex()
+        .items_center()
+        .h(px(TABLE_ROW_H))
+        .bg(t.table_head_bg)
+        .border_b_1()
+        .border_color(t.border)
+}
+
+/// 普通表头单元格。
+pub fn th(
+    label: &'static str,
+    width: Option<f32>,
+    right: bool,
+    mono: bool,
+    t: &AppTokens,
+) -> AnyElement {
+    th_inner(label, width, right, mono, t.text_faint, t).into_any_element()
+}
+
+/// 可排序表头单元格：`sorted` 为 `None` 表示未参与排序。
+#[allow(clippy::too_many_arguments)]
+pub fn sort_th(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    width: Option<f32>,
+    right: bool,
+    mono: bool,
+    sorted: Option<bool>,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let cell = th_inner(label, width, right, mono, t.text_faint, t)
+        .id(id)
+        .gap(px(3.))
+        .cursor_pointer()
+        .on_click(on_click);
+    let cell = match sorted {
+        Some(ascending) => cell.child(svg_icon(
+            if ascending { Icon::SortUp } else { Icon::SortDown },
+            9.,
+            t.primary,
+        )),
+        None => cell,
+    };
+    cell.into_any_element()
+}
+
+fn th_inner(
+    label: &'static str,
+    width: Option<f32>,
+    right: bool,
+    mono: bool,
+    color: Hsla,
+    t: &AppTokens,
+) -> Div {
+    let cell = gpui::div()
+        .flex()
+        .items_center()
+        .h_full()
+        .px(px(12.))
+        .min_w(px(0.));
+    let cell = match width {
+        Some(width) => cell.w(px(width)),
+        None => cell.flex_1(),
+    };
+    cell.when(right, |d| d.justify_end())
+        .text_size(px(10.))
+        .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
+        .text_color(color)
+        .child(label)
+}
+
+/// 表格行：28px、行分隔线、hover 底色。
+pub fn row(t: &AppTokens) -> Div {
+    gpui::div()
+        .flex()
+        .items_center()
+        .w_full()
+        .h(px(TABLE_ROW_H))
+        .border_b_1()
+        .border_color(t.border_row)
+        .hover(|s| s.bg(t.hover))
+}
+
+/// 普通单元格。
+pub fn td(
+    width: Option<f32>,
+    right: bool,
+    mono: bool,
+    text: impl Into<SharedString>,
+    t: &AppTokens,
+) -> Div {
+    let cell = gpui::div()
+        .flex()
+        .items_center()
+        .h_full()
+        .px(px(12.))
+        .min_w(px(0.))
+        .overflow_hidden();
+    let cell = match width {
+        Some(width) => cell.w(px(width)),
+        None => cell.flex_1(),
+    };
+    cell.when(right, |d| d.justify_end())
+        .text_size(px(if mono { 11. } else { 12. }))
+        .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
+        .text_color(t.text_secondary)
+        .text_ellipsis()
+        .child(text.into())
+}
+
+/// 表内提示（空态 / 无匹配 / 加载中）。
+pub fn hint(t: &AppTokens, text: impl Into<SharedString>) -> Div {
+    gpui::div()
+        .py(px(22.))
+        .w_full()
+        .text_size(px(11.))
+        .font_family(t.sans.clone())
+        .text_color(t.text_faint)
+        .child(text.into())
+}
+
+/// 表内错误态：失败命令文案 + 重试按钮。
+pub fn error(
+    t: &AppTokens,
+    message: impl Into<SharedString>,
+    on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    gpui::div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .py(px(18.))
+        .child(
+            gpui::div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(px(11.))
+                .font_family(t.mono.clone())
+                .text_color(t.error)
+                .child(svg_icon(Icon::Alert, 12., t.error))
+                .child(message.into()),
+        )
+        .child(super::button::tiny("table-retry", "重试", t, on_retry))
+}
+
+/// 骨架屏占位条，`widths` 为每行条宽占比。
+pub fn skeleton(t: &AppTokens, widths: &[f32]) -> Div {
+    let mut rows = gpui::div().flex().flex_col().gap(px(10.)).py(px(6.));
+    for width in widths {
+        rows = rows.child(
+            gpui::div()
+                .h(px(10.))
+                .w(gpui::relative(*width))
+                .rounded(px(3.))
+                .bg(t.progress_track),
+        );
+    }
+    rows
+}

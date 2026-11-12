@@ -122,7 +122,7 @@ pub struct AppShell {
 }
 
 impl AppShell {
-    pub fn new(db: Arc<Db>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
             page: Page::Device,
             tools: LoadState::Idle,
@@ -130,7 +130,7 @@ impl AppShell {
             missing_adb_notified: false,
             dialog: None,
             dialog_focus: cx.focus_handle(),
-            device_page: cx.new(|_| DevicePage::new()),
+            device_page: cx.new(|cx| DevicePage::new(db.clone(), window, cx)),
             startup_page: cx.new(|_| StartupPage::new()),
             apk_page: cx.new(|_| ApkPage::new()),
             repo_page: cx.new(|_| RepoPage::new()),

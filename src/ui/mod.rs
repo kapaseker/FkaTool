@@ -1,10 +1,15 @@
 pub mod button;
 pub mod dialog;
+pub mod input;
+pub mod list_row;
 pub mod metrics;
 pub mod panel;
+pub mod progress;
 pub mod rail;
+pub mod select;
 pub mod state;
 pub mod status_bar;
+pub mod table;
 pub mod theme;
 pub mod title_bar;
 pub mod toast;

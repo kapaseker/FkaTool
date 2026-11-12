@@ -1,30 +1,853 @@
-use gpui_kit::gpui::{Context, IntoElement, Render, Window};
+use std::sync::Arc;
 
-use crate::resource::strings;
-use crate::ui::{panel, theme};
+use gpui_kit::gpui::prelude::FluentBuilder;
+use gpui_kit::gpui::{
+    self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    InteractiveElement, IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement,
+    Styled, Task, Window, px,
+};
+use gpui_kit::AppContext;
+use gpui_kit::base::input::{InputEvent, InputState};
+use gpui_kit::base::DialogChangeReason;
 
-/// 设备页：S0 仅占位，S1 迁移设备列表与四个 Tab。
-#[derive(Default)]
-pub struct DevicePage;
+use super::super::ui::state::LoadState;
+use crate::db::Db;
+use crate::platform::{self, DeviceInfo, DeviceState};
+use crate::resource::{icons::Icon, strings};
+use crate::ui::{button, dialog, input, list_row, metrics, panel, table, theme, toast};
+
+mod disk;
+mod overview;
+mod perf;
+mod props;
+
+use disk::DiskTab;
+use overview::OverviewTab;
+use perf::PerfTab;
+use props::PropsTab;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Overview,
+    Props,
+    Disk,
+    Perf,
+}
+
+impl Tab {
+    fn label(self) -> &'static str {
+        match self {
+            Tab::Overview => strings::TAB_OVERVIEW,
+            Tab::Props => strings::TAB_PROPS,
+            Tab::Disk => strings::TAB_DISK,
+            Tab::Perf => strings::TAB_RUNTIME,
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Tab::Overview => "tab-overview",
+            Tab::Props => "tab-props",
+            Tab::Disk => "tab-disk",
+            Tab::Perf => "tab-perf",
+        }
+    }
+}
+
+/// 设备页：232px 设备列 + 概览 / 属性 / 磁盘 / 性能 四个 Tab。
+pub struct DevicePage {
+    db: Arc<Db>,
+    devices: LoadState<Vec<DeviceInfo>>,
+    devices_generation: u64,
+    devices_task: Option<Task<()>>,
+    selected: Option<String>,
+    search: Entity<InputState>,
+    query: String,
+    tab: Tab,
+    overview: Entity<OverviewTab>,
+    props: Entity<PropsTab>,
+    disk: Entity<DiskTab>,
+    perf: Entity<PerfTab>,
+    wifi_open: bool,
+    wifi_input: Entity<InputState>,
+    wifi_history: Vec<String>,
+    wifi_connecting: bool,
+    wifi_output: Option<String>,
+    wifi_error: Option<String>,
+    dialog_focus: FocusHandle,
+}
 
 impl DevicePage {
-    pub fn new() -> Self {
-        Self
+    pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| input::state(window, cx, strings::DEVICE_SEARCH_PLACEHOLDER));
+        input::style(&search, cx);
+        cx.subscribe(&search, |this, _input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.query = this.search.read(cx).value().to_string();
+                cx.notify();
+            }
+        })
+        .detach();
+
+        let wifi_input = cx.new(|cx| input::state(window, cx, strings::WIFI_IP_PLACEHOLDER));
+        input::style(&wifi_input, cx);
+        let perf = cx.new(|cx| PerfTab::new(db.clone(), window, cx));
+
+        Self {
+            db,
+            devices: LoadState::Idle,
+            devices_generation: 0,
+            devices_task: None,
+            selected: None,
+            search,
+            query: String::new(),
+            tab: Tab::Overview,
+            overview: cx.new(|_| OverviewTab::new()),
+            props: cx.new(|cx| PropsTab::new(window, cx)),
+            disk: cx.new(|_| DiskTab::new()),
+            perf,
+            wifi_open: false,
+            wifi_input,
+            wifi_history: Vec::new(),
+            wifi_connecting: false,
+            wifi_output: None,
+            wifi_error: None,
+            dialog_focus: cx.focus_handle(),
+        }
     }
 
     pub fn on_activate(&mut self, cx: &mut Context<Self>) {
         log::info!("device: activate");
-        cx.notify();
+        self.load_wifi_history(cx);
+        self.refresh_devices(cx);
+        self.activate_tab(cx);
     }
 
     pub fn on_deactivate(&mut self) {
         log::info!("device: deactivate");
+        self.devices_task = None;
     }
+
+    /// 停止当前 Tab 的加载 / 轮询。切页与换设备都走这里。
+    pub fn stop_polling(&mut self, cx: &mut Context<Self>) {
+        match self.tab {
+            Tab::Overview => self.overview.update(cx, |tab, _| tab.on_deactivate()),
+            Tab::Props => self.props.update(cx, |tab, _| tab.on_deactivate()),
+            Tab::Disk => self.disk.update(cx, |tab, _| tab.on_deactivate()),
+            Tab::Perf => self.perf.update(cx, |tab, _| tab.on_deactivate()),
+        }
+    }
+
+    fn activate_tab(&mut self, cx: &mut Context<Self>) {
+        let Some(serial) = self.selected.clone() else {
+            return;
+        };
+        match self.tab {
+            Tab::Overview => self
+                .overview
+                .update(cx, |tab, cx| tab.on_activate(serial, cx)),
+            Tab::Props => self.props.update(cx, |tab, cx| tab.on_activate(serial, cx)),
+            Tab::Disk => self.disk.update(cx, |tab, cx| tab.on_activate(serial, cx)),
+            Tab::Perf => self.perf.update(cx, |tab, cx| tab.on_activate(serial, cx)),
+        }
+    }
+
+    fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.tab == tab {
+            return;
+        }
+        self.stop_polling(cx);
+        self.tab = tab;
+        self.activate_tab(cx);
+        cx.notify();
+    }
+
+    fn select_device(&mut self, serial: String, cx: &mut Context<Self>) {
+        if self.selected.as_deref() == Some(serial.as_str()) {
+            return;
+        }
+        self.stop_polling(cx);
+        self.selected = Some(serial);
+        self.activate_tab(cx);
+        cx.notify();
+    }
+
+    fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        self.devices_generation += 1;
+        let generation = self.devices_generation;
+        self.devices = LoadState::Loading;
+        cx.notify();
+
+        self.devices_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async { platform::list_adb_devices().map_err(|e| e.to_string()) })
+                .await;
+            let _ = this.update(cx, |this, cx| this.apply_devices(generation, result, cx));
+        }));
+    }
+
+    fn apply_devices(
+        &mut self,
+        generation: u64,
+        result: Result<Vec<DeviceInfo>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.devices_generation {
+            return;
+        }
+        match result {
+            Ok(devices) => {
+                self.devices = LoadState::Ready(devices);
+                let keep = self
+                    .selected
+                    .as_deref()
+                    .and_then(|serial| self.online_device(serial))
+                    .is_some();
+                if !keep {
+                    self.stop_polling(cx);
+                    self.selected = None;
+                    let first = self
+                        .devices
+                        .ready()
+                        .and_then(|devices| {
+                            devices
+                                .iter()
+                                .find(|device| device.state == DeviceState::Online)
+                        })
+                        .map(|device| device.serial.clone());
+                    if let Some(serial) = first {
+                        self.selected = Some(serial);
+                        self.activate_tab(cx);
+                    }
+                }
+            }
+            Err(error) => {
+                self.devices = LoadState::Failed(error);
+                self.stop_polling(cx);
+                self.selected = None;
+            }
+        }
+        cx.notify();
+    }
+
+    fn online_device(&self, serial: &str) -> Option<&DeviceInfo> {
+        self.devices
+            .ready()
+            .and_then(|devices| devices.iter().find(|device| device.serial == serial))
+            .filter(|device| device.state == DeviceState::Online)
+    }
+
+    fn online_count(&self) -> usize {
+        self.devices
+            .ready()
+            .map(|devices| {
+                devices
+                    .iter()
+                    .filter(|device| device.state == DeviceState::Online)
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    fn load_wifi_history(&mut self, cx: &mut Context<Self>) {
+        let db = self.db.clone();
+        cx.spawn(async move |this, cx| {
+            let history = cx
+                .background_spawn(async move { db.get_wifi_addresses().unwrap_or_default() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.wifi_history = history.into_iter().rev().take(3).collect();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---- 设备列 ----
+
+    fn device_column(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        gpui::div()
+            .w(px(metrics::DEVICE_COL_W))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(t.device_column_bg)
+            .border_r_1()
+            .border_color(t.border)
+            .child(self.device_column_head(t, cx))
+            .child(self.device_list(t, cx))
+            .child(self.device_column_foot(t, cx))
+    }
+
+    fn device_column_head(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        let refresh = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
+        gpui::div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .px(px(10.))
+            .py(px(10.))
+            .child(gpui::div().flex_1().min_w(px(0.)).child(input::field(
+                "device-search",
+                &self.search,
+                Some(Icon::Search),
+                t,
+            )))
+            .child(button::icon_button("device-refresh", Icon::Refresh, t, refresh))
+    }
+
+    fn device_list(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut list = gpui::div()
+            .id("device-list")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .px(px(8.))
+            .py(px(6.))
+            .flex()
+            .flex_col()
+            .gap(px(2.));
+
+        match &self.devices {
+            LoadState::Idle | LoadState::Loading => {
+                list = list.child(table::skeleton(
+                    t,
+                    &[0.9, 0.6, 0.85, 0.5, 0.9, 0.65, 0.4],
+                ));
+            }
+            LoadState::Failed(error) => {
+                let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
+                list = list.child(table::error(t, error.clone(), retry));
+            }
+            LoadState::Ready(devices) => {
+                let query = self.query.to_lowercase();
+                let rows: Vec<&DeviceInfo> = devices
+                    .iter()
+                    .filter(|device| {
+                        query.is_empty()
+                            || device.serial.to_lowercase().contains(&query)
+                            || device
+                                .model
+                                .as_deref()
+                                .map(|model| model.to_lowercase().contains(&query))
+                                .unwrap_or(false)
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    list = list.child(table::hint(t, strings::NO_MATCHING_DEVICES));
+                }
+                for device in rows {
+                    list = list.child(self.device_row(device, t, cx));
+                }
+            }
+        }
+
+        list
+    }
+
+    fn device_row(
+        &self,
+        device: &DeviceInfo,
+        t: &theme::AppTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (status, color) = match device.state {
+            DeviceState::Online => (strings::DEVICE_STATUS_ONLINE, t.success),
+            DeviceState::Offline => (strings::DEVICE_STATUS_OFFLINE, t.text_dim),
+            DeviceState::Unauthorized => (strings::DEVICE_STATUS_UNAUTHORIZED, t.warning),
+            DeviceState::Other => (strings::DEVICE_STATUS_OFFLINE, t.text_dim),
+        };
+        let disabled = device.state != DeviceState::Online;
+        let selected = self.selected.as_deref() == Some(device.serial.as_str());
+        let name = device
+            .model
+            .clone()
+            .unwrap_or_else(|| device.serial.clone());
+
+        let serial = device.serial.clone();
+        let on_click = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            this.select_device(serial.clone(), cx)
+        });
+
+        let content = gpui::div()
+            .flex()
+            .flex_col()
+            .gap(px(3.))
+            .min_w(px(0.))
+            .flex_1()
+            .child(
+                gpui::div()
+                    .text_size(px(12.))
+                    .font_family(t.sans.clone())
+                    .text_color(t.text)
+                    .text_ellipsis()
+                    .child(name),
+            )
+            .child(
+                gpui::div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(list_row::dot(color, 5.))
+                    .child(
+                        gpui::div()
+                            .text_size(px(10.))
+                            .font_family(t.mono.clone())
+                            .text_color(color)
+                            .child(status),
+                    )
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_size(px(10.))
+                            .font_family(t.mono.clone())
+                            .text_color(t.text_dim)
+                            .text_ellipsis()
+                            .child(device.serial.clone()),
+                    ),
+            );
+
+        list_row::row(
+            ElementId::from(format!("device-{}", device.serial)),
+            selected,
+            disabled,
+            t,
+            on_click,
+            content,
+        )
+    }
+
+    fn device_column_foot(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        let open = cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.wifi_open = true;
+            this.wifi_error = None;
+            this.wifi_output = None;
+            this.wifi_connecting = false;
+            window.focus(&this.dialog_focus, cx);
+            cx.notify();
+        });
+        gpui::div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(10.))
+            .border_t_1()
+            .border_color(t.border)
+            .child(
+                button::secondary("device-wifi", strings::WIFI_ADB_TITLE, t, open)
+                    .w_full()
+                    .child(button::svg_icon(Icon::Wifi, 13., t.text_weak)),
+            )
+            .child(
+                gpui::div()
+                    .w_full()
+                    .text_size(px(10.))
+                    .font_family(t.mono.clone())
+                    .text_color(t.text_faint)
+                    .child(if self.devices.is_loading() {
+                        strings::LOADING_DEVICES.to_string()
+                    } else {
+                        strings::DEVICE_ONLINE_COUNT.replace("{}", &self.online_count().to_string())
+                    }),
+            )
+    }
+
+    // ---- 主区 ----
+
+    fn main_area(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<Div> {
+        self.selected.as_ref()?;
+        let content: AnyElement = match self.tab {
+            Tab::Overview => self.overview.clone().into_any_element(),
+            Tab::Props => self.props.clone().into_any_element(),
+            Tab::Disk => self.disk.clone().into_any_element(),
+            Tab::Perf => self.perf.clone().into_any_element(),
+        };
+        Some(
+            gpui::div()
+                .flex()
+                .flex_col()
+                .h_full()
+                .w_full()
+                .child(self.tabs_bar(t, cx))
+                .child(gpui::div().flex_1().min_h(px(0.)).w_full().child(content)),
+        )
+    }
+
+    fn tabs_bar(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        let mut bar = gpui::div()
+            .flex()
+            .items_center()
+            .h(px(metrics::TAB_H))
+            .px(px(18.))
+            .gap(px(4.))
+            .border_b_1()
+            .border_color(t.border);
+
+        for tab in [Tab::Overview, Tab::Props, Tab::Disk, Tab::Perf] {
+            bar = bar.child(self.tab_button(tab, t, cx));
+        }
+
+        let actions = match self.tab {
+            Tab::Overview => self.quick_actions(t, cx),
+            Tab::Props => self.tab_refresh(
+                "tab-refresh-props",
+                t,
+                cx,
+                |this, cx| this.props.update(cx, |tab, cx| tab.reload(cx)),
+            ),
+            Tab::Disk => self.tab_refresh(
+                "tab-refresh-disk",
+                t,
+                cx,
+                |this, cx| this.disk.update(cx, |tab, cx| tab.reload(cx)),
+            ),
+            Tab::Perf => self.tab_refresh(
+                "tab-refresh-perf",
+                t,
+                cx,
+                |this, cx| this.perf.update(cx, |tab, cx| tab.reload(cx)),
+            ),
+        };
+
+        bar.child(gpui::div().flex_1()).child(actions)
+    }
+
+    fn tab_button(&self, tab: Tab, t: &theme::AppTokens, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active = self.tab == tab;
+        let on_click = cx.listener(move |this, _: &ClickEvent, _window, cx| this.set_tab(tab, cx));
+        gpui::div()
+            .id(ElementId::from(tab.id()))
+            .relative()
+            .h(px(26.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .when(active, |d| d.bg(t.selected))
+            .when(!active, |d| d.hover(|s| s.bg(t.hover)))
+            .on_click(on_click)
+            .child(
+                gpui::div()
+                    .text_size(px(12.))
+                    .font_family(t.sans.clone())
+                    .text_color(if active { t.text } else { t.text_weak })
+                    .child(tab.label()),
+            )
+            .when(active, |d| {
+                d.child(
+                    gpui::div()
+                        .absolute()
+                        .left(px(10.))
+                        .right(px(10.))
+                        .bottom(px(-7.))
+                        .h(px(2.))
+                        .rounded(px(1.))
+                        .bg(t.primary),
+                )
+            })
+    }
+
+    fn tab_refresh(
+        &self,
+        id: &'static str,
+        t: &theme::AppTokens,
+        cx: &mut Context<Self>,
+        reload: fn(&mut Self, &mut Context<Self>),
+    ) -> AnyElement {
+        let listener = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            reload(this, cx);
+        });
+        button::icon_button(id, Icon::Refresh, t, listener).into_any_element()
+    }
+
+    fn quick_actions(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> AnyElement {
+        let serial = self.selected.clone().unwrap_or_default();
+        let mut row = gpui::div().flex().items_center().gap(px(6.));
+
+        let home = {
+            let serial = serial.clone();
+            cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                run_device_action(serial.clone(), "KEYCODE_HOME", cx)
+            })
+        };
+        let back = {
+            let serial = serial.clone();
+            cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                run_device_action(serial.clone(), "KEYCODE_BACK", cx)
+            })
+        };
+        let settings = {
+            let serial = serial.clone();
+            cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                run_device_action(serial.clone(), "settings", cx)
+            })
+        };
+        let developer = {
+            let serial = serial.clone();
+            cx.listener(move |_this, _: &ClickEvent, _window, cx| {
+                run_device_action(serial.clone(), "developer", cx)
+            })
+        };
+
+        row = row
+            .child(button::tiny("device-home", "HOME", t, home))
+            .child(button::tiny("device-back", "BACK", t, back))
+            .child(button::tiny("device-settings", "系统设置", t, settings))
+            .child(button::tiny("device-developer", "开发者选项", t, developer));
+        row.into_any_element()
+    }
+
+    // ---- WiFi 弹窗 ----
+
+    fn wifi_dialog(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.wifi_open {
+            return None;
+        }
+
+        let input_value = self.wifi_input.read(cx).value();
+        let connect = {
+            let ip = input_value.to_string();
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.connect_wifi(ip.clone(), window, cx)
+            })
+        };
+        let cancel = cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.wifi_open = false;
+            this.wifi_connecting = false;
+            cx.notify();
+        });
+
+        let connecting = self.wifi_connecting;
+        let footer = gpui::div()
+            .flex()
+            .gap(px(8.))
+            .child(button::secondary("wifi-cancel", strings::CANCEL, t, cancel))
+            .child(if connecting {
+                button::primary("wifi-connect", strings::CONNECTING, t, |_, _, _| {})
+            } else {
+                button::primary("wifi-connect", strings::CONNECT, t, connect)
+            });
+
+        let body = self.wifi_body(t, cx);
+        let close = cx.listener(|this, _: &ClickEvent, _window, cx| {
+            this.wifi_open = false;
+            this.wifi_connecting = false;
+            cx.notify();
+        });
+        let weak = cx.entity().downgrade();
+        let on_open_change = move |open: bool,
+                                   _reason: DialogChangeReason,
+                                   _window: &mut Window,
+                                   cx: &mut App| {
+            if !open {
+                let _ = weak.update(cx, |this, cx| {
+                    this.wifi_open = false;
+                    this.wifi_connecting = false;
+                    cx.notify();
+                });
+            }
+        };
+
+        Some(
+            dialog::modal(
+                cx,
+                strings::WIFI_ADB_TITLE,
+                body,
+                footer,
+                t,
+                self.dialog_focus.clone(),
+                close,
+                on_open_change,
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn wifi_body(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        let mut body = gpui::div().flex().flex_col().gap(px(10.));
+        body = body.child(
+            gpui::div()
+                .text_size(px(11.))
+                .font_family(t.sans.clone())
+                .text_color(t.text_faint)
+                .child(strings::WIFI_IP_PLACEHOLDER),
+        );
+        body = body.child(input::field("wifi-ip", &self.wifi_input, None, t));
+        body = body.child(
+            gpui::div()
+                .text_size(px(10.))
+                .font_family(t.mono.clone())
+                .text_color(t.text_faint)
+                .child(strings::WIFI_HISTORY_TITLE),
+        );
+        if self.wifi_history.is_empty() {
+            body = body.child(
+                gpui::div()
+                    .text_size(px(11.))
+                    .font_family(t.sans.clone())
+                    .text_color(t.text_dim)
+                    .child("暂无历史 IP"),
+            );
+        }
+        for (index, address) in self.wifi_history.iter().enumerate() {
+            let value = address.clone();
+            let listener = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.wifi_input.update(cx, |state, cx| {
+                    state.set_value(value.clone(), window, cx);
+                });
+            });
+            body = body.child(
+                gpui::div()
+                    .id(ElementId::from(format!("wifi-history-{}", index)))
+                    .h(px(26.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(3.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.hover))
+                    .on_click(listener)
+                    .child(
+                        gpui::div()
+                            .text_size(px(11.))
+                            .font_family(t.mono.clone())
+                            .text_color(t.text_secondary)
+                            .child(address.clone()),
+                    ),
+            );
+        }
+        if let Some(output) = &self.wifi_output {
+            body = body.child(
+                gpui::div()
+                    .p(px(8.))
+                    .rounded(px(3.))
+                    .bg(t.input_bg)
+                    .text_size(px(10.))
+                    .font_family(t.mono.clone())
+                    .text_color(if self.wifi_error.is_some() {
+                        t.error
+                    } else {
+                        t.text_secondary
+                    })
+                    .child(output.clone()),
+            );
+        }
+        body
+    }
+
+    fn connect_wifi(&mut self, ip: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.wifi_connecting {
+            return;
+        }
+        if ip.trim().is_empty() {
+            self.wifi_error = Some(strings::ERR_WIFI_IP_EMPTY.to_string());
+            self.wifi_output = Some(strings::ERR_WIFI_IP_EMPTY.to_string());
+            cx.notify();
+            return;
+        }
+
+        self.wifi_connecting = true;
+        self.wifi_error = None;
+        self.wifi_output = Some(format!("$ adb connect {}", ip.trim()));
+        cx.notify();
+        window.focus(&self.dialog_focus, cx);
+
+        let target = ip.trim().to_string();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn({
+                    let target = target.clone();
+                    async move { platform::connect_adb_wifi(&target).map_err(|e| e.to_string()) }
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.wifi_connecting = false;
+                match result {
+                    Ok(address) => {
+                        this.wifi_open = false;
+                        this.wifi_output = None;
+                        toast::success(
+                            window,
+                            cx,
+                            strings::WIFI_CONNECTED.replace("{}", &address),
+                        );
+                        this.refresh_devices(cx);
+                    }
+                    Err(error) => {
+                        this.wifi_error = Some(error.clone());
+                        this.wifi_output = Some(error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// Tab 条上的设备动作：HOME / BACK / 系统设置 / 开发者选项。
+fn run_device_action(serial: String, action: &'static str, cx: &mut Context<DevicePage>) {
+    cx.spawn(async move |this, cx| {
+        let result = cx
+            .background_spawn(async move {
+                match action {
+                    "settings" => platform::open_system_settings(&serial).map_err(|e| e.to_string()),
+                    "developer" => {
+                        platform::open_developer_options(&serial).map_err(|e| e.to_string())
+                    }
+                    keycode => {
+                        platform::send_key_event(&serial, keycode).map_err(|e| e.to_string())
+                    }
+                }
+            })
+            .await;
+        if let Err(error) = result {
+            let _ = this.update_in(cx, |_this, window, cx| toast::error(window, cx, error));
+        }
+    })
+    .detach();
 }
 
 impl Render for DevicePage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
-        panel::placeholder(&t, strings::WIP_PLACEHOLDER)
+
+        let right: AnyElement = match &self.devices {
+            LoadState::Loading | LoadState::Idle => {
+                let mut content = gpui::div().flex().flex_col().p(px(18.));
+                content = content.child(table::skeleton(&t, &[0.4, 0.9, 0.9, 0.7, 0.6]));
+                content.into_any_element()
+            }
+            LoadState::Failed(error) => {
+                let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
+                gpui::div()
+                    .p(px(18.))
+                    .child(table::error(&t, error.clone(), retry))
+                    .into_any_element()
+            }
+            LoadState::Ready(_) => match self.main_area(&t, cx) {
+                Some(area) => area.into_any_element(),
+                None => panel::centered(&t, strings::SELECT_DEVICE_FIRST).into_any_element(),
+            },
+        };
+
+        gpui::div()
+            .flex()
+            .h_full()
+            .w_full()
+            .child(self.device_column(&t, cx))
+            .child(
+                gpui::div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(right),
+            )
+            .children(self.wifi_dialog(&t, cx))
     }
 }
