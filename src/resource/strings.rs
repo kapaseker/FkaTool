@@ -65,6 +65,7 @@ pub const NO_LAUNCHERS: &str = "暂无启动器";
 pub const LOADING_LAUNCHERS: &str = "正在加载启动器...";
 pub const FIELD_NAME: &str = "名称";
 pub const FIELD_PATH: &str = "路径";
+pub const FIELD_DIR: &str = "目录";
 pub const DELETE_IRREVERSIBLE: &str = "删除后不可恢复。";
 pub const FILE_FILTER_HINT: &str = "文件过滤：可执行文件（*.exe）";
 pub const ERR_LOAD_LAUNCHERS: &str = "加载启动器失败：{}";
@@ -168,16 +169,29 @@ pub const APK_PATH_LABEL: &str = "APK 路径";
 pub const APK_FILTER_HINT: &str = "文件过滤：APK 文件";
 
 // Repo page
+pub const REPO_LIST_TITLE: &str = "仓库列表";
+pub const NO_REPOS: &str = "暂无仓库";
+pub const LOADING_REPOS: &str = "正在加载仓库...";
+pub const ERR_LOAD_REPOS: &str = "加载仓库失败：{}";
+pub const OPEN_DIR: &str = "打开目录";
+pub const ENTER_DETAIL: &str = "进入详情";
+pub const REPO_PATH_HINT: &str = "目录需为 Git 仓库根，否则保存后标记「不是仓库目录」。";
+pub const DELETE_REPO_NOTE: &str = "仅删除登记项，不影响磁盘文件。";
+pub const REPO_SAVED: &str = "已保存仓库：{}";
+pub const REPO_SAVE_FAILED: &str = "保存仓库失败：{}";
+pub const REPO_DELETED: &str = "已删除仓库：{}";
+pub const REPO_DELETE_FAILED: &str = "删除仓库失败：{}";
+pub const ERR_OPEN_DIR_FAILED: &str = "打开目录失败：{}";
 pub const REPO_PAGE: &str = "Repo 管理";
 pub const TOOL_GIT: &str = "git";
-pub const ADD_REPO: &str = "添加 Repo";
-pub const REPO_NAME_PLACEHOLDER: &str = "请输入 Repo 名称";
+pub const ADD_REPO: &str = "添加仓库";
+pub const REPO_NAME_PLACEHOLDER: &str = "请输入仓库名称";
 pub const REPO_PATH_PLACEHOLDER: &str = "请选择 Git 仓库目录";
 pub const SELECT_FOLDER: &str = "选择目录";
-pub const NOT_REPO_DIR: &str = "不是 Repo 目录";
+pub const NOT_REPO_DIR: &str = "不是仓库目录";
 pub const CONFIRM_DELETE: &str = "确认";
 pub const EDIT_MODE: &str = "编辑模式";
-pub const EDIT_REPO: &str = "编辑 Repo";
+pub const EDIT_REPO: &str = "编辑仓库";
 pub const TOOLTIP_EDIT_MODE: &str = "编辑模式";
 
 // Repo detail page
