@@ -1,8 +1,9 @@
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
-    self, AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, Stateful,
-    StatefulInteractiveElement, Styled, Window, px,
+    self, AnyElement, App, ClickEvent, Div, ElementId, IntoElement, InteractiveElement,
+    ParentElement, StatefulInteractiveElement, Styled, Window, px,
 };
+use gpui_kit::TestSupportExt;
 
 use super::button::svg_icon;
 use super::metrics::{RAIL_ITEM_H, RAIL_RADIUS, RAIL_W};
@@ -33,7 +34,7 @@ pub fn rail_item(
     active: bool,
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
+) -> impl IntoElement {
     let fg = if active { t.text } else { t.text_weak };
     gpui::div()
         .id(id)
@@ -70,4 +71,5 @@ pub fn rail_item(
                     .bg(t.primary),
             )
         })
+        .test_support()
 }

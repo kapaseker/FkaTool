@@ -7,4 +7,5 @@ pub mod pages;
 pub mod platform;
 pub mod resource;
 pub mod ui;
+pub mod ui_test;
 pub mod util;

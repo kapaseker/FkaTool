@@ -4,6 +4,10 @@ description = "Fxxk Android Source Development Tool"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# 开启 `cargo run --features ui-test -- --ui-test <场景>` 的真窗口点击注入。
+ui-test = ["gpui-kit/test-support"]
+
 [dependencies]
 anyhow = "1.0"
 env_logger = "0.11"

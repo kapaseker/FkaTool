@@ -31,6 +31,7 @@ fn window_options() -> WindowOptions {
 fn main() {
     env_logger::init();
     let db = Arc::new(Db::new().expect("failed to open data.db"));
+    let ui_test = fka_tool::ui_test::scenario_from_args();
 
     application().with_assets(Assets).run(move |cx| {
         init(cx);
@@ -38,7 +39,7 @@ fn main() {
 
         open_window(window_options(), cx, {
             let db = db.clone();
-            move |window, cx| cx.new(|cx| AppShell::new(db, window, cx))
+            move |window, cx| cx.new(|cx| AppShell::new(db, ui_test, window, cx))
         })
         .expect("failed to open main window");
 

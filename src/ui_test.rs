@@ -1,0 +1,146 @@
+//! `cargo run --features ui-test -- --ui-test <场景>`：在真实窗口里注入合成点击。
+//!
+//! 事件经 `Window::dispatch_event` 直接进入 GPUI 事件循环，等价于用户点击，
+//! 但不经过系统输入队列，真实光标不会移动。目标元素渲染时需包一层
+//! `.test_support()` 才会被注册，步骤按 ElementId 查找并以元素中心为点击位置。
+//!
+//! 注意：程序是 windows 子系统，stderr 通常不可见，步骤日志同时写入
+//! 系统临时目录下的 `fka-tool-ui-test.log`。
+
+// 未启用特性时脚本数据不会被读取，属预期。
+#![cfg_attr(not(feature = "ui-test"), allow(dead_code))]
+
+use std::time::Duration;
+
+use gpui_kit::gpui::{Context, Task, Window};
+
+use crate::app::AppShell;
+
+/// 单个注入步骤。
+enum Step {
+    /// 等待若干毫秒，给上一帧渲染和异步任务留出时间。
+    Wait(u64),
+    /// 点击目标元素中心。
+    Click(&'static str),
+}
+
+/// 一条验证脚本。
+pub struct Scenario {
+    pub name: &'static str,
+    steps: &'static [Step],
+    /// 最后一帧保持窗口的时间，留给截图。
+    hold: Duration,
+}
+
+/// 冒烟脚本：依次点击 4 个 rail 入口，验证注入链路与页面切换。
+const SMOKE: Scenario = Scenario {
+    name: "smoke",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-startup"),
+        Step::Wait(250),
+        Step::Click("rail-apk"),
+        Step::Wait(250),
+        Step::Click("rail-repo"),
+        Step::Wait(250),
+        Step::Click("rail-device"),
+    ],
+    hold: Duration::from_secs(3),
+};
+
+const SCENARIOS: &[&Scenario] = &[&SMOKE];
+
+/// 解析 `--ui-test <name>`，未给出时返回 None。
+pub fn scenario_from_args() -> Option<&'static Scenario> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg != "--ui-test" {
+            continue;
+        }
+        if !cfg!(feature = "ui-test") {
+            eprintln!("--ui-test 需要启用 ui-test 特性：cargo run --features ui-test -- --ui-test <场景>");
+            std::process::exit(2);
+        }
+        let name = args.next().unwrap_or_default();
+        return Some(
+            SCENARIOS
+                .iter()
+                .copied()
+                .find(|scenario| scenario.name == name)
+                .unwrap_or_else(|| {
+                    let names: Vec<_> = SCENARIOS.iter().map(|scenario| scenario.name).collect();
+                    eprintln!("未知场景 {name:?}，可用：{names:?}");
+                    std::process::exit(2);
+                }),
+        );
+    }
+    None
+}
+
+/// 启动脚本；返回的 Task 必须持有，丢弃即取消。
+///
+/// 未启用 `ui-test` 特性时 `scenario_from_args` 已提前退出，这里返回 None。
+pub fn run(
+    scenario: &'static Scenario,
+    window: &Window,
+    cx: &mut Context<AppShell>,
+) -> Option<Task<()>> {
+    if cfg!(not(feature = "ui-test")) {
+        let _ = (scenario, window, cx);
+        return None;
+    }
+
+    #[cfg(feature = "ui-test")]
+    {
+        use gpui_kit::test::TestWindowExt;
+
+        // 必须在窗口上下文里更新：在 AppShell 自身的 update 中渲染会重入实体借用。
+        Some(cx.spawn_in(window, async move |_, cx| {
+            for (index, step) in scenario.steps.iter().enumerate() {
+                match step {
+                    Step::Wait(ms) => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(*ms))
+                            .await;
+                    }
+                    Step::Click(id) => {
+                        let label = format!("{}/{} click {id}", index + 1, scenario.steps.len());
+                        let _ = cx.update(|window, cx| {
+                            window.render_frame(cx);
+                            if window.try_find(*id).is_none() {
+                                log(&format!("{label}：元素未注册，跳过"));
+                                return;
+                            }
+                            log(&label);
+                            window.click(*id, cx);
+                        });
+                    }
+                }
+            }
+            log(&format!(
+                "{} 完成，{}s 后退出",
+                scenario.name,
+                scenario.hold.as_secs()
+            ));
+            cx.background_executor().timer(scenario.hold).await;
+            let _ = cx.update(|_, cx| cx.quit());
+        }))
+    }
+
+    #[cfg(not(feature = "ui-test"))]
+    None
+}
+
+/// windows 子系统下 stderr 不可见，同时写临时文件备查。
+fn log(line: &str) {
+    eprintln!("[ui-test] {line}");
+    let path = std::env::temp_dir().join("fka-tool-ui-test.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "[ui-test] {line}");
+    }
+}

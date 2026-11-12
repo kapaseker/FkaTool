@@ -118,11 +118,19 @@ pub struct AppShell {
     apk_page: Entity<ApkPage>,
     repo_page: Entity<RepoPage>,
     tools_task: Option<Task<()>>,
+    /// `--ui-test` 注入脚本句柄，丢弃即取消。
+    _ui_test_task: Option<Task<()>>,
     _db: Arc<Db>,
 }
 
 impl AppShell {
-    pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        db: Arc<Db>,
+        ui_test: Option<&'static crate::ui_test::Scenario>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let _ui_test_task = ui_test.and_then(|scenario| crate::ui_test::run(scenario, window, cx));
         let mut this = Self {
             page: Page::Device,
             tools: LoadState::Idle,
@@ -135,6 +143,7 @@ impl AppShell {
             apk_page: cx.new(|_| ApkPage::new()),
             repo_page: cx.new(|_| RepoPage::new()),
             tools_task: None,
+            _ui_test_task,
             _db: db,
         };
         this.device_page
