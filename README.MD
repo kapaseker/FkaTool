@@ -1,2 +1,98 @@
-# icon
-[iconfont](https://www.iconfont.cn/collections/detail?spm=a313x.user_detail.i1.dc64b3430.6c4d3a819FJ1Am&cid=19238) 
+# FkaTool
+
+Android 源码开发与设备调试的 Windows 桌面工具。基于 Rust + [GPUI](https://github.com/zed-industries/zed)（`gpui-kit`）构建，把日常散落在终端里的 adb / git / 签名命令收拢到一个工作台里。
+
+> 仅支持 Windows（`src/lib.rs` 里有编译期断言）。
+
+## 功能
+
+左侧 rail 四个入口：设备 / 启动 / APK / 仓库。底部状态栏实时展示 adb 状态，点击可打开「工具可用性」弹窗，检测 `adb`、`keytool`、`apksigner`、`git` 是否在 PATH 中。
+
+### 设备
+
+- 设备列表来自 `adb devices -l`，支持搜索、重新加载；offline / unauthorized 设备不可选中。
+- WiFi ADB 连接：输入 IP 直连，历史地址持久化。
+- 四个 Tab：
+  - **概览**：`getprop` 节选、系统签名（拉取设备 `framework-res.apk` 后计算 SHA1 / SHA256，可复制）、快捷操作（HOME / BACK / 系统设置 / 开发者选项）。
+  - **属性**：设备属性与权限双 Tab，支持搜索与 `protectionLevel` 过滤（`pm list permissions -f`）。
+  - **磁盘**：`df -h` 表格，支持列排序与使用率条。
+  - **性能**：`top` 采集 CPU / 内存指标，1 / 2 / 5 秒刷新间隔；进程表支持搜索、排序，结束进程走二次确认（`am force-stop`）。
+
+### 启动
+
+- 启动器列表（名称 + 可执行文件路径），支持新增 / 编辑 / 删除 / 启动，路径通过文件选择器选取。
+- 数据存 SQLite。
+
+### APK
+
+- 选择 APK 文件读取签名信息（SHA1 / SHA256），优先 `apksigner verify --print-certs`，失败回退 `keytool -printcert`，带加载 / 错误态。
+
+### 仓库
+
+- 登记本地 Git 仓库目录，列表会标记目录是否仍是仓库根。
+- 详情为主从结构：
+  - 左列解析 `.repo/manifests/default.xml`，展示项目路径、名称与 L / R / W（本地分支 / 远端实际分支 / Manifest 分支），并发扫描并显示进度。
+  - 右列展示选中项目的 `git status -s`，可切换忽略 symlink。
+
+## 环境要求
+
+- Windows
+- Rust 工具链（edition 2024，需 Rust 1.85+）
+- 按需安装并在 PATH 中可用：
+  - `adb`（Android SDK platform-tools）
+  - `keytool`（JDK）
+  - `apksigner`（Android SDK build-tools）
+  - `git`
+
+## 构建与运行
+
+```powershell
+# 调试运行
+cargo run
+
+# 发布构建
+cargo run --release
+cargo build --release
+```
+
+数据库文件 `data.db` 在运行时的工作目录下自动创建，包含 `launchers`、`repos`、`settings` 三张表。
+
+## 测试与 UI 验证
+
+```powershell
+# 单元测试（adb / git 解析、页面逻辑等离屏用例）
+cargo test
+```
+
+真实窗口的交互验证通过可选的 `ui-test` 特性完成：在进程内注入合成鼠标事件，不移动真实光标。
+
+```powershell
+cargo run --features ui-test -- --ui-test smoke
+```
+
+内置场景：`smoke`、`startup`、`startup-full`、`apk`、`apk-error`、`repo`、`repo-dialog`、`repo-detail`、`repo-detail-git`。场景定义见 [src/ui_test.rs](src/ui_test.rs)，步骤日志写入 `%TEMP%\fka-tool-ui-test.log`。
+
+> 该特性默认关闭，不影响发布构建的行为与性能。
+
+## 目录结构
+
+```
+src/
+├── main.rs          # 入口：窗口、数据库、AppShell
+├── app.rs           # 应用壳：rail 路由、工具探测、状态栏
+├── db.rs            # SQLite 访问层
+├── platform.rs      # adb / git / keytool / apksigner 命令封装与解析
+├── pages/           # 四个页面：device / startup / apk / repo
+├── ui/              # 自绘组件与设计 token（按钮、表格、弹窗、toast 等）
+├── resource/        # 文案、图标、内嵌资源
+└── ui_test.rs       # --ui-test 场景与事件注入
+ue/                  # 高保真原型与设计规范（06-app.html / design-spec.md）
+docs/agents/         # 面向 agent 的工作流约定
+assets/image/        # SVG 图标与位图，build.rs 自动生成资源常量
+```
+
+## 开发约定
+
+- **UI 以原型为准**：`ue/06-app.html` 是可交互高保真原型，`ue/design-spec.md` 是视觉规范。实现页面前先对照原型；用户说「在原型里改」时只改 `ue/`，不动 Rust 实现。
+- 验证方式、点击注入、原型维护等约定见 [AGENTS.md](AGENTS.md)。
+- Issue 以 Markdown 形式记录在 `.scratch/<feature>/` 下，约定见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。
