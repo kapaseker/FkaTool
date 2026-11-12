@@ -165,6 +165,7 @@ pub const SELECT_APK_FILE: &str = "选择 APK 文件";
 pub const FILE_FILTER_APK: &str = "APK 文件";
 pub const READING_SIGNATURE: &str = "正在读取签名...";
 pub const APK_PATH_LABEL: &str = "APK 路径";
+pub const APK_FILTER_HINT: &str = "文件过滤：APK 文件";
 
 // Repo page
 pub const REPO_PAGE: &str = "Repo 管理";
