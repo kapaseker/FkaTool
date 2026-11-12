@@ -1,8 +1,8 @@
+use gpui_kit::base::Button;
 use gpui_kit::gpui::{
     self, App, ClickEvent, FontWeight, InteractiveElement, ParentElement, Styled, Window,
     WindowControlArea, px,
 };
-use gpui_kit::base::Button;
 
 use super::metrics::TITLEBAR_H;
 use super::theme::AppTokens;

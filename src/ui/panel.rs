@@ -5,13 +5,18 @@ use super::theme::AppTokens;
 
 /// 占位页内容：居中弱提示。
 pub fn placeholder(t: &AppTokens, text: &'static str) -> Div {
-    gpui::div().size_full().flex().items_center().justify_center().child(
-        gpui::div()
-            .text_size(px(12.))
-            .font_family(t.sans.clone())
-            .text_color(t.text_faint)
-            .child(text),
-    )
+    gpui::div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            gpui::div()
+                .text_size(px(12.))
+                .font_family(t.sans.clone())
+                .text_color(t.text_faint)
+                .child(text),
+        )
 }
 
 /// 面板壳：描边 + 面板底色 + 圆角裁剪。
@@ -105,11 +110,16 @@ pub fn empty(t: &AppTokens, text: impl Into<SharedString>) -> Div {
 
 /// 页级占位（未选设备）：居中提示。
 pub fn centered(t: &AppTokens, text: &'static str) -> Div {
-    gpui::div().size_full().flex().items_center().justify_center().child(
-        gpui::div()
-            .text_size(px(12.))
-            .font_family(t.sans.clone())
-            .text_color(t.text_faint)
-            .child(text),
-    )
+    gpui::div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            gpui::div()
+                .text_size(px(12.))
+                .font_family(t.sans.clone())
+                .text_color(t.text_faint)
+                .child(text),
+        )
 }

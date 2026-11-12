@@ -1,11 +1,11 @@
 use std::path::Path;
 
+use gpui_kit::AppContext;
+use gpui_kit::TestSupportExt;
 use gpui_kit::gpui::{
     self, AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, px,
 };
-use gpui_kit::TestSupportExt;
-use gpui_kit::AppContext;
 
 use crate::platform;
 use crate::resource::icons::Icon;
@@ -155,18 +155,18 @@ impl ApkPage {
                         t,
                         cx.listener(|this, _: &ClickEvent, _window, cx| this.pick_file(cx)),
                     )
-                    .child(button::svg_icon(Icon::Folder, 12., t.text_secondary)),
+                    .child(button::svg_icon(
+                        Icon::Folder,
+                        12.,
+                        t.text_secondary,
+                    )),
                 )),
         );
 
         panel::panel(t).child(head).child(body)
     }
 
-    fn signature_panel(
-        &self,
-        t: &theme::AppTokens,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn signature_panel(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
         match &self.signature {
             LoadState::Idle => None,
             LoadState::Loading => Some(
@@ -202,7 +202,11 @@ impl ApkPage {
                             panel::title(strings::APK_SIGNATURE_TITLE, t),
                             panel::meta(strings::TOOL_APKSIGNER, t),
                         ))
-                        .child(gpui::div().p(px(14.)).child(table::error(t, error.clone(), retry)))
+                        .child(
+                            gpui::div()
+                                .p(px(14.))
+                                .child(table::error(t, error.clone(), retry)),
+                        )
                         .into_any_element(),
                 )
             }

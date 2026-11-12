@@ -8,9 +8,7 @@ fn to_const_name(relative_path: &str) -> String {
         .map(|(name, _)| name)
         .unwrap_or(relative_path);
 
-    without_ext
-        .replace(['-', ' ', '/'], "_")
-        .to_uppercase()
+    without_ext.replace(['-', ' ', '/'], "_").to_uppercase()
 }
 
 fn collect_images(dir: &Path, base: &Path, entries: &mut Vec<String>) {
@@ -63,9 +61,5 @@ fn main() {
     }
 
     let out_dir = env::var("OUT_DIR").unwrap();
-    fs::write(
-        Path::new(&out_dir).join("generated_images.rs"),
-        &code,
-    )
-    .unwrap();
+    fs::write(Path::new(&out_dir).join("generated_images.rs"), &code).unwrap();
 }

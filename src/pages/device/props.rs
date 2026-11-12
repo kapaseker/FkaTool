@@ -1,13 +1,12 @@
 use std::rc::Rc;
 
-use gpui_kit::gpui::prelude::FluentBuilder;
-use gpui_kit::gpui::{
-    self, AnyElement, ClickEvent, Context, Div, ElementId, Entity, InteractiveElement,
-    IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement, Styled, Task,
-    Window, px,
-};
 use gpui_kit::AppContext;
 use gpui_kit::base::input::{InputEvent, InputState};
+use gpui_kit::gpui::prelude::FluentBuilder;
+use gpui_kit::gpui::{
+    self, AnyElement, ClickEvent, Context, Div, ElementId, Entity, InteractiveElement, IntoElement,
+    ParentElement, Render, Stateful, StatefulInteractiveElement, Styled, Task, Window, px,
+};
 
 use crate::platform::{self, DevicePermission, DeviceProp};
 use crate::resource::{icons::Icon, strings};
@@ -46,8 +45,7 @@ pub struct PropsTab {
 
 impl PropsTab {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let props_search =
-            cx.new(|cx| input::state(window, cx, strings::PROP_SEARCH_PLACEHOLDER));
+        let props_search = cx.new(|cx| input::state(window, cx, strings::PROP_SEARCH_PLACEHOLDER));
         input::style(&props_search, cx);
         let permissions_search =
             cx.new(|cx| input::state(window, cx, strings::PERMISSION_SEARCH_PLACEHOLDER));
@@ -60,12 +58,16 @@ impl PropsTab {
             }
         })
         .detach();
-        cx.subscribe(&permissions_search, |this, _input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.permissions_query = this.permissions_search.read(cx).value().to_lowercase();
-                cx.notify();
-            }
-        })
+        cx.subscribe(
+            &permissions_search,
+            |this, _input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.permissions_query =
+                        this.permissions_search.read(cx).value().to_lowercase();
+                    cx.notify();
+                }
+            },
+        )
         .detach();
 
         Self {
@@ -136,7 +138,13 @@ impl PropsTab {
         }));
     }
 
-    fn sub_button(&self, sub: SubTab, label: &'static str, t: &theme::AppTokens, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn sub_button(
+        &self,
+        sub: SubTab,
+        label: &'static str,
+        t: &theme::AppTokens,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let active = self.sub == sub;
         let on_click = cx.listener(move |this, _: &ClickEvent, _window, cx| {
             if this.sub == sub {
@@ -183,11 +191,12 @@ impl PropsTab {
                 .text_color(t.text_faint)
                 .child(strings::ITEM_COUNT.replace("{}", &count.to_string())),
         );
-        right = right.child(
-            gpui::div()
-                .w(px(200.))
-                .child(input::field("props-search", search, Some(Icon::Search), t)),
-        );
+        right = right.child(gpui::div().w(px(200.)).child(input::field(
+            "props-search",
+            search,
+            Some(Icon::Search),
+            t,
+        )));
         if self.sub == SubTab::Permissions {
             let weak = cx.entity().downgrade();
             let pick: select::Picker = Rc::new(move |index, _window, cx| {
@@ -221,12 +230,7 @@ impl PropsTab {
                 .items_center()
                 .gap(px(4.))
                 .child(self.sub_button(SubTab::Props, strings::TAB_PROPS, t, cx))
-                .child(self.sub_button(
-                    SubTab::Permissions,
-                    strings::TAB_PERMISSIONS,
-                    t,
-                    cx,
-                )),
+                .child(self.sub_button(SubTab::Permissions, strings::TAB_PERMISSIONS, t, cx)),
             right,
         )
     }
@@ -252,13 +256,7 @@ impl PropsTab {
                 for prop in matched {
                     rows.push(
                         table::row(t)
-                            .child(table::td(
-                                Some(268.),
-                                false,
-                                true,
-                                prop.key.clone(),
-                                t,
-                            ))
+                            .child(table::td(Some(268.), false, true, prop.key.clone(), t))
                             .child(table::td(None, false, true, prop.value.clone(), t))
                             .into_any_element(),
                     );
@@ -303,13 +301,7 @@ impl PropsTab {
                 for permission in matched {
                     rows.push(
                         table::row(t)
-                            .child(table::td(
-                                None,
-                                false,
-                                true,
-                                permission.name.clone(),
-                                t,
-                            ))
+                            .child(table::td(None, false, true, permission.name.clone(), t))
                             .child(table::td(
                                 Some(188.),
                                 false,
@@ -395,14 +387,26 @@ impl Render for PropsTab {
                     .child(self.panel_head(&t, count, cx))
                     .child(
                         table::head(&t)
-                            .child(table::th(key_head, match self.sub {
-                                SubTab::Props => Some(268.),
-                                SubTab::Permissions => None,
-                            }, false, true, &t))
-                            .child(table::th(value_head, match self.sub {
-                                SubTab::Props => None,
-                                SubTab::Permissions => Some(188.),
-                            }, false, true, &t)),
+                            .child(table::th(
+                                key_head,
+                                match self.sub {
+                                    SubTab::Props => Some(268.),
+                                    SubTab::Permissions => None,
+                                },
+                                false,
+                                true,
+                                &t,
+                            ))
+                            .child(table::th(
+                                value_head,
+                                match self.sub {
+                                    SubTab::Props => None,
+                                    SubTab::Permissions => Some(188.),
+                                },
+                                false,
+                                true,
+                                &t,
+                            )),
                     )
                     .child(
                         gpui::div()

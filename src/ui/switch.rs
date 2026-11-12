@@ -1,8 +1,8 @@
+use gpui_kit::TestSupportExt;
 use gpui_kit::gpui::{
     self, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Window, px,
 };
-use gpui_kit::TestSupportExt;
 
 use super::theme::AppTokens;
 

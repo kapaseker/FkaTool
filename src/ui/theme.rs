@@ -1,7 +1,8 @@
-use gpui_kit::gpui::{App, BoxShadow, FontWeight, Global, Hsla, SharedString, point, px, rgb};
 use gpui_kit::base::{
-    ColorTokens, RadiusTokens, ShadowTokens, Theme, ThemeAppearance, TextStyleToken, TypographyTokens,
+    ColorTokens, RadiusTokens, ShadowTokens, TextStyleToken, Theme, ThemeAppearance,
+    TypographyTokens,
 };
+use gpui_kit::gpui::{App, BoxShadow, FontWeight, Global, Hsla, SharedString, point, px, rgb};
 
 fn c(hex: u32) -> Hsla {
     Hsla::from(rgb(hex))

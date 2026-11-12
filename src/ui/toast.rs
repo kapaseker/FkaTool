@@ -1,9 +1,9 @@
 use std::time::Duration;
 
+use gpui_kit::base::{Root, RootPlugin};
 use gpui_kit::gpui::{
     self, App, Context, IntoElement, ParentElement, Render, SharedString, Styled, Window, px,
 };
-use gpui_kit::base::{Root, RootPlugin};
 
 use super::theme::{AppTokens, app};
 
@@ -34,9 +34,7 @@ impl ToastHost {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(5))
-                .await;
+            cx.background_executor().timer(Duration::from_secs(5)).await;
             let _ = this.update(cx, |host, cx| {
                 host.items.retain(|m| m.id != id);
                 cx.notify();

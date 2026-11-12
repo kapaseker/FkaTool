@@ -1,9 +1,9 @@
+use gpui_kit::TestSupportExt;
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
-    self, AnyElement, App, ClickEvent, Div, ElementId, IntoElement, InteractiveElement,
+    self, AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement,
     ParentElement, StatefulInteractiveElement, Styled, Window, px,
 };
-use gpui_kit::TestSupportExt;
 
 use super::button::svg_icon;
 use super::metrics::{RAIL_ITEM_H, RAIL_RADIUS, RAIL_W};

@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
+use gpui_kit::AppContext;
+use gpui_kit::base::DialogChangeReason;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, IntoElement, ParentElement,
     Styled, Task, Window, px,
 };
-use gpui_kit::AppContext;
-use gpui_kit::base::DialogChangeReason;
 
 use crate::db::Db;
 use crate::pages::{apk::ApkPage, device::DevicePage, repo::RepoPage, startup::StartupPage};
@@ -146,8 +146,7 @@ impl AppShell {
             _ui_test_task,
             _db: db,
         };
-        this.device_page
-            .update(cx, |page, cx| page.on_activate(cx));
+        this.device_page.update(cx, |page, cx| page.on_activate(cx));
         this.refresh_tools(cx);
         this
     }
@@ -165,7 +164,9 @@ impl AppShell {
         self.page = page;
         match page {
             Page::Device => self.device_page.update(cx, |page, cx| page.on_activate(cx)),
-            Page::Startup => self.startup_page.update(cx, |page, cx| page.on_activate(cx)),
+            Page::Startup => self
+                .startup_page
+                .update(cx, |page, cx| page.on_activate(cx)),
             Page::Apk => self.apk_page.update(cx, |page, cx| page.on_activate(cx)),
             Page::Repo => self.repo_page.update(cx, |page, cx| page.on_activate(cx)),
         }
@@ -228,17 +229,15 @@ impl AppShell {
 
     fn render_tools_dialog(&self, cx: &mut Context<Self>, t: &theme::AppTokens) -> AnyElement {
         let weak = cx.entity().downgrade();
-        let on_open_change = move |open: bool,
-                                   _reason: DialogChangeReason,
-                                   _window: &mut Window,
-                                   cx: &mut App| {
-            if !open {
-                let _ = weak.update(cx, |this, cx| {
-                    this.dialog = None;
-                    cx.notify();
-                });
-            }
-        };
+        let on_open_change =
+            move |open: bool, _reason: DialogChangeReason, _window: &mut Window, cx: &mut App| {
+                if !open {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.dialog = None;
+                        cx.notify();
+                    });
+                }
+            };
         let refresh = cx.listener(|this, _, window, cx| {
             toast::success(window, cx, strings::TOOLS_REFRESHED);
             this.refresh_tools(cx);
@@ -254,7 +253,12 @@ impl AppShell {
                 t,
                 Self::close_tools_listener(cx),
             ))
-            .child(button::primary("tools-refresh", strings::REFRESH, t, refresh));
+            .child(button::primary(
+                "tools-refresh",
+                strings::REFRESH,
+                t,
+                refresh,
+            ));
 
         dialog::modal(
             cx,

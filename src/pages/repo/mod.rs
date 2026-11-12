@@ -2,16 +2,16 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use gpui_kit::AppContext;
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::DialogChangeReason;
+use gpui_kit::base::input::InputState;
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Hsla,
     InteractiveElement, IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement,
     Styled, Task, Window, px,
 };
-use gpui_kit::TestSupportExt;
-use gpui_kit::AppContext;
-use gpui_kit::base::input::InputState;
-use gpui_kit::base::DialogChangeReason;
 
 use crate::db::{Db, Repo};
 use crate::platform::{self, BRANCH_FETCH_CONCURRENCY, RepoProject};
@@ -37,8 +37,12 @@ struct RepoRef {
 #[derive(Clone)]
 enum DialogKind {
     /// `id` 为 `None` 表示新增，`Some` 表示编辑。
-    Edit { id: Option<i64> },
-    Delete { repo: RepoRef },
+    Edit {
+        id: Option<i64>,
+    },
+    Delete {
+        repo: RepoRef,
+    },
 }
 
 /// 仓库页：仓库列表 + 编辑模式 + 添加 / 编辑 / 删除弹窗 + 详情入口（S5 填充）。
@@ -212,7 +216,12 @@ impl RepoPage {
     }
 
     /// 工作队列 + 固定 worker 数，等价 `chunks(4)` 并发；每个 worker 逐个取项目。
-    fn start_scan(&mut self, repo_path: String, projects: Vec<RepoProject>, cx: &mut Context<Self>) {
+    fn start_scan(
+        &mut self,
+        repo_path: String,
+        projects: Vec<RepoProject>,
+        cx: &mut Context<Self>,
+    ) {
         let generation = self.detail_generation;
         let total = projects.len();
         self.scanning = true;
@@ -249,8 +258,10 @@ impl RepoPage {
                                     &repo_path,
                                     &project_path,
                                 );
-                                let (local, remote) =
-                                    platform::fetch_single_project_branch(&repo_path, &project_path);
+                                let (local, remote) = platform::fetch_single_project_branch(
+                                    &repo_path,
+                                    &project_path,
+                                );
                                 let statuses = platform::fetch_single_project_status_summary(
                                     &repo_path,
                                     &project_path,
@@ -417,11 +428,9 @@ impl RepoPage {
                         this.reload(cx);
                         toast::success(window, cx, strings::REPO_SAVED.replace("{}", &saved_name));
                     }
-                    Err(error) => toast::error(
-                        window,
-                        cx,
-                        strings::REPO_SAVE_FAILED.replace("{}", &error),
-                    ),
+                    Err(error) => {
+                        toast::error(window, cx, strings::REPO_SAVE_FAILED.replace("{}", &error))
+                    }
                 }
                 cx.notify();
             });
@@ -503,7 +512,11 @@ impl RepoPage {
                 return;
             };
             let _ = this.update_in(cx, |_, window, cx| {
-                toast::error(window, cx, strings::ERR_OPEN_DIR_FAILED.replace("{}", &error));
+                toast::error(
+                    window,
+                    cx,
+                    strings::ERR_OPEN_DIR_FAILED.replace("{}", &error),
+                );
             });
         })
         .detach();
@@ -566,9 +579,9 @@ impl RepoPage {
             .overflow_y_scroll();
 
         match &self.repos {
-            LoadState::Idle | LoadState::Loading => {
-                list.p(px(14.)).child(table::skeleton(t, &[0.92, 0.84, 0.88, 0.7]))
-            }
+            LoadState::Idle | LoadState::Loading => list
+                .p(px(14.))
+                .child(table::skeleton(t, &[0.92, 0.84, 0.88, 0.7])),
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
                 list.p(px(14.)).child(table::error(t, error.clone(), retry))
@@ -648,13 +661,8 @@ impl RepoPage {
                         .child(button::svg_icon(Icon::Edit, 11., t.text_secondary)),
                 )
                 .child(
-                    button::tiny_danger(
-                        format!("repo-delete-{index}"),
-                        strings::DELETE,
-                        t,
-                        delete,
-                    )
-                    .child(button::svg_icon(Icon::Trash, 11., t.error)),
+                    button::tiny_danger(format!("repo-delete-{index}"), strings::DELETE, t, delete)
+                        .child(button::svg_icon(Icon::Trash, 11., t.error)),
                 );
         }
 
@@ -778,7 +786,9 @@ impl RepoPage {
                                     .text_size(px(10.))
                                     .font_family(t.mono.clone())
                                     .text_color(t.info)
-                                    .child(gpui::div().w(px(5.)).h(px(5.)).rounded(px(3.)).bg(t.info))
+                                    .child(
+                                        gpui::div().w(px(5.)).h(px(5.)).rounded(px(3.)).bg(t.info),
+                                    )
                                     .child(strings::MANIFEST_CHIP),
                             ),
                     )
@@ -851,11 +861,11 @@ impl RepoPage {
             }
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.load_detail(cx));
-                shell.child(
-                    gpui::div()
-                        .p(px(14.))
-                        .child(table::error(t, strings::ERR_MANIFEST_PARSE.replace("{}", error), retry)),
-                )
+                shell.child(gpui::div().p(px(14.)).child(table::error(
+                    t,
+                    strings::ERR_MANIFEST_PARSE.replace("{}", error),
+                    retry,
+                )))
             }
             LoadState::Ready(projects) if projects.is_empty() => {
                 shell.child(panel::empty(t, strings::NO_PROJECTS))
@@ -909,9 +919,27 @@ impl RepoPage {
         let header = table::head(t)
             .child(table::th(strings::PROJECT_PATH, None, false, true, t))
             .child(table::th(strings::PROJECT_NAME, None, false, true, t))
-            .child(table::th(strings::BRANCH_LOCAL, Some(BRANCH_W), false, true, t))
-            .child(table::th(strings::BRANCH_REMOTE_ACTUAL, Some(BRANCH_W), false, true, t))
-            .child(table::th(strings::BRANCH_REMOTE_XML, Some(BRANCH_W), false, true, t));
+            .child(table::th(
+                strings::BRANCH_LOCAL,
+                Some(BRANCH_W),
+                false,
+                true,
+                t,
+            ))
+            .child(table::th(
+                strings::BRANCH_REMOTE_ACTUAL,
+                Some(BRANCH_W),
+                false,
+                true,
+                t,
+            ))
+            .child(table::th(
+                strings::BRANCH_REMOTE_XML,
+                Some(BRANCH_W),
+                false,
+                true,
+                t,
+            ));
 
         let rows = gpui::div()
             .id("project-rows")
@@ -968,9 +996,11 @@ impl RepoPage {
                 .p(px(12.))
                 .child(loading_line(strings::GIT_STATUS_LOADING, t))
                 .child(table::skeleton(t, &[0.78, 0.9, 0.62, 0.84])),
-            LoadState::Failed(error) => gpui::div()
-                .p(px(12.))
-                .child(table::error(t, error.clone(), retry)),
+            LoadState::Failed(error) => {
+                gpui::div()
+                    .p(px(12.))
+                    .child(table::error(t, error.clone(), retry))
+            }
             LoadState::Ready(lines) if lines.is_empty() => gpui::div()
                 .flex()
                 .flex_col()
@@ -986,21 +1016,16 @@ impl RepoPage {
                         .text_color(t.text_weak)
                         .child(strings::GIT_STATUS_CLEAN),
                 ),
-            LoadState::Ready(lines) => gpui::div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .child(
-                    gpui::div()
-                        .id("git-status-rows")
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h(px(0.))
-                        .overflow_y_scroll()
-                        .children(lines.iter().map(|line| status_line(line, t))),
-                ),
+            LoadState::Ready(lines) => gpui::div().flex().flex_col().flex_1().min_h(px(0.)).child(
+                gpui::div()
+                    .id("git-status-rows")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .children(lines.iter().map(|line| status_line(line, t))),
+            ),
         };
 
         gpui::div()
@@ -1034,7 +1059,13 @@ impl RepoPage {
                     )
                     .child(probe(
                         "git-refresh",
-                        button::icon_small("git-refresh-button", Icon::Refresh, t.text_secondary, t, refresh),
+                        button::icon_small(
+                            "git-refresh-button",
+                            Icon::Refresh,
+                            t.text_secondary,
+                            t,
+                            refresh,
+                        ),
                     )),
             )
             .child(
@@ -1155,12 +1186,12 @@ impl RepoPage {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(
-                                gpui::div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .child(input::field("repo-path", &self.path_input, None, t)),
-                            )
+                            .child(gpui::div().flex_1().min_w(px(0.)).child(input::field(
+                                "repo-path",
+                                &self.path_input,
+                                None,
+                                t,
+                            )))
                             .child(
                                 button::secondary("repo-pick", strings::SELECT_FOLDER, t, pick)
                                     .child(button::svg_icon(Icon::Folder, 12., t.text_secondary)),

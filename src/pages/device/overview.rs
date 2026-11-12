@@ -1,9 +1,9 @@
+use gpui_kit::AppContext;
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, px,
 };
-use gpui_kit::AppContext;
 
 use crate::platform::{self, DeviceProp, SignatureInfo};
 use crate::resource::{icons::Icon, strings};
@@ -54,9 +54,9 @@ impl OverviewTab {
 
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(
-                    async move { platform::list_device_props(&serial).map_err(|e| e.to_string()) },
-                )
+                .background_spawn(async move {
+                    platform::list_device_props(&serial).map_err(|e| e.to_string())
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
@@ -119,9 +119,9 @@ impl OverviewTab {
         );
 
         let body: Div = match &self.props {
-            LoadState::Idle | LoadState::Loading => {
-                gpui::div().p(px(14.)).child(table::skeleton(t, &[0.5, 0.7, 0.45, 0.6, 0.3]))
-            }
+            LoadState::Idle | LoadState::Loading => gpui::div()
+                .p(px(14.))
+                .child(table::skeleton(t, &[0.5, 0.7, 0.45, 0.6, 0.3])),
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
                 gpui::div()
@@ -203,9 +203,9 @@ impl OverviewTab {
                 .font_family(t.sans.clone())
                 .text_color(t.text_faint)
                 .child(strings::SIGNATURE_EMPTY_HINT),
-            LoadState::Loading => {
-                gpui::div().p(px(14.)).child(table::skeleton(t, &[0.8, 0.6, 0.6]))
-            }
+            LoadState::Loading => gpui::div()
+                .p(px(14.))
+                .child(table::skeleton(t, &[0.8, 0.6, 0.6])),
             LoadState::Failed(error) => {
                 let retry =
                     cx.listener(|this, _: &ClickEvent, _window, cx| this.fetch_signature(cx));
@@ -222,13 +222,7 @@ impl OverviewTab {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()));
                         toast::success(window, cx, strings::COPIED);
                     });
-                    button::icon_small(
-                        ElementId::from(id),
-                        Icon::Copy,
-                        t.text_weak,
-                        t,
-                        listener,
-                    )
+                    button::icon_small(ElementId::from(id), Icon::Copy, t.text_weak, t, listener)
                 };
 
                 let mut rows = gpui::div().flex().flex_col().gap(px(8.)).p(px(14.));
@@ -248,9 +242,7 @@ impl OverviewTab {
                     strings::SHA256_LABEL,
                     info.sha256.clone(),
                     t,
-                    Some(
-                        copy_button("copy-sha256", info.sha256.clone(), t, cx).into_any_element(),
-                    ),
+                    Some(copy_button("copy-sha256", info.sha256.clone(), t, cx).into_any_element()),
                 ));
                 rows
             }

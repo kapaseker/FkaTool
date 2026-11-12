@@ -4,11 +4,11 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::resource::strings;
 use anyhow::{Context, Result, anyhow, bail};
 use log::{debug, warn};
-use quick_xml::events::Event;
 use quick_xml::Reader;
-use crate::resource::strings;
+use quick_xml::events::Event;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 pub const BRANCH_FETCH_CONCURRENCY: usize = 4;
@@ -19,36 +19,8 @@ pub fn new_command(program: &str) -> Command {
     cmd
 }
 
-pub fn adb_installed() -> bool {
-    tool_installed("adb")
-}
-
-pub fn keytool_installed() -> bool {
-    tool_installed("keytool")
-}
-
-pub fn apksigner_installed() -> bool {
-    tool_installed("apksigner")
-}
-
-pub fn git_installed() -> bool {
-    tool_installed("git")
-}
-
-pub fn is_git_repo(path: &Path) -> bool {
-    path.join(".git").exists()
-}
-
 pub fn is_repo_dir(path: &Path) -> bool {
     path.join(".repo/manifests/default.xml").exists()
-}
-
-fn tool_installed(tool: &str) -> bool {
-    new_command("cmd")
-        .args(["/c", "where", tool])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +122,15 @@ pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
 
 pub fn open_system_settings(serial: &str) -> Result<()> {
     let output = new_command("adb")
-        .args(["-s", serial, "shell", "am", "start", "-n", "com.android.settings/.Settings"])
+        .args([
+            "-s",
+            serial,
+            "shell",
+            "am",
+            "start",
+            "-n",
+            "com.android.settings/.Settings",
+        ])
         .output()
         .context(strings::ERR_OPEN_SYSTEM_SETTINGS_FAILED)?;
     if !output.status.success() {
@@ -163,7 +143,15 @@ pub fn open_system_settings(serial: &str) -> Result<()> {
 
 pub fn open_developer_options(serial: &str) -> Result<()> {
     let output = new_command("adb")
-        .args(["-s", serial, "shell", "am", "start", "-a", "android.settings.APPLICATION_DEVELOPMENT_SETTINGS"])
+        .args([
+            "-s",
+            serial,
+            "shell",
+            "am",
+            "start",
+            "-a",
+            "android.settings.APPLICATION_DEVELOPMENT_SETTINGS",
+        ])
         .output()
         .context(strings::ERR_OPEN_DEVELOPER_OPTIONS_FAILED)?;
     if !output.status.success() {
@@ -258,11 +246,23 @@ pub fn list_device_permissions(serial: &str) -> Result<Vec<DevicePermission>> {
             if let Some(pkg) = trimmed.strip_prefix("package:") {
                 perm.package = pkg.to_string();
             } else if let Some(val) = trimmed.strip_prefix("label:") {
-                perm.label = if val == "null" { None } else { Some(val.to_string()) };
+                perm.label = if val == "null" {
+                    None
+                } else {
+                    Some(val.to_string())
+                };
             } else if let Some(val) = trimmed.strip_prefix("description:") {
-                perm.description = if val == "null" { None } else { Some(val.to_string()) };
+                perm.description = if val == "null" {
+                    None
+                } else {
+                    Some(val.to_string())
+                };
             } else if let Some(val) = trimmed.strip_prefix("protectionLevel:") {
-                perm.protection_level = if val == "null" { None } else { Some(val.to_string()) };
+                perm.protection_level = if val == "null" {
+                    None
+                } else {
+                    Some(val.to_string())
+                };
             }
         }
     }
@@ -319,20 +319,28 @@ pub fn get_apk_signature(apk_path: &Path) -> Result<(String, String)> {
 
 fn read_apk_fingerprint(apk_path: &Path) -> Result<(String, String)> {
     let apksigner_output = new_command("apksigner")
-        .args(["verify", "--print-certs", apk_path.to_string_lossy().as_ref()])
+        .args([
+            "verify",
+            "--print-certs",
+            apk_path.to_string_lossy().as_ref(),
+        ])
         .output();
 
-    if let Ok(output) = apksigner_output {
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            if let Some(result) = parse_sha1_sha256(&stdout) {
-                return Ok(result);
-            }
+    if let Ok(output) = apksigner_output
+        && output.status.success()
+    {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if let Some(result) = parse_sha1_sha256(&stdout) {
+            return Ok(result);
         }
     }
 
     let keytool_output = new_command("keytool")
-        .args(["-printcert", "-jarfile", apk_path.to_string_lossy().as_ref()])
+        .args([
+            "-printcert",
+            "-jarfile",
+            apk_path.to_string_lossy().as_ref(),
+        ])
         .output()
         .context(strings::ERR_RUN_KEYTOOL_FAILED)?;
 
@@ -357,10 +365,7 @@ fn parse_sha1_sha256(text: &str) -> Option<(String, String)> {
             let value = normalized.split_once(':')?.1;
             sha1 = Some(value.to_string());
         }
-        if sha256.is_none() && lower.contains("sha-256:") {
-            let value = normalized.split_once(':')?.1;
-            sha256 = Some(value.to_string());
-        } else if sha256.is_none() && lower.contains("sha256:") {
+        if sha256.is_none() && (lower.contains("sha-256:") || lower.contains("sha256:")) {
             let value = normalized.split_once(':')?.1;
             sha256 = Some(value.to_string());
         }
@@ -408,8 +413,8 @@ pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
         .output()
         .context(strings::ERR_RUN_DF_FAILED)?;
     if !output.status.success() {
-        let message = strings::ERR_DF_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        let message =
+            strings::ERR_DF_NON_ZERO.replace("{}", String::from_utf8_lossy(&output.stderr).trim());
         bail!(message);
     }
 
@@ -469,8 +474,7 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         warn!("top stderr: {}", stderr);
-        let message = strings::ERR_TOP_NON_ZERO
-            .replace("{}", &stderr);
+        let message = strings::ERR_TOP_NON_ZERO.replace("{}", &stderr);
         bail!(message);
     }
 
@@ -505,17 +509,26 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
             continue;
         }
 
-        if header_skipped && !trimmed.is_empty() && trimmed.chars().next().map_or(false, |c| c.is_ascii_digit()) {
-            if let Some(proc_info) = parse_process_line(trimmed) {
-                info.processes.push(proc_info);
-                proc_count += 1;
-            }
+        if header_skipped
+            && !trimmed.is_empty()
+            && trimmed.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && let Some(proc_info) = parse_process_line(trimmed)
+        {
+            info.processes.push(proc_info);
+            proc_count += 1;
         }
     }
 
-    debug!("parsed: cpu_user={:.1}% cpu_system={:.1}% cpu_idle={:.1}% | mem total={}kB used={}kB free={}kB | {} processes",
-        info.cpu_user, info.cpu_system, info.cpu_idle,
-        info.mem_total_kb, info.mem_used_kb, info.mem_free_kb, proc_count);
+    debug!(
+        "parsed: cpu_user={:.1}% cpu_system={:.1}% cpu_idle={:.1}% | mem total={}kB used={}kB free={}kB | {} processes",
+        info.cpu_user,
+        info.cpu_system,
+        info.cpu_idle,
+        info.mem_total_kb,
+        info.mem_used_kb,
+        info.mem_free_kb,
+        proc_count
+    );
 
     Ok(info)
 }
@@ -528,7 +541,10 @@ fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) {
 
     for part in line.split_whitespace() {
         let lower = part.to_lowercase();
-        let num_str: String = part.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+        let num_str: String = part
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
         let num: f32 = num_str.parse().unwrap_or(0.0);
 
         if lower.ends_with("%cpu") {
@@ -552,15 +568,16 @@ fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) {
 fn parse_kb_value(token: &str) -> u64 {
     let trimmed = token.trim();
     let lower = trimmed.to_lowercase();
-    let num_str: String = trimmed.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
+    let num_str: String = trimmed
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     let num: f64 = num_str.parse().unwrap_or(0.0);
 
     if lower.ends_with('g') {
         (num * 1024.0 * 1024.0) as u64
     } else if lower.ends_with('m') {
         (num * 1024.0) as u64
-    } else if lower.ends_with('k') {
-        num as u64
     } else {
         num as u64
     }
@@ -714,14 +731,18 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == b"default" => {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
+                if e.name().as_ref() == b"default" =>
+            {
                 for attr in e.attributes().flatten() {
                     if attr.key.as_ref() == b"revision" {
                         default_revision = attr.unescape_value().ok().map(|v| v.into_owned());
                     }
                 }
             }
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == b"project" => {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
+                if e.name().as_ref() == b"project" =>
+            {
                 let mut path = None;
                 let mut name = None;
                 let mut revision = None;
@@ -729,7 +750,9 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
                     match attr.key.as_ref() {
                         b"path" => path = attr.unescape_value().ok().map(|v| v.into_owned()),
                         b"name" => name = attr.unescape_value().ok().map(|v| v.into_owned()),
-                        b"revision" => revision = attr.unescape_value().ok().map(|v| v.into_owned()),
+                        b"revision" => {
+                            revision = attr.unescape_value().ok().map(|v| v.into_owned())
+                        }
                         _ => {}
                     }
                 }
@@ -763,36 +786,10 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
     Ok(projects)
 }
 
-pub fn fetch_project_branches(repo_path: &str, projects: &mut [RepoProject]) {
-    for project in projects.iter_mut() {
-        let project_dir = Path::new(repo_path).join(&project.path);
-        if !project_dir.exists() {
-            continue;
-        }
-
-        let local = new_command("git")
-            .current_dir(&project_dir)
-            .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string());
-        project.local_branch = local;
-
-        let remote = new_command("git")
-            .current_dir(&project_dir)
-            .args(["rev-parse", "--abbrev-ref", "@{upstream}"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| s.trim().to_string());
-        project.actual_remote_branch = remote;
-    }
-}
-
-pub fn fetch_single_project_branch(repo_path: &str, project_path: &str) -> (Option<String>, Option<String>) {
+pub fn fetch_single_project_branch(
+    repo_path: &str,
+    project_path: &str,
+) -> (Option<String>, Option<String>) {
     let project_dir = Path::new(repo_path).join(project_path);
     if !project_dir.exists() {
         return (None, None);
@@ -831,8 +828,12 @@ pub fn disable_single_project_filemode_diff(repo_path: &str, project_path: &str)
         .output();
 }
 
-pub fn fetch_single_project_status_summary(repo_path: &str, project_path: &str) -> Vec<GitStatusCode> {
-    let Ok(lines) = fetch_single_project_status_lines_ignoring_symlinks(repo_path, project_path) else {
+pub fn fetch_single_project_status_summary(
+    repo_path: &str,
+    project_path: &str,
+) -> Vec<GitStatusCode> {
+    let Ok(lines) = fetch_single_project_status_lines_ignoring_symlinks(repo_path, project_path)
+    else {
         return Vec::new();
     };
     let mut unique = BTreeSet::new();
@@ -995,7 +996,9 @@ mod tests {
         )
         .unwrap();
 
-        let error = parse_repo_manifest(&repo.to_string_lossy()).unwrap_err().to_string();
+        let error = parse_repo_manifest(&repo.to_string_lossy())
+            .unwrap_err()
+            .to_string();
         let _ = std::fs::remove_dir_all(&repo);
 
         assert!(error.contains("第 3 行"), "unexpected error: {error}");

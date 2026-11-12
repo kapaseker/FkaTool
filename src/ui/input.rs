@@ -1,10 +1,10 @@
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::input::InputEditorStyle;
+use gpui_kit::base::input::{Input, InputState};
 use gpui_kit::gpui::{
     self, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     Styled, Window, px,
 };
-use gpui_kit::base::input::{Input, InputState};
-use gpui_kit::base::input::InputEditorStyle;
-use gpui_kit::TestSupportExt;
 
 use super::button::svg_icon;
 use super::theme::{self, AppTokens};
@@ -53,12 +53,7 @@ pub fn field(
         .border_color(t.input_border)
         .bg(t.input_bg)
         .children(icon.map(|icon| svg_icon(icon, 13., t.text_faint)))
-        .child(
-            gpui::div()
-                .flex_1()
-                .min_w(px(0.))
-                .child(Input::new(input)),
-        )
+        .child(gpui::div().flex_1().min_w(px(0.)).child(Input::new(input)))
         .test_support()
 }
 

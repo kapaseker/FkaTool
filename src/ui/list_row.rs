@@ -54,9 +54,5 @@ pub fn row(
 
 /// 状态圆点。
 pub fn dot(color: gpui::Hsla, size: f32) -> Div {
-    gpui::div()
-        .w(px(size))
-        .h(px(size))
-        .rounded_full()
-        .bg(color)
+    gpui::div().w(px(size)).h(px(size)).rounded_full().bg(color)
 }

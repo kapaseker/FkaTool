@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
+use gpui_kit::AppContext;
+use gpui_kit::base::DialogChangeReason;
+use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
     InteractiveElement, IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement,
     Styled, Task, Window, px,
 };
-use gpui_kit::AppContext;
-use gpui_kit::base::input::{InputEvent, InputState};
-use gpui_kit::base::DialogChangeReason;
 
 use super::super::ui::state::LoadState;
 use crate::db::Db;
@@ -293,7 +293,12 @@ impl DevicePage {
                 Some(Icon::Search),
                 t,
             )))
-            .child(button::icon_button("device-refresh", Icon::Refresh, t, refresh))
+            .child(button::icon_button(
+                "device-refresh",
+                Icon::Refresh,
+                t,
+                refresh,
+            ))
     }
 
     fn device_list(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -310,13 +315,11 @@ impl DevicePage {
 
         match &self.devices {
             LoadState::Idle | LoadState::Loading => {
-                list = list.child(table::skeleton(
-                    t,
-                    &[0.9, 0.6, 0.85, 0.5, 0.9, 0.65, 0.4],
-                ));
+                list = list.child(table::skeleton(t, &[0.9, 0.6, 0.85, 0.5, 0.9, 0.65, 0.4]));
             }
             LoadState::Failed(error) => {
-                let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
+                let retry =
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
                 list = list.child(table::error(t, error.clone(), retry));
             }
             LoadState::Ready(devices) => {
@@ -491,24 +494,15 @@ impl DevicePage {
 
         let actions = match self.tab {
             Tab::Overview => self.quick_actions(t, cx),
-            Tab::Props => self.tab_refresh(
-                "tab-refresh-props",
-                t,
-                cx,
-                |this, cx| this.props.update(cx, |tab, cx| tab.reload(cx)),
-            ),
-            Tab::Disk => self.tab_refresh(
-                "tab-refresh-disk",
-                t,
-                cx,
-                |this, cx| this.disk.update(cx, |tab, cx| tab.reload(cx)),
-            ),
-            Tab::Perf => self.tab_refresh(
-                "tab-refresh-perf",
-                t,
-                cx,
-                |this, cx| this.perf.update(cx, |tab, cx| tab.reload(cx)),
-            ),
+            Tab::Props => self.tab_refresh("tab-refresh-props", t, cx, |this, cx| {
+                this.props.update(cx, |tab, cx| tab.reload(cx))
+            }),
+            Tab::Disk => self.tab_refresh("tab-refresh-disk", t, cx, |this, cx| {
+                this.disk.update(cx, |tab, cx| tab.reload(cx))
+            }),
+            Tab::Perf => self.tab_refresh("tab-refresh-perf", t, cx, |this, cx| {
+                this.perf.update(cx, |tab, cx| tab.reload(cx))
+            }),
         };
 
         bar.child(gpui::div().flex_1()).child(actions)
@@ -638,18 +632,16 @@ impl DevicePage {
             cx.notify();
         });
         let weak = cx.entity().downgrade();
-        let on_open_change = move |open: bool,
-                                   _reason: DialogChangeReason,
-                                   _window: &mut Window,
-                                   cx: &mut App| {
-            if !open {
-                let _ = weak.update(cx, |this, cx| {
-                    this.wifi_open = false;
-                    this.wifi_connecting = false;
-                    cx.notify();
-                });
-            }
-        };
+        let on_open_change =
+            move |open: bool, _reason: DialogChangeReason, _window: &mut Window, cx: &mut App| {
+                if !open {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.wifi_open = false;
+                        this.wifi_connecting = false;
+                        cx.notify();
+                    });
+                }
+            };
 
         Some(
             dialog::modal(
@@ -769,11 +761,7 @@ impl DevicePage {
                     Ok(address) => {
                         this.wifi_open = false;
                         this.wifi_output = None;
-                        toast::success(
-                            window,
-                            cx,
-                            strings::WIFI_CONNECTED.replace("{}", &address),
-                        );
+                        toast::success(window, cx, strings::WIFI_CONNECTED.replace("{}", &address));
                         this.refresh_devices(cx);
                     }
                     Err(error) => {
@@ -794,7 +782,9 @@ fn run_device_action(serial: String, action: &'static str, cx: &mut Context<Devi
         let result = cx
             .background_spawn(async move {
                 match action {
-                    "settings" => platform::open_system_settings(&serial).map_err(|e| e.to_string()),
+                    "settings" => {
+                        platform::open_system_settings(&serial).map_err(|e| e.to_string())
+                    }
                     "developer" => {
                         platform::open_developer_options(&serial).map_err(|e| e.to_string())
                     }
@@ -822,7 +812,8 @@ impl Render for DevicePage {
                 content.into_any_element()
             }
             LoadState::Failed(error) => {
-                let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
+                let retry =
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
                 gpui::div()
                     .p(px(18.))
                     .child(table::error(&t, error.clone(), retry))

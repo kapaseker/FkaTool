@@ -1,7 +1,7 @@
+use gpui_kit::base::Button;
 use gpui_kit::gpui::{
     self, App, ClickEvent, InteractiveElement, ParentElement, SharedString, Styled, Window, px,
 };
-use gpui_kit::base::Button;
 
 use super::metrics::STATUS_H;
 use super::theme::AppTokens;

@@ -194,7 +194,9 @@ pub fn scenario_from_args() -> Option<&'static Scenario> {
             continue;
         }
         if !cfg!(feature = "ui-test") {
-            eprintln!("--ui-test 需要启用 ui-test 特性：cargo run --features ui-test -- --ui-test <场景>");
+            eprintln!(
+                "--ui-test 需要启用 ui-test 特性：cargo run --features ui-test -- --ui-test <场景>"
+            );
             std::process::exit(2);
         }
         let name = args.next().unwrap_or_default();

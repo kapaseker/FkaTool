@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
-    self, App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, deferred, px,
+    self, App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, deferred, px,
 };
 
 use super::theme::AppTokens;
@@ -86,9 +86,7 @@ pub fn dropdown(
                 .cursor_pointer()
                 .when(index == selected, |d| d.bg(t.selected))
                 .hover(|s| s.bg(t.hover))
-                .on_click(move |_event, window: &mut Window, cx: &mut App| {
-                    pick(index, window, cx)
-                })
+                .on_click(move |_event, window: &mut Window, cx: &mut App| pick(index, window, cx))
                 .child(
                     gpui::div()
                         .text_size(px(11.))

@@ -50,7 +50,11 @@ pub fn sort_th(
         .on_click(on_click);
     let cell = match sorted {
         Some(ascending) => cell.child(svg_icon(
-            if ascending { Icon::SortUp } else { Icon::SortDown },
+            if ascending {
+                Icon::SortUp
+            } else {
+                Icon::SortDown
+            },
             9.,
             t.primary,
         )),
@@ -156,12 +160,7 @@ pub fn error(
                 .font_family(t.mono.clone())
                 .text_color(t.error)
                 .child(svg_icon(Icon::Alert, 12., t.error))
-                .child(
-                    gpui::div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(message.into()),
-                ),
+                .child(gpui::div().flex_1().min_w(px(0.)).child(message.into())),
         )
         .child(super::button::tiny("table-retry", "重试", t, on_retry))
 }

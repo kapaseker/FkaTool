@@ -7,9 +7,7 @@ use fka_tool::db::Db;
 use fka_tool::resource::assets::Assets;
 use fka_tool::resource::strings;
 use fka_tool::ui;
-use gpui_kit::gpui::{
-    Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size,
-};
+use gpui_kit::gpui::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
 use gpui_kit::{AppContext, application, init, open_window};
 
 fn window_options() -> WindowOptions {

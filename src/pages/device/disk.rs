@@ -1,8 +1,8 @@
+use gpui_kit::AppContext;
 use gpui_kit::gpui::{
     self, AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Task, Window, px,
 };
-use gpui_kit::AppContext;
 
 use crate::platform::{self, DiskInfo};
 use crate::resource::{icons::Icon, strings};
@@ -100,9 +100,9 @@ impl DiskTab {
 
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(
-                    async move { platform::list_disk_info(&serial).map_err(|e| e.to_string()) },
-                )
+                .background_spawn(async move {
+                    platform::list_disk_info(&serial).map_err(|e| e.to_string())
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
@@ -140,7 +140,11 @@ impl DiskTab {
                         parse_percent(&a.use_percent).total_cmp(&parse_percent(&b.use_percent))
                     }
                 };
-                if ascending { ordering } else { ordering.reverse() }
+                if ascending {
+                    ordering
+                } else {
+                    ordering.reverse()
+                }
             });
         }
         rows
@@ -152,17 +156,24 @@ fn parse_size(text: &str) -> f64 {
     let (number, scale) = match text.chars().last() {
         Some('K') | Some('k') => (&text[..text.len().saturating_sub(1)], 1024.0),
         Some('M') | Some('m') => (&text[..text.len().saturating_sub(1)], 1024.0 * 1024.0),
-        Some('G') | Some('g') => (&text[..text.len().saturating_sub(1)], 1024.0 * 1024.0 * 1024.0),
-        Some('T') | Some('t') => {
-            (&text[..text.len().saturating_sub(1)], 1024.0 * 1024.0 * 1024.0 * 1024.0)
-        }
+        Some('G') | Some('g') => (
+            &text[..text.len().saturating_sub(1)],
+            1024.0 * 1024.0 * 1024.0,
+        ),
+        Some('T') | Some('t') => (
+            &text[..text.len().saturating_sub(1)],
+            1024.0 * 1024.0 * 1024.0 * 1024.0,
+        ),
         _ => (text, 1.0),
     };
     number.parse::<f64>().unwrap_or(0.0) * scale
 }
 
 fn parse_percent(text: &str) -> f64 {
-    text.trim().trim_end_matches('%').parse::<f64>().unwrap_or(0.0)
+    text.trim()
+        .trim_end_matches('%')
+        .parse::<f64>()
+        .unwrap_or(0.0)
 }
 
 fn percent_color(percent: f64, t: &theme::AppTokens) -> gpui::Hsla {
@@ -266,15 +277,11 @@ impl Render for DiskTab {
                                     .flex()
                                     .items_center()
                                     .gap(px(8.))
-                                    .child(
-                                        gpui::div()
-                                            .flex_1()
-                                            .child(progress::bar(
-                                                &t,
-                                                (percent / 100.) as f32,
-                                                color,
-                                            )),
-                                    )
+                                    .child(gpui::div().flex_1().child(progress::bar(
+                                        &t,
+                                        (percent / 100.) as f32,
+                                        color,
+                                    )))
                                     .child(
                                         gpui::div()
                                             .w(px(38.))

@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
+use gpui_kit::AppContext;
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::DialogChangeReason;
+use gpui_kit::base::input::InputState;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, InteractiveElement,
     IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement, Styled, Task, Window,
     px,
 };
-use gpui_kit::TestSupportExt;
-use gpui_kit::AppContext;
-use gpui_kit::base::input::InputState;
-use gpui_kit::base::DialogChangeReason;
 
 use crate::db::{Db, Launcher};
 use crate::platform;
@@ -20,8 +20,12 @@ use crate::ui::{button, dialog, input, metrics, panel, switch, table, theme, toa
 #[derive(Clone)]
 enum DialogKind {
     /// `id` 为 `None` 表示新增，`Some` 表示编辑。
-    Edit { id: Option<i64> },
-    Delete { launcher: Launcher },
+    Edit {
+        id: Option<i64>,
+    },
+    Delete {
+        launcher: Launcher,
+    },
 }
 
 /// 启动页：启动器列表 + 编辑模式 + 添加 / 编辑 / 删除弹窗。
@@ -101,8 +105,10 @@ impl StartupPage {
             Some(launcher) => (Some(launcher.id), launcher.name, launcher.path),
             None => (None, String::new(), String::new()),
         };
-        self.name_input.update(cx, |state, cx| state.set_value(name, window, cx));
-        self.path_input.update(cx, |state, cx| state.set_value(path, window, cx));
+        self.name_input
+            .update(cx, |state, cx| state.set_value(name, window, cx));
+        self.path_input
+            .update(cx, |state, cx| state.set_value(path, window, cx));
         self.dialog = Some(DialogKind::Edit { id });
         window.focus(&self.dialog_focus, cx);
         cx.notify();
@@ -296,8 +302,7 @@ impl StartupPage {
             }
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
-                list.p(px(14.))
-                    .child(table::error(t, error.clone(), retry))
+                list.p(px(14.)).child(table::error(t, error.clone(), retry))
             }
             LoadState::Ready(launchers) if launchers.is_empty() => {
                 list.child(panel::empty(t, strings::NO_LAUNCHERS))
@@ -470,13 +475,18 @@ impl StartupPage {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(
-                                gpui::div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .child(input::field("launcher-path", &self.path_input, None, t)),
-                            )
-                            .child(button::secondary("launcher-pick", strings::SELECT_FILE, t, pick)),
+                            .child(gpui::div().flex_1().min_w(px(0.)).child(input::field(
+                                "launcher-path",
+                                &self.path_input,
+                                None,
+                                t,
+                            )))
+                            .child(button::secondary(
+                                "launcher-pick",
+                                strings::SELECT_FILE,
+                                t,
+                                pick,
+                            )),
                     ),
             )
             .child(
@@ -552,7 +562,12 @@ impl StartupPage {
             ))
             .child(probe(
                 "launcher-confirm",
-                button::danger("launcher-confirm-button", strings::CONFIRM_DELETE, t, confirm),
+                button::danger(
+                    "launcher-confirm-button",
+                    strings::CONFIRM_DELETE,
+                    t,
+                    confirm,
+                ),
             ))
     }
 }
@@ -569,7 +584,13 @@ impl Render for StartupPage {
             .px(px(18.))
             .pb(px(18.))
             .gap(px(12.))
-            .child(panel::panel(&t).flex_1().min_h(px(0.)).child(self.head(&t, cx)).child(self.body(&t, cx)))
+            .child(
+                panel::panel(&t)
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(self.head(&t, cx))
+                    .child(self.body(&t, cx)),
+            )
             .children(self.dialog(&t, cx))
     }
 }
@@ -590,7 +611,8 @@ fn probe(id: &'static str, element: impl IntoElement) -> impl IntoElement {
     gpui::div().id(id).child(element).test_support()
 }
 
-fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {    gpui::div()
+fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {
+    gpui::div()
         .text_size(px(10.))
         .font_family(t.mono.clone())
         .text_color(t.text_faint)

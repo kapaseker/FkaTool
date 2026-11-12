@@ -1,8 +1,8 @@
+use gpui_kit::base::Button;
 use gpui_kit::gpui::{
     self, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
     Styled, Window, px,
 };
-use gpui_kit::base::Button;
 
 use super::metrics::CONTROL_H;
 use super::theme::AppTokens;

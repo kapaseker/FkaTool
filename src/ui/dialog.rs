@@ -1,8 +1,8 @@
+use gpui_kit::base::{Dialog, DialogChangeReason, DialogPopup};
 use gpui_kit::gpui::{
     self, App, ClickEvent, FocusHandle, FontWeight, IntoElement, ParentElement, SharedString,
     Styled, Window, hsla, px,
 };
-use gpui_kit::base::{Dialog, DialogChangeReason, DialogPopup};
 
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;

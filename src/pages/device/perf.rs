@@ -2,13 +2,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::AppContext;
+use gpui_kit::base::input::{InputEvent, InputState};
+use gpui_kit::base::{DialogChangeReason, v_virtual_list};
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, IntoElement,
     ParentElement, Pixels, Render, Size, Styled, Task, Window, px, size,
 };
-use gpui_kit::AppContext;
-use gpui_kit::base::input::{InputEvent, InputState};
-use gpui_kit::base::{DialogChangeReason, v_virtual_list};
 
 use crate::db::Db;
 use crate::platform::{self, ProcessInfo, RuntimeInfo};
@@ -168,9 +168,9 @@ impl PerfTab {
         let session = self.session;
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(
-                    async move { platform::fetch_runtime_info(&serial).map_err(|e| e.to_string()) },
-                )
+                .background_spawn(async move {
+                    platform::fetch_runtime_info(&serial).map_err(|e| e.to_string())
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.session != session {
@@ -211,34 +211,36 @@ impl PerfTab {
             return;
         };
         let session = self.session;
-        self.poll_task = Some(cx.spawn(async move |this, cx| loop {
-            let target = serial.clone();
-            let result = cx
-                .background_spawn(
-                    async move { platform::fetch_runtime_info(&target).map_err(|e| e.to_string()) },
-                )
-                .await;
-            let alive = this
-                .update(cx, |this, cx| {
-                    if this.session != session {
-                        return false;
-                    }
-                    this.info = match result {
-                        Ok(info) => LoadState::Ready(info),
-                        Err(error) => LoadState::Failed(error),
-                    };
-                    this.refresh_rows();
-                    cx.notify();
-                    true
-                })
-                .unwrap_or(false);
-            if !alive {
-                break;
+        self.poll_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let target = serial.clone();
+                let result = cx
+                    .background_spawn(async move {
+                        platform::fetch_runtime_info(&target).map_err(|e| e.to_string())
+                    })
+                    .await;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if this.session != session {
+                            return false;
+                        }
+                        this.info = match result {
+                            Ok(info) => LoadState::Ready(info),
+                            Err(error) => LoadState::Failed(error),
+                        };
+                        this.refresh_rows();
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+                let interval = this.update(cx, |this, _| this.interval).unwrap_or(1);
+                cx.background_executor()
+                    .timer(Duration::from_secs(interval))
+                    .await;
             }
-            let interval = this.update(cx, |this, _| this.interval).unwrap_or(1);
-            cx.background_executor()
-                .timer(Duration::from_secs(interval))
-                .await;
         }));
     }
 
@@ -252,9 +254,9 @@ impl PerfTab {
         cx.notify();
         self.packages_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(
-                    async move { platform::fetch_package_list(&serial).map_err(|e| e.to_string()) },
-                )
+                .background_spawn(async move {
+                    platform::fetch_package_list(&serial).map_err(|e| e.to_string())
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.session != session {
@@ -409,10 +411,7 @@ impl PerfTab {
                     ))
                     .child(progress::stacked(
                         t,
-                        &[
-                            (cpu_user / 100., t.primary),
-                            (cpu_system / 100., t.info),
-                        ],
+                        &[(cpu_user / 100., t.primary), (cpu_system / 100., t.info)],
                     ))
                     .child(
                         gpui::div()
@@ -440,7 +439,11 @@ impl PerfTab {
                 metric_card(t)
                     .child(metric_top(
                         strings::MEM_USAGE_TITLE,
-                        format!("{} / {}", format_kb(info.mem_used_kb), format_kb(info.mem_total_kb)),
+                        format!(
+                            "{} / {}",
+                            format_kb(info.mem_used_kb),
+                            format_kb(info.mem_total_kb)
+                        ),
                         t,
                         t.info,
                     ))
@@ -456,12 +459,20 @@ impl PerfTab {
                                 t,
                             ))
                             .child(legend(
-                                &format!("{} {}", strings::MEM_TOTAL_LABEL, format_kb(info.mem_total_kb)),
+                                &format!(
+                                    "{} {}",
+                                    strings::MEM_TOTAL_LABEL,
+                                    format_kb(info.mem_total_kb)
+                                ),
                                 t.text_faint,
                                 t,
                             ))
                             .child(legend(
-                                &format!("{} {}", strings::MEM_FREE_LABEL, format_kb(info.mem_free_kb)),
+                                &format!(
+                                    "{} {}",
+                                    strings::MEM_FREE_LABEL,
+                                    format_kb(info.mem_free_kb)
+                                ),
                                 t.text_faint,
                                 t,
                             )),
@@ -471,9 +482,12 @@ impl PerfTab {
 
     fn process_panel(&self, t: &AppTokens, cx: &mut Context<Self>) -> Div {
         let count = self.filtered.len();
-        let search = gpui::div()
-            .w(px(200.))
-            .child(input::field("proc-search", &self.search, Some(Icon::Search), t));
+        let search = gpui::div().w(px(200.)).child(input::field(
+            "proc-search",
+            &self.search,
+            Some(Icon::Search),
+            t,
+        ));
 
         let weak = cx.entity().downgrade();
         let pick: select::Picker = Rc::new(move |index, _window, cx| {
@@ -584,7 +598,12 @@ impl PerfTab {
             },
         );
 
-        let mut body = gpui::div().flex().flex_col().flex_1().min_h(px(0.)).children(hint);
+        let mut body = gpui::div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .children(hint);
         body = body.child(gpui::div().flex_1().min_h(px(0.)).child(list));
 
         let mut content = panel::panel(t)
@@ -634,12 +653,7 @@ impl PerfTab {
         let footer = gpui::div()
             .flex()
             .gap(px(8.))
-            .child(button::secondary(
-                "kill-cancel",
-                strings::CANCEL,
-                t,
-                cancel,
-            ))
+            .child(button::secondary("kill-cancel", strings::CANCEL, t, cancel))
             .child(button::primary(
                 "kill-confirm",
                 strings::KILL_CONFIRM_ACTION,
@@ -685,17 +699,15 @@ impl PerfTab {
             cx.notify();
         });
         let weak = cx.entity().downgrade();
-        let on_open_change = move |open: bool,
-                                   _reason: DialogChangeReason,
-                                   _window: &mut Window,
-                                   cx: &mut App| {
-            if !open {
-                let _ = weak.update(cx, |this, cx| {
-                    this.kill_target = None;
-                    cx.notify();
-                });
-            }
-        };
+        let on_open_change =
+            move |open: bool, _reason: DialogChangeReason, _window: &mut Window, cx: &mut App| {
+                if !open {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.kill_target = None;
+                        cx.notify();
+                    });
+                }
+            };
 
         Some(
             dialog::modal(
@@ -825,7 +837,11 @@ fn sorted_processes(processes: &[ProcessInfo], sort: (SortKey, bool)) -> Vec<Pro
             SortKey::Mem => a.mem_percent.total_cmp(&b.mem_percent),
             SortKey::Time => parse_time(&a.time).cmp(&parse_time(&b.time)),
         };
-        if ascending { ordering } else { ordering.reverse() }
+        if ascending {
+            ordering
+        } else {
+            ordering.reverse()
+        }
     });
     rows
 }
@@ -880,11 +896,11 @@ impl Render for PerfTab {
                 gpui::div()
                     .p(px(18.))
                     .py(px(14.))
-                    .child(
-                        panel::panel(&t)
-                            .p(px(18.))
-                            .child(table::error(&t, error.clone(), retry)),
-                    )
+                    .child(panel::panel(&t).p(px(18.)).child(table::error(
+                        &t,
+                        error.clone(),
+                        retry,
+                    )))
                     .into_any_element()
             }
             LoadState::Ready(info) => {

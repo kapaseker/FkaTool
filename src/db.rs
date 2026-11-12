@@ -1,4 +1,4 @@
-use rusqlite::{params, Connection, Result};
+use rusqlite::{Connection, Result, params};
 use std::sync::Mutex;
 
 #[derive(Debug, Clone)]
@@ -55,7 +55,9 @@ impl Db {
             )",
             [],
         )?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
     }
 
     /// 查询所有启动器配置。
