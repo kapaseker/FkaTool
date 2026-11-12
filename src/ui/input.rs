@@ -1,9 +1,10 @@
 use gpui_kit::gpui::{
-    self, App, Context, Div, Entity, InteractiveElement, ParentElement, SharedString, Styled,
-    Window, px,
+    self, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Styled, Window, px,
 };
 use gpui_kit::base::input::{Input, InputState};
 use gpui_kit::base::input::InputEditorStyle;
+use gpui_kit::TestSupportExt;
 
 use super::button::svg_icon;
 use super::theme::{self, AppTokens};
@@ -39,7 +40,7 @@ pub fn field(
     input: &Entity<InputState>,
     icon: Option<Icon>,
     t: &AppTokens,
-) -> gpui::Stateful<Div> {
+) -> impl IntoElement {
     gpui::div()
         .id(id)
         .flex()
@@ -58,6 +59,7 @@ pub fn field(
                 .min_w(px(0.))
                 .child(Input::new(input)),
         )
+        .test_support()
 }
 
 /// 实体输入框取值。

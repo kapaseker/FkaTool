@@ -9,6 +9,7 @@ pub mod rail;
 pub mod select;
 pub mod state;
 pub mod status_bar;
+pub mod switch;
 pub mod table;
 pub mod theme;
 pub mod title_bar;

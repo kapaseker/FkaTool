@@ -10,8 +10,10 @@ pub enum Icon {
     Copy,
     Cpu,
     Disk,
+    Edit,
     Git,
     Permissions,
+    Play,
     Phone,
     Props,
     Refresh,
@@ -23,6 +25,7 @@ pub enum Icon {
     SortUp,
     Stop,
     Terminal,
+    Trash,
     Wifi,
 }
 
@@ -38,9 +41,11 @@ impl Icon {
             Icon::Copy => "icon_copy.svg",
             Icon::Cpu => "icon_cpu.svg",
             Icon::Disk => "icon_disk.svg",
+            Icon::Edit => "icon_edit.svg",
             Icon::Git => "icon_git.svg",
             Icon::Permissions => "icon_permissions.svg",
             Icon::Phone => "icon_phone.svg",
+            Icon::Play => "icon_play.svg",
             Icon::Props => "icon_props.svg",
             Icon::Refresh => "icon_refresh.svg",
             Icon::Rocket => "icon_rocket.svg",
@@ -51,6 +56,7 @@ impl Icon {
             Icon::SortUp => "icon_sort-up.svg",
             Icon::Stop => "icon_stop.svg",
             Icon::Terminal => "icon_terminal.svg",
+            Icon::Trash => "icon_trash.svg",
             Icon::Wifi => "icon_wifi.svg",
         }
     }
