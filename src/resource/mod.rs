@@ -1,4 +1,4 @@
-pub mod colors;
-pub mod dimens;
+pub mod assets;
+pub mod icons;
 pub mod image;
 pub mod strings;

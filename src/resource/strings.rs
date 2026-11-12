@@ -1,5 +1,5 @@
 // General
-pub const APP_TITLE: &str = "MeTool";
+pub const APP_TITLE: &str = "FkaTool";
 pub const BACK: &str = "返回";
 pub const REFRESH: &str = "刷新";
 pub const GET_DEVICE_SIGNATURE: &str = "获取设备签名";
@@ -172,3 +172,20 @@ pub const BRANCH_REMOTE_XML: &str = "W";
 pub const BRANCH_UNKNOWN: &str = "-";
 pub const GIT_STATUS_LOADING: &str = "Loading git status...";
 pub const GIT_STATUS_CLEAN: &str = "Working tree clean";
+
+// Shell (S0)
+pub const NAV_DEVICE: &str = "设备";
+pub const NAV_STARTUP: &str = "启动";
+pub const NAV_APK: &str = "APK";
+pub const NAV_REPO: &str = "仓库";
+pub const TOOLS_TITLE: &str = "工具可用性";
+pub const TOOLS_LOADING: &str = "正在检测工具...";
+pub const TOOLS_REFRESHED: &str = "已刷新工具状态";
+pub const TOOL_PATH_NOT_FOUND: &str = "未找到可执行文件";
+pub const ERR_ADB_MISSING: &str = "未检测到 adb，请检查环境变量";
+pub const WIP_PLACEHOLDER: &str = "该页面将在后续切片实现";
+pub const TOOLTIP_MINIMIZE: &str = "最小化";
+pub const TOOLTIP_MAXIMIZE: &str = "最大化";
+pub const TOOLTIP_CLOSE: &str = "关闭";
+pub const CLOSE: &str = "关闭";
+pub const TOOLTIP_TOOL_STATUS: &str = "工具可用性";

@@ -1,0 +1,18 @@
+pub mod button;
+pub mod dialog;
+pub mod metrics;
+pub mod panel;
+pub mod rail;
+pub mod state;
+pub mod status_bar;
+pub mod theme;
+pub mod title_bar;
+pub mod toast;
+
+use gpui_kit::gpui::App;
+
+/// UI 层初始化：设计 token + Root 层 toast 宿主。
+pub fn init(cx: &mut App) {
+    theme::init(cx);
+    toast::init(cx);
+}

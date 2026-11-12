@@ -1,0 +1,40 @@
+use std::borrow::Cow;
+
+use gpui_kit::gpui::{AssetSource, Result, SharedString};
+
+use super::image;
+
+/// `assets/image` 的字节常量经过 `build.rs` 生成为 `image::*`，这里按路径暴露给 GPUI。
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        let bytes: Option<&'static [u8]> = match path {
+            "icon_add.svg" => Some(image::ICON_ADD),
+            "icon_app.svg" => Some(image::ICON_APP),
+            "icon_back.svg" => Some(image::ICON_BACK),
+            "icon_clear.svg" => Some(image::ICON_CLEAR),
+            "icon_close.svg" => Some(image::ICON_CLOSE),
+            "icon_cpu.svg" => Some(image::ICON_CPU),
+            "icon_disk.svg" => Some(image::ICON_DISK),
+            "icon_git.svg" => Some(image::ICON_GIT),
+            "icon_permissions.svg" => Some(image::ICON_PERMISSIONS),
+            "icon_phone.svg" => Some(image::ICON_PHONE),
+            "icon_props.svg" => Some(image::ICON_PROPS),
+            "icon_refresh.svg" => Some(image::ICON_REFRESH),
+            "icon_rocket.svg" => Some(image::ICON_ROCKET),
+            "icon_setting.svg" => Some(image::ICON_SETTING),
+            "icon_shield.svg" => Some(image::ICON_SHIELD),
+            "icon_sort-down.svg" => Some(image::ICON_SORT_DOWN),
+            "icon_sort-up.svg" => Some(image::ICON_SORT_UP),
+            "icon_terminal.svg" => Some(image::ICON_TERMINAL),
+            "icon_wifi.svg" => Some(image::ICON_WIFI),
+            _ => None,
+        };
+        Ok(bytes.map(Cow::Borrowed))
+    }
+
+    fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
+}

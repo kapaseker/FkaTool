@@ -1,0 +1,79 @@
+use gpui_kit::gpui::{
+    self, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Styled, Window, px,
+};
+use gpui_kit::base::Button;
+
+use super::metrics::CONTROL_H;
+use super::theme::AppTokens;
+use crate::resource::icons::Icon;
+
+/// 自绘主按钮：琥珀底、深色文字。
+pub fn primary(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    Button::new(id)
+        .h(px(CONTROL_H))
+        .px(px(12.))
+        .rounded(px(4.))
+        .bg(t.primary)
+        .text_color(t.primary_fg)
+        .font_family(t.sans.clone())
+        .text_size(px(12.))
+        .cursor_pointer()
+        .hover(|s| s.bg(t.primary_hover))
+        .on_click(on_click)
+        .child(label.into())
+}
+
+/// 自绘次级按钮：透明底 + 控件描边。
+pub fn secondary(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    Button::new(id)
+        .h(px(CONTROL_H))
+        .px(px(12.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(t.control_border)
+        .text_color(t.text_secondary)
+        .font_family(t.sans.clone())
+        .text_size(px(12.))
+        .cursor_pointer()
+        .hover(|s| s.bg(t.hover).border_color(t.control_border_hover))
+        .on_click(on_click)
+        .child(label.into())
+}
+
+/// 26px 图标按钮，图标 14px。
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    Button::new(id)
+        .size(px(26.))
+        .rounded(px(4.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(t.hover))
+        .on_click(on_click)
+        .child(svg_icon(icon, 14., t.text_weak))
+}
+
+/// `svg().path()` 的元素，颜色走 alpha-mask 着色。
+pub fn svg_icon(icon: Icon, size: f32, color: gpui::Hsla) -> impl IntoElement {
+    gpui::svg()
+        .path(icon.path())
+        .size(px(size))
+        .text_color(color)
+}

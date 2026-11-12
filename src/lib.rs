@@ -1,11 +1,10 @@
 #[cfg(not(target_os = "windows"))]
-compile_error!("This project only supports Windows.");
+compile_error!("FkaTool 目前只支持 Windows");
 
 pub mod app;
-pub mod message;
+pub mod db;
 pub mod pages;
 pub mod platform;
 pub mod resource;
-pub mod widget;
-pub mod db;
+pub mod ui;
 pub mod util;

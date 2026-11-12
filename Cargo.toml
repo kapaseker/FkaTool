@@ -7,17 +7,19 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0"
 env_logger = "0.11"
+gpui-kit = { version = "=0.9.1", default-features = false }
 log = "0.4"
-#chrono = "0.4"
-#chrono-tz = "0.10"
-#iana-time-zone = "0.1"
-iced = { version = "0.14", features = ["image", "tokio", "svg"] }
-#rand = "0.9"
 quick-xml = "0.37"
 rfd = "0.17.2"
 rusqlite = { version = "0.39.0", features = ["bundled"] }
-tokio = { version = "1", features = ["sync", "rt"] }
-#zxcvbn = "3.1"
+
+[profile.dev.package]
+gpui-pre = { opt-level = 3 }
+gpui-base = { opt-level = 3 }
+rustybuzz = { opt-level = 3 }
+taffy = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
+resvg = { opt-level = 3 }
 
 [profile.release]
 opt-level = 2

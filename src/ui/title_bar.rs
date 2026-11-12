@@ -1,0 +1,95 @@
+use gpui_kit::gpui::{
+    self, App, ClickEvent, FontWeight, InteractiveElement, ParentElement, Styled, Window,
+    WindowControlArea, px,
+};
+use gpui_kit::base::Button;
+
+use super::metrics::TITLEBAR_H;
+use super::theme::AppTokens;
+use crate::resource::icons::Icon;
+use crate::resource::strings;
+
+/// 自绘 34px 标题栏：品牌 + 可拖动区 + 三枚窗口按钮（透明标题栏模式）。
+pub fn title_bar(t: &AppTokens) -> gpui::Div {
+    gpui::div()
+        .flex()
+        .items_center()
+        .h(px(TITLEBAR_H))
+        .w_full()
+        .bg(t.chrome_bg)
+        .border_b_1()
+        .border_color(t.border)
+        .child(
+            gpui::div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .h_full()
+                .pl(px(12.))
+                .child(super::button::svg_icon(Icon::Terminal, 15., t.primary))
+                .child(
+                    gpui::div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_family(t.sans.clone())
+                        .text_color(t.text_secondary)
+                        .child(strings::APP_TITLE),
+                ),
+        )
+        .child(
+            gpui::div()
+                .id("titlebar-drag")
+                .flex_1()
+                .h_full()
+                .window_control_area(WindowControlArea::Drag),
+        )
+        .child(window_controls(t))
+}
+
+fn window_controls(t: &AppTokens) -> gpui::Div {
+    let control = |id: (&'static str, usize),
+                   glyph: &'static str,
+                   hover_bg: gpui::Hsla,
+                   hover_fg: gpui::Hsla,
+                   action: fn(&ClickEvent, &mut Window, &mut App)| {
+        Button::new(id)
+            .w(px(46.))
+            .h(px(TITLEBAR_H))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(12.))
+            .font_family(t.sans.clone())
+            .text_color(t.text_weak)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+            .on_click(action)
+            .child(glyph)
+    };
+
+    gpui::div()
+        .flex()
+        .items_center()
+        .h_full()
+        .child(control(
+            ("win-min", 0),
+            "—",
+            t.hover,
+            t.text,
+            |_, window, _| window.minimize_window(),
+        ))
+        .child(control(
+            ("win-max", 0),
+            "▢",
+            t.hover,
+            t.text,
+            |_, window, _| window.zoom_window(),
+        ))
+        .child(control(
+            ("win-close", 0),
+            "✕",
+            t.error_bg,
+            t.error,
+            |_, window, _| window.remove_window(),
+        ))
+}
