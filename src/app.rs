@@ -139,7 +139,7 @@ impl AppShell {
             dialog: None,
             dialog_focus: cx.focus_handle(),
             device_page: cx.new(|cx| DevicePage::new(db.clone(), window, cx)),
-            startup_page: cx.new(|_| StartupPage::new()),
+            startup_page: cx.new(|cx| StartupPage::new(db.clone(), window, cx)),
             apk_page: cx.new(|_| ApkPage::new()),
             repo_page: cx.new(|_| RepoPage::new()),
             tools_task: None,

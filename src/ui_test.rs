@@ -22,6 +22,8 @@ enum Step {
     Wait(u64),
     /// 点击目标元素中心。
     Click(&'static str),
+    /// 向当前焦点输入文本。
+    Type(&'static str),
 }
 
 /// 一条验证脚本。
@@ -48,7 +50,56 @@ const SMOKE: Scenario = Scenario {
     hold: Duration::from_secs(3),
 };
 
-const SCENARIOS: &[&Scenario] = &[&SMOKE];
+const SCENARIOS: &[&Scenario] = &[&SMOKE, &STARTUP, &STARTUP_FULL];
+
+/// 启动页完整脚本：新增启动器 → 开启编辑模式 → 删除确认，结束即清理数据。
+const STARTUP_FULL: Scenario = Scenario {
+    name: "startup-full",
+    steps: &[
+        Step::Wait(900),
+        Step::Click("rail-startup"),
+        Step::Wait(300),
+        Step::Click("startup-add"),
+        Step::Wait(300),
+        Step::Click("launcher-name"),
+        Step::Type("记事本"),
+        Step::Wait(100),
+        Step::Click("launcher-path"),
+        Step::Type("C:\\Windows\\System32\\notepad.exe"),
+        Step::Wait(100),
+        Step::Click("launcher-save"),
+        Step::Wait(600),
+        Step::Click("startup-edit-toggle"),
+        Step::Wait(300),
+        Step::Click("launcher-edit-0"),
+        Step::Wait(400),
+        Step::Click("launcher-cancel"),
+        Step::Wait(200),
+        Step::Click("launcher-delete-0"),
+        Step::Wait(300),
+        Step::Click("launcher-confirm"),
+        Step::Wait(600),
+    ],
+    hold: Duration::from_secs(3),
+};
+
+/// 启动页脚本：切页 → 开编辑模式 → 开添加弹窗 → 取消。
+const STARTUP: Scenario = Scenario {
+    name: "startup",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-startup"),
+        Step::Wait(300),
+        Step::Click("startup-edit-toggle"),
+        Step::Wait(200),
+        Step::Click("startup-add"),
+        Step::Wait(400),
+        Step::Click("launcher-cancel"),
+        Step::Wait(200),
+        Step::Click("rail-device"),
+    ],
+    hold: Duration::from_secs(3),
+};
 
 /// 解析 `--ui-test <name>`，未给出时返回 None。
 pub fn scenario_from_args() -> Option<&'static Scenario> {
@@ -113,6 +164,14 @@ pub fn run(
                             }
                             log(&label);
                             window.click(*id, cx);
+                        });
+                    }
+                    Step::Type(text) => {
+                        let label = format!("{}/{} type {text}", index + 1, scenario.steps.len());
+                        let _ = cx.update(|window, cx| {
+                            window.render_frame(cx);
+                            log(&label);
+                            window.input(text, cx);
                         });
                     }
                 }
