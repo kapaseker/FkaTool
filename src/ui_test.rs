@@ -24,6 +24,8 @@ enum Step {
     Click(&'static str),
     /// 向当前焦点输入文本。
     Type(&'static str),
+    /// ui-test 专用：绕过文件对话框，直接让 APK 页读取指定路径。
+    OpenApk(&'static str),
 }
 
 /// 一条验证脚本。
@@ -50,7 +52,14 @@ const SMOKE: Scenario = Scenario {
     hold: Duration::from_secs(3),
 };
 
-const SCENARIOS: &[&Scenario] = &[&SMOKE, &STARTUP, &STARTUP_FULL];
+const SCENARIOS: &[&Scenario] = &[&SMOKE, &STARTUP, &STARTUP_FULL, &APK, &APK_ERROR];
+
+/// APK 页脚本：切到 APK 页停留（选择文件对话框无法脚本化），留出截图时间。
+const APK: Scenario = Scenario {
+    name: "apk",
+    steps: &[Step::Wait(800), Step::Click("rail-apk"), Step::Wait(400)],
+    hold: Duration::from_secs(6),
+};
 
 /// 启动页完整脚本：新增启动器 → 开启编辑模式 → 删除确认，结束即清理数据。
 const STARTUP_FULL: Scenario = Scenario {
@@ -101,6 +110,19 @@ const STARTUP: Scenario = Scenario {
     hold: Duration::from_secs(3),
 };
 
+/// APK 页错误态脚本：读取不存在的路径，验证异步链路与错误面板。
+const APK_ERROR: Scenario = Scenario {
+    name: "apk-error",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-apk"),
+        Step::Wait(300),
+        Step::OpenApk("E:\\FkaSamples\\demo-app-release.apk"),
+        Step::Wait(1200),
+    ],
+    hold: Duration::from_secs(6),
+};
+
 /// 解析 `--ui-test <name>`，未给出时返回 None。
 pub fn scenario_from_args() -> Option<&'static Scenario> {
     let mut args = std::env::args().skip(1);
@@ -146,13 +168,23 @@ pub fn run(
         use gpui_kit::test::TestWindowExt;
 
         // 必须在窗口上下文里更新：在 AppShell 自身的 update 中渲染会重入实体借用。
-        Some(cx.spawn_in(window, async move |_, cx| {
+        Some(cx.spawn_in(window, async move |this, cx| {
             for (index, step) in scenario.steps.iter().enumerate() {
                 match step {
                     Step::Wait(ms) => {
                         cx.background_executor()
                             .timer(Duration::from_millis(*ms))
                             .await;
+                    }
+                    Step::OpenApk(path) => {
+                        log(&format!(
+                            "{}/{} open apk {path}",
+                            index + 1,
+                            scenario.steps.len()
+                        ));
+                        let _ = this.update(cx, |shell, cx| {
+                            shell.open_apk_path(path.to_string(), cx);
+                        });
                     }
                     Step::Click(id) => {
                         let label = format!("{}/{} click {id}", index + 1, scenario.steps.len());

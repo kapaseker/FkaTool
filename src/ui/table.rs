@@ -143,18 +143,25 @@ pub fn error(
     gpui::div()
         .flex()
         .flex_col()
+        .items_start()
         .gap(px(8.))
         .py(px(18.))
         .child(
             gpui::div()
                 .flex()
-                .items_center()
+                .items_start()
                 .gap(px(6.))
+                .w_full()
                 .text_size(px(11.))
                 .font_family(t.mono.clone())
                 .text_color(t.error)
                 .child(svg_icon(Icon::Alert, 12., t.error))
-                .child(message.into()),
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(message.into()),
+                ),
         )
         .child(super::button::tiny("table-retry", "重试", t, on_retry))
 }
