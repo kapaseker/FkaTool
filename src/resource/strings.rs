@@ -195,16 +195,30 @@ pub const EDIT_REPO: &str = "编辑仓库";
 pub const TOOLTIP_EDIT_MODE: &str = "编辑模式";
 
 // Repo detail page
+pub const MANIFEST_CHIP: &str = "Manifest";
+pub const MANIFEST_PROJECTS_TITLE: &str = "Manifest 项目";
+pub const MANIFEST_META: &str = "default.xml · {} 项 · L/R/W = 本地/远端实际/Manifest 分支";
+pub const MANIFEST_FILE: &str = ".repo/manifests/default.xml";
+pub const NO_PROJECTS: &str = "Manifest 中没有项目";
+pub const SCAN_PROGRESS: &str = "{} / {} 个项目";
+pub const PROJECT_PATH: &str = "路径";
+pub const PROJECT_NAME: &str = "名称";
 pub const LOADING_MANIFEST: &str = "正在解析 Manifest...";
 pub const LOADING_BRANCHES: &str = "正在扫描分支信息...";
 pub const ERR_MANIFEST_PARSE: &str = "解析 Manifest 失败：{}";
+pub const ERR_MANIFEST_LINE: &str = "default.xml 第 {} 行";
 pub const NO_MANIFEST_FILE: &str = "未找到 .repo/manifests/default.xml";
 pub const BRANCH_LOCAL: &str = "L";
 pub const BRANCH_REMOTE_ACTUAL: &str = "R";
 pub const BRANCH_REMOTE_XML: &str = "W";
 pub const BRANCH_UNKNOWN: &str = "-";
+pub const GIT_STATUS_TITLE: &str = "git status";
+pub const GIT_STATUS_COMMAND: &str = "git status -s";
 pub const GIT_STATUS_LOADING: &str = "Loading git status...";
 pub const GIT_STATUS_CLEAN: &str = "Working tree clean";
+pub const GIT_IGNORE_SYMLINK: &str = "忽略 symlink";
+pub const ERR_RUN_GIT_STATUS: &str = "执行 `git status` 失败";
+pub const ERR_GIT_STATUS_NON_ZERO: &str = "`git status` 返回失败：{}";
 
 // Shell (S0)
 pub const NAV_DEVICE: &str = "设备";

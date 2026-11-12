@@ -63,6 +63,7 @@ const SCENARIOS: &[&Scenario] = &[
     &REPO,
     &REPO_DIALOG,
     &REPO_DETAIL,
+    &REPO_DETAIL_GIT,
 ];
 
 /// APK 页脚本：切到 APK 页停留（选择文件对话框无法脚本化），留出截图时间。
@@ -154,7 +155,7 @@ const REPO_DIALOG: Scenario = Scenario {
     hold: Duration::from_secs(6),
 };
 
-/// 仓库详情壳脚本：验证进入详情不 panic，留出截图时间。
+/// 仓库详情壳脚本：验证进入详情不 panic（无 Manifest 空态），留出截图时间。
 const REPO_DETAIL: Scenario = Scenario {
     name: "repo-detail",
     steps: &[
@@ -163,6 +164,24 @@ const REPO_DETAIL: Scenario = Scenario {
         Step::Wait(300),
         Step::OpenRepo("AOSP-frameworks", "E:\\aosp\\frameworks\\base"),
         Step::Wait(500),
+    ],
+    hold: Duration::from_secs(6),
+};
+
+/// 仓库详情完整脚本：`.scratch` 下的 demo fixture（3 个项目），点第 2 行看右栏 git status。
+const REPO_DETAIL_GIT: Scenario = Scenario {
+    name: "repo-detail-git",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-repo"),
+        Step::Wait(300),
+        Step::OpenRepo(
+            "demo-repo",
+            "E:\\Workspace\\Code\\Rust\\FkaTool\\.scratch\\gpui-migration\\fixtures\\demo-repo",
+        ),
+        Step::Wait(1500),
+        Step::Click("project-1"),
+        Step::Wait(800),
     ],
     hold: Duration::from_secs(6),
 };

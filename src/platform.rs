@@ -746,7 +746,15 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
                 }
             }
             Ok(Event::Eof) => break,
-            Err(_) => break,
+            Err(error) => {
+                let offset = (reader.error_position() as usize).min(content.len());
+                let line = content[..offset].bytes().filter(|b| *b == b'\n').count() + 1;
+                bail!(
+                    "{}：{}",
+                    strings::ERR_MANIFEST_LINE.replace("{}", &line.to_string()),
+                    error
+                )
+            }
             _ => {}
         }
         buf.clear();
@@ -824,7 +832,9 @@ pub fn disable_single_project_filemode_diff(repo_path: &str, project_path: &str)
 }
 
 pub fn fetch_single_project_status_summary(repo_path: &str, project_path: &str) -> Vec<GitStatusCode> {
-    let lines = fetch_single_project_status_lines_ignoring_symlinks(repo_path, project_path);
+    let Ok(lines) = fetch_single_project_status_lines_ignoring_symlinks(repo_path, project_path) else {
+        return Vec::new();
+    };
     let mut unique = BTreeSet::new();
 
     for line in lines {
@@ -842,45 +852,49 @@ pub fn fetch_single_project_status_summary(repo_path: &str, project_path: &str) 
     unique.into_iter().collect()
 }
 
-pub fn fetch_single_project_status_lines(repo_path: &str, project_path: &str) -> Vec<String> {
+pub fn fetch_single_project_status_lines(
+    repo_path: &str,
+    project_path: &str,
+) -> Result<Vec<String>> {
     let project_dir = Path::new(repo_path).join(project_path);
     if !project_dir.exists() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let output = new_command("git")
         .current_dir(&project_dir)
         .args(["status", "-s"])
-        .output();
-
-    let Ok(output) = output else {
-        return Vec::new();
-    };
+        .output()
+        .context(strings::ERR_RUN_GIT_STATUS)?;
     if !output.status.success() {
-        return Vec::new();
+        bail!(
+            "{}",
+            strings::ERR_GIT_STATUS_NON_ZERO
+                .replace("{}", String::from_utf8_lossy(&output.stderr).trim())
+        );
     }
 
-    String::from_utf8_lossy(&output.stdout)
+    Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
         .map(|line| line.trim_end().to_string())
         .filter(|line| !line.is_empty())
-        .collect()
+        .collect())
 }
 
 pub fn fetch_single_project_status_lines_ignoring_symlinks(
     repo_path: &str,
     project_path: &str,
-) -> Vec<String> {
-    let lines = fetch_single_project_status_lines(repo_path, project_path);
+) -> Result<Vec<String>> {
+    let lines = fetch_single_project_status_lines(repo_path, project_path)?;
     let project_dir = Path::new(repo_path).join(project_path);
-    lines
+    Ok(lines
         .into_iter()
         .filter(|line| {
             parse_git_status_path(line)
                 .as_deref()
                 .is_none_or(|p| !is_tracked_symlink_path(&project_dir, p))
         })
-        .collect()
+        .collect())
 }
 
 fn map_git_status_chars(x: char, y: char) -> Vec<GitStatusCode> {
@@ -964,4 +978,26 @@ fn is_tracked_symlink_path(project_dir: &Path, relative_path: &str) -> bool {
         .lines()
         .filter_map(|line| line.split_whitespace().next())
         .any(|mode| mode == "120000")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_repo_manifest;
+
+    #[test]
+    fn manifest_parse_error_reports_line_number() {
+        let repo = std::env::temp_dir().join(format!("fka-manifest-{}", std::process::id()));
+        let manifests = repo.join(".repo/manifests");
+        std::fs::create_dir_all(&manifests).unwrap();
+        std::fs::write(
+            manifests.join("default.xml"),
+            "<manifest>\n  <project path=\"a\" name=\"a\">\n</manifest>\n",
+        )
+        .unwrap();
+
+        let error = parse_repo_manifest(&repo.to_string_lossy()).unwrap_err().to_string();
+        let _ = std::fs::remove_dir_all(&repo);
+
+        assert!(error.contains("第 3 行"), "unexpected error: {error}");
+    }
 }
