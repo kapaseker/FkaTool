@@ -7,8 +7,8 @@ use std::process::Command;
 use crate::resource::strings;
 use anyhow::{Context, Result, anyhow, bail};
 use log::{debug, warn};
-use quick_xml::Reader;
 use quick_xml::events::Event;
+use quick_xml::{Reader, XmlVersion};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 pub const BRANCH_FETCH_CONCURRENCY: usize = 4;
@@ -732,26 +732,42 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
-                if e.name().as_ref() == b"default" =>
+                if e.name().as_ref() == "default" =>
             {
                 for attr in e.attributes().flatten() {
-                    if attr.key.as_ref() == b"revision" {
-                        default_revision = attr.unescape_value().ok().map(|v| v.into_owned());
+                    if attr.key.as_ref() == "revision" {
+                        default_revision = attr
+                            .normalized_value(XmlVersion::Implicit1_0)
+                            .ok()
+                            .map(|v| v.into_owned());
                     }
                 }
             }
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
-                if e.name().as_ref() == b"project" =>
+                if e.name().as_ref() == "project" =>
             {
                 let mut path = None;
                 let mut name = None;
                 let mut revision = None;
                 for attr in e.attributes().flatten() {
                     match attr.key.as_ref() {
-                        b"path" => path = attr.unescape_value().ok().map(|v| v.into_owned()),
-                        b"name" => name = attr.unescape_value().ok().map(|v| v.into_owned()),
-                        b"revision" => {
-                            revision = attr.unescape_value().ok().map(|v| v.into_owned())
+                        "path" => {
+                            path = attr
+                                .normalized_value(XmlVersion::Implicit1_0)
+                                .ok()
+                                .map(|v| v.into_owned())
+                        }
+                        "name" => {
+                            name = attr
+                                .normalized_value(XmlVersion::Implicit1_0)
+                                .ok()
+                                .map(|v| v.into_owned())
+                        }
+                        "revision" => {
+                            revision = attr
+                                .normalized_value(XmlVersion::Implicit1_0)
+                                .ok()
+                                .map(|v| v.into_owned())
                         }
                         _ => {}
                     }
