@@ -22,12 +22,16 @@ enum Step {
     Wait(u64),
     /// 点击目标元素中心。
     Click(&'static str),
+    /// 悬停到目标元素中心，触发 hover 态。
+    Hover(&'static str),
     /// 向当前焦点输入文本。
     Type(&'static str),
     /// ui-test 专用：绕过文件对话框，直接让 APK 页读取指定路径。
     OpenApk(&'static str),
     /// ui-test 专用：直接进入仓库详情壳（名称, 路径）。
     OpenRepo(&'static str, &'static str),
+    /// ui-test 专用：直接打开工具可用性弹窗。
+    OpenTools,
 }
 
 /// 一条验证脚本。
@@ -60,6 +64,10 @@ const SCENARIOS: &[&Scenario] = &[
     &STARTUP_FULL,
     &APK,
     &APK_ERROR,
+    &TOOLS,
+    &TOOLS_HOVER,
+    &TOOLS_REFRESH,
+    &STARTUP_HOVER,
     &REPO,
     &REPO_DIALOG,
     &REPO_DETAIL,
@@ -70,6 +78,52 @@ const SCENARIOS: &[&Scenario] = &[
 const APK: Scenario = Scenario {
     name: "apk",
     steps: &[Step::Wait(800), Step::Click("rail-apk"), Step::Wait(400)],
+    hold: Duration::from_secs(6),
+};
+
+/// 工具可用性弹窗：等探测完成后打开，留出截图时间。
+const TOOLS: Scenario = Scenario {
+    name: "tools",
+    steps: &[Step::Wait(900), Step::OpenTools],
+    hold: Duration::from_secs(9),
+};
+
+/// 工具弹窗 hover 态：悬停「刷新」按钮。
+const TOOLS_HOVER: Scenario = Scenario {
+    name: "tools-hover",
+    steps: &[
+        Step::Wait(900),
+        Step::OpenTools,
+        Step::Wait(400),
+        Step::Hover("tools-refresh"),
+        Step::Wait(300),
+    ],
+    hold: Duration::from_secs(9),
+};
+
+/// 工具弹窗刷新流程：点「刷新」，验证弹窗不关且完成后弹 toast。
+const TOOLS_REFRESH: Scenario = Scenario {
+    name: "tools-refresh",
+    steps: &[
+        Step::Wait(900),
+        Step::OpenTools,
+        Step::Wait(400),
+        Step::Click("tools-refresh"),
+        Step::Wait(400),
+    ],
+    hold: Duration::from_secs(9),
+};
+
+/// 对照验证：弹窗外 Button 的 hover 态（主按钮底色变亮）。
+const STARTUP_HOVER: Scenario = Scenario {
+    name: "startup-hover",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-startup"),
+        Step::Wait(400),
+        Step::Hover("startup-add"),
+        Step::Wait(300),
+    ],
     hold: Duration::from_secs(6),
 };
 
@@ -261,6 +315,12 @@ pub fn run(
                             shell.open_repo_detail(name.to_string(), path.to_string(), cx);
                         });
                     }
+                    Step::OpenTools => {
+                        log(&format!("{}/{} open tools dialog", index + 1, scenario.steps.len()));
+                        let _ = this.update(cx, |shell, cx| {
+                            shell.open_tools_for_test(cx);
+                        });
+                    }
                     Step::Click(id) => {
                         let label = format!("{}/{} click {id}", index + 1, scenario.steps.len());
                         let _ = cx.update(|window, cx| {
@@ -271,6 +331,20 @@ pub fn run(
                             }
                             log(&label);
                             window.click(*id, cx);
+                        });
+                    }
+                    Step::Hover(id) => {
+                        let label = format!("{}/{} hover {id}", index + 1, scenario.steps.len());
+                        let _ = cx.update(|window, cx| {
+                            window.render_frame(cx);
+                            if window.try_find(*id).is_none() {
+                                log(&format!("{label}：元素未注册，跳过"));
+                                return;
+                            }
+                            log(&label);
+                            window.hover(*id, cx);
+                            // hover 态在下一帧才参与样式解析，补一帧才能落进截图。
+                            window.render_frame(cx);
                         });
                     }
                     Step::Type(text) => {

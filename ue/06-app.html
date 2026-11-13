@@ -202,6 +202,18 @@ table.tbl{width:100%;border-collapse:collapse;table-layout:fixed}
 .copy{width:24px;height:24px;display:grid;place-items:center;border-radius:3px;color:#6d7681;flex:none}
 .copy:hover{background:#191e23;color:#f2a93b}
 
+/* ---------- 工具可用性 ---------- */
+.tool-scroll{overflow-x:auto;overflow-y:hidden;padding-bottom:4px;scrollbar-width:thin;scrollbar-color:#39434d #14181c}
+.tool-scroll::-webkit-scrollbar{height:8px}
+.tool-scroll::-webkit-scrollbar-track{background:#14181c;border-radius:4px}
+.tool-scroll::-webkit-scrollbar-thumb{background:#39434d;border-radius:4px}
+.tool-scroll::-webkit-scrollbar-thumb:hover{background:#4d5966}
+#toolRows{display:flex;flex-direction:column;width:max-content;min-width:100%}
+#toolRows .kv span{overflow:visible;text-overflow:clip}
+#toolRows .tagcell{display:flex;align-items:center;width:80px;flex:none}
+#toolRows .ver{flex:none;width:56px;color:#8b949e;font-size:11px}
+#toolRows .path{flex:none;color:#6d7681;font-size:11px}
+
 /* ---------- 列表行（启动器 / Repo） ---------- */
 .lrow{height:30px;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid #171c21;font-size:12px}
 .lrow:last-child{border-bottom:0}
@@ -234,6 +246,10 @@ table.tbl{width:100%;border-collapse:collapse;table-layout:fixed}
 /* ---------- 状态栏 ---------- */
 .statusbar{height:24px;background:#0a0c0e;border-top:1px solid #1d2227;display:flex;align-items:center;gap:18px;padding:0 12px;font-size:10px;color:#5b646d;flex:none}
 .statusbar .right{margin-left:auto;display:flex;gap:14px}
+.statusbar .tool-rot{display:flex;align-items:center;gap:6px;min-width:132px;color:#5b646d}
+.statusbar .tool-rot:hover{color:#cfd5da}
+.statusbar .tool-rot span{font-family:"Cascadia Mono","Consolas",monospace;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap;transition:opacity .18s ease}
+.statusbar .tool-rot span.is-out{opacity:0}
 
 /* ---------- 弹窗 / 遮罩 ---------- */
 .overlay{position:fixed;inset:0;z-index:150;display:flex;align-items:center;justify-content:center}
@@ -880,7 +896,9 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
 </div>
 
 <footer class="statusbar">
-  <button data-open-dlg="dlg-env" title="工具可用性"><i class="dot ok"></i>&nbsp;adb 1.0.41</button>
+  <button class="tool-rot" data-open-dlg="dlg-env" title="工具可用性 · 点击查看全部">
+    <i class="dot ok" id="toolDot"></i><span id="toolRot">adb 1.0.41</span>
+  </button>
   <div class="right"><span>FkaTool 0.1.0</span></div>
 </footer>
 
@@ -935,11 +953,29 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
   <div class="modal">
     <div class="modal-head"><h3>工具可用性</h3><button class="icon-btn" data-close-dlg><svg class="ic"><use href="#i-close"/></svg></button></div>
     <div class="modal-body">
-      <div id="toolRows">
-        <div class="kv"><span class="tag" style="background:#12312a;color:#5fe0b0">adb ✓</span><span class="mono" style="margin-left:auto;font-size:11px;color:#6d7681">E:\platform-tools\adb.exe</span></div>
-        <div class="kv"><span class="tag" style="background:#12312a;color:#5fe0b0">keytool ✓</span><span class="mono" style="margin-left:auto;font-size:11px;color:#6d7681">C:\Program Files\Java\jdk-17\bin\keytool.exe</span></div>
-        <div class="kv"><span class="tag" style="background:#12312a;color:#5fe0b0">apksigner ✓</span><span class="mono" style="margin-left:auto;font-size:11px;color:#6d7681">E:\platform-tools\apksigner.bat</span></div>
-        <div class="kv"><span class="tag" style="background:#3a1e1c;color:#ff9a90">git ✗</span><span class="mono" style="margin-left:auto;font-size:11px;color:#6d7681">-</span></div>
+      <div class="tool-scroll">
+        <div id="toolRows">
+          <div class="kv" data-tool="adb" data-ver="1.0.41" data-ok="1">
+            <span class="tagcell"><span class="tag" style="background:#12312a;color:#5fe0b0">adb ✓</span></span>
+            <span class="mono ver">v1.0.41</span>
+            <span class="mono path">E:\platform-tools\adb.exe</span>
+          </div>
+          <div class="kv" data-tool="keytool" data-ver="17.0.9" data-ok="1">
+            <span class="tagcell"><span class="tag" style="background:#12312a;color:#5fe0b0">keytool ✓</span></span>
+            <span class="mono ver">v17.0.9</span>
+            <span class="mono path">C:\Program Files\Eclipse Adoptium\jdk-17.0.9.9-hotspot\bin\keytool.exe</span>
+          </div>
+          <div class="kv" data-tool="apksigner" data-ver="34.0.4" data-ok="1">
+            <span class="tagcell"><span class="tag" style="background:#12312a;color:#5fe0b0">apksigner ✓</span></span>
+            <span class="mono ver">v34.0.4</span>
+            <span class="mono path">E:\platform-tools\apksigner.bat</span>
+          </div>
+          <div class="kv" data-tool="git" data-ver="-" data-ok="0">
+            <span class="tagcell"><span class="tag" style="background:#3a1e1c;color:#ff9a90">git ✗</span></span>
+            <span class="mono ver">—</span>
+            <span class="mono path">-</span>
+          </div>
+        </div>
       </div>
     </div>
     <div class="modal-foot">
@@ -1515,6 +1551,23 @@ $$('.wc button').forEach(function(b){
 $('#dockApp').addEventListener('click', function(){ winFrame.classList.remove('is-min'); });
 /* 规范浮层：桌面级入口（Dock 文档图标），已移出 App —— 非产品功能 */
 $('#dockSpec').addEventListener('click', function(){ openDlg('dlg-spec'); });
+
+/* ---------- 状态栏轮播：逐项展示每个检测工具的状态与版本 ---------- */
+var rotRows = $$('#toolRows .kv');
+var rotIdx = 1;
+function rotateTool(){
+  if (!rotRows.length) return;
+  var row = rotRows[rotIdx++ % rotRows.length];
+  var ok = row.dataset.ok === '1';
+  var el = $('#toolRot');
+  el.classList.add('is-out');
+  setTimeout(function(){
+    el.textContent = row.dataset.tool + ' ' + row.dataset.ver;
+    $('#toolDot').className = 'dot ' + (ok ? 'ok' : 'err');
+    el.classList.remove('is-out');
+  }, 180);
+}
+setInterval(rotateTool, 3200);
 
 /* ---------- 工具检测浮层刷新 ---------- */
 $('#homeCheck').addEventListener('click', function(){

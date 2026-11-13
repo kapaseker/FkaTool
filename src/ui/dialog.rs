@@ -29,9 +29,9 @@ pub fn modal(
             DialogPopup::new()
                 .flex()
                 .flex_col()
-                .w(px(460.))
+                .w(px(420.))
                 .max_h(px(440.))
-                .rounded(px(6.))
+                .rounded(px(4.))
                 .border_1()
                 .border_color(t.border)
                 .bg(t.panel)
@@ -42,7 +42,7 @@ pub fn modal(
                         .flex()
                         .items_center()
                         .h(px(38.))
-                        .px(px(14.))
+                        .px(px(12.))
                         .border_b_1()
                         .border_color(t.border)
                         .child(
@@ -61,14 +61,13 @@ pub fn modal(
                             on_close,
                         )),
                 )
-                .child(gpui::div().p(px(14.)).child(body))
+                .child(gpui::div().px(px(12.)).py(px(14.)).child(body))
                 .child(
                     gpui::div()
                         .flex()
                         .justify_end()
                         .gap(px(8.))
-                        .px(px(14.))
-                        .py(px(10.))
+                        .p(px(12.))
                         .border_t_1()
                         .border_color(t.border)
                         .child(footer),

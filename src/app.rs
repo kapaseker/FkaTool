@@ -1,10 +1,13 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::AppContext;
-use gpui_kit::base::DialogChangeReason;
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::{DialogChangeReason, Scrollbar, ScrollbarMode};
 use gpui_kit::gpui::{
-    self, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, IntoElement, ParentElement,
-    Styled, Task, Window, px,
+    self, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Hsla, InteractiveElement,
+    IntoElement, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled, Task, Window, px,
+    relative, rgb,
 };
 
 use crate::db::Db;
@@ -58,6 +61,18 @@ pub struct ToolStatus {
     pub name: &'static str,
     pub ok: bool,
     pub path: String,
+    /// 工具自报的版本号，探测不到时为 `None`（界面上显示 `-`）。
+    pub version: Option<String>,
+}
+
+impl ToolStatus {
+    /// 状态栏轮播用的一行文案：`adb 1.0.41`、缺失时 `git -`。
+    fn label(&self) -> String {
+        match &self.version {
+            Some(version) => format!("{} {}", self.name, version),
+            None => format!("{} -", self.name),
+        }
+    }
 }
 
 pub struct ToolReport {
@@ -95,11 +110,56 @@ fn probe_tool(tool: &'static str) -> ToolStatus {
             .to_string(),
         _ => String::new(),
     };
+    let version = probe_version(tool, &path);
     ToolStatus {
         name: tool,
         ok: !path.is_empty(),
         path,
+        version,
     }
+}
+
+/// 各工具自报版本的参数不同；`keytool` 自身没有版本开关，借 `-J-version` 让底层 JVM 输出。
+fn version_args(tool: &str) -> Option<&'static [&'static str]> {
+    match tool {
+        "adb" => Some(&["version"]),
+        "keytool" => Some(&["-J-version"]),
+        "apksigner" => Some(&["version"]),
+        "git" => Some(&["--version"]),
+        _ => None,
+    }
+}
+
+fn probe_version(tool: &'static str, path: &str) -> Option<String> {
+    if path.is_empty() {
+        return None;
+    }
+    let output = platform::new_command("cmd")
+        .args(["/c", tool])
+        .args(version_args(tool)?)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    // keytool 借 JVM 打印版本，输出走 stderr；两个流都看一遍。
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    parse_version(&text)
+}
+
+/// 从版本输出里取第一个形如 `1.0.41` 的片段，兼容
+/// `Android Debug Bridge version 1.0.41`、`java version "21.0.10"`、`git version 2.53.0.windows.1`。
+fn parse_version(output: &str) -> Option<String> {
+    output.lines().find_map(|line| {
+        line.split_whitespace()
+            .map(|token| token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.'))
+            .find(|token| token.starts_with(|c: char| c.is_ascii_digit()) && token.contains('.'))
+            .map(str::to_string)
+    })
 }
 
 enum DialogKind {
@@ -118,6 +178,13 @@ pub struct AppShell {
     apk_page: Entity<ApkPage>,
     repo_page: Entity<RepoPage>,
     tools_task: Option<Task<()>>,
+    /// 状态栏工具轮播的当前下标，每 3.2s 前进一格。
+    rot_index: usize,
+    /// 轮播过渡阶段：原型 180ms 淡出、换项、180ms 淡入。
+    rot_phase: status_bar::RotPhase,
+    _rot_task: Option<Task<()>>,
+    /// 工具可用性弹窗的横向滚动条句柄。
+    tools_scroll: ScrollHandle,
     /// `--ui-test` 注入脚本句柄，丢弃即取消。
     _ui_test_task: Option<Task<()>>,
     _db: Arc<Db>,
@@ -143,11 +210,45 @@ impl AppShell {
             apk_page: cx.new(|_| ApkPage::new()),
             repo_page: cx.new(|cx| RepoPage::new(db.clone(), window, cx)),
             tools_task: None,
+            rot_index: 0,
+            rot_phase: status_bar::RotPhase::Idle,
+            _rot_task: None,
+            tools_scroll: ScrollHandle::new(),
             _ui_test_task,
             _db: db,
         };
         this.device_page.update(cx, |page, cx| page.on_activate(cx));
-        this.refresh_tools(cx);
+        this.refresh_tools(false, cx);
+        // 轮播按原型的 3.2s 周期：先 180ms 淡出，换项后再留 3.02s 淡入态。
+        this._rot_task = Some(cx.spawn(async move |this, cx| {
+            let mut delay = Duration::from_millis(3200);
+            loop {
+                cx.background_executor().timer(delay).await;
+                if this
+                    .update(cx, |this, cx| {
+                        this.rot_phase = status_bar::RotPhase::FadingOut;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(180))
+                    .await;
+                if this
+                    .update(cx, |this, cx| {
+                        this.rot_index += 1;
+                        this.rot_phase = status_bar::RotPhase::FadingIn;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                delay = Duration::from_millis(3020);
+            }
+        }));
         this
     }
 
@@ -180,6 +281,13 @@ impl AppShell {
             .update(cx, |page, cx| page.open_path(path, cx));
     }
 
+    /// ui-test 专用：直接打开工具可用性弹窗（不经过焦点宿主）。
+    #[cfg(feature = "ui-test")]
+    pub fn open_tools_for_test(&mut self, cx: &mut Context<Self>) {
+        self.dialog = Some(DialogKind::Tools);
+        cx.notify();
+    }
+
     /// ui-test 专用：直接进入仓库详情壳。
     #[cfg(feature = "ui-test")]
     pub fn open_repo_detail(&mut self, name: String, path: String, cx: &mut Context<Self>) {
@@ -188,7 +296,8 @@ impl AppShell {
     }
 
     /// 探测工具链；generation 保证只接受最新一次结果。
-    fn refresh_tools(&mut self, cx: &mut Context<Self>) {
+    /// `notify` 为真时（弹窗里点「刷新」）完成后 toast 一行汇总，与原型一致。
+    fn refresh_tools(&mut self, notify: bool, cx: &mut Context<Self>) {
         self.tools_generation += 1;
         let generation = self.tools_generation;
         self.tools = LoadState::Loading;
@@ -201,8 +310,29 @@ impl AppShell {
                     return;
                 }
                 let adb_missing = !report.adb_ok();
+                let summary = format!(
+                    "{}{}",
+                    strings::TOOLS_DETECTED,
+                    report
+                        .items
+                        .iter()
+                        .map(|item| format!(
+                            "{}{}",
+                            item.name,
+                            if item.ok {
+                                strings::INSTALLED
+                            } else {
+                                strings::NOT_INSTALLED
+                            }
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                );
                 this.tools = LoadState::Ready(report);
                 cx.notify();
+                if notify {
+                    toast::success(window, cx, summary);
+                }
                 if adb_missing && !this.missing_adb_notified {
                     this.missing_adb_notified = true;
                     toast::error(window, cx, strings::ERR_ADB_MISSING);
@@ -238,26 +368,32 @@ impl AppShell {
                     });
                 }
             };
-        let refresh = cx.listener(|this, _, window, cx| {
-            toast::success(window, cx, strings::TOOLS_REFRESHED);
-            this.refresh_tools(cx);
+        let refresh = cx.listener(|this, _, _window, cx| {
+            this.refresh_tools(true, cx);
         });
 
         let close = Self::close_tools_listener(cx);
         let footer = gpui::div()
             .flex()
             .gap(px(8.))
-            .child(button::secondary(
-                "tools-close",
-                strings::CLOSE,
-                t,
-                Self::close_tools_listener(cx),
-            ))
-            .child(button::primary(
+            .child(probe(
                 "tools-refresh",
-                strings::REFRESH,
-                t,
-                refresh,
+                button::secondary_icon(
+                    "tools-refresh-button",
+                    Icon::Refresh,
+                    strings::REFRESH,
+                    t,
+                    refresh,
+                ),
+            ))
+            .child(probe(
+                "tools-close",
+                button::secondary(
+                    "tools-close-button",
+                    strings::CLOSE,
+                    t,
+                    Self::close_tools_listener(cx),
+                ),
             ));
 
         dialog::modal(
@@ -273,64 +409,129 @@ impl AppShell {
         .into_any_element()
     }
 
-    fn tools_body(&self, t: &theme::AppTokens) -> gpui::Div {
-        let mut body = gpui::div().flex().flex_col();
-        match &self.tools {
-            LoadState::Ready(report) => {
-                for item in &report.items {
-                    body = body.child(tool_row(item, t));
-                }
-            }
-            LoadState::Loading | LoadState::Idle => {
-                body = body.child(hint(strings::TOOLS_LOADING, t));
-            }
-            LoadState::Failed(message) => {
-                body = body.child(hint(message, t));
-            }
-        }
-        body
+    fn tools_body(&self, t: &theme::AppTokens) -> gpui::Stateful<gpui::Div> {
+        let content = match &self.tools {
+            // 原型：#toolRows 宽 max-content、最小撑满弹窗；列宽随该列最宽的内容增长。
+            LoadState::Ready(report) => tool_columns(report, t),
+            LoadState::Loading | LoadState::Idle => hint(strings::TOOLS_LOADING, t),
+            LoadState::Failed(message) => hint(message, t),
+        };
+
+        let scrollbar = matches!(self.tools, LoadState::Ready(_)).then(|| {
+            Scrollbar::horizontal(&self.tools_scroll)
+                .id("tools-scrollbar")
+                .mode(ScrollbarMode::Always)
+                .styles(|s| {
+                    // 原型 .tool-scroll：轨道 8px / #14181c，滑块 8px 填满轨道 / #39434d，
+                    // 圆角 4px，hover #4d5966，无左右箭头。轨道圆角是组件上限（恒 0），
+                    // 由滑块圆角覆盖观感。inset 必须显式归零，否则滑块落到默认 4px 内缩被裁细。
+                    s.track(|track| track.bg(t.hover).width(px(8.)))
+                        .thumb(|thumb| {
+                            thumb
+                                .bg(Hsla::from(rgb(0x39434d)))
+                                .width(px(8.))
+                                .inset(px(0.))
+                                .radius(px(4.))
+                        })
+                        .thumb_hover(|thumb| thumb.bg(Hsla::from(rgb(0x4d5966))))
+                })
+        });
+
+        gpui::div()
+            .id("tools-scroll")
+            .relative()
+            .flex()
+            .items_start()
+            .pb(px(12.))
+            .overflow_x_scroll()
+            .track_scroll(&self.tools_scroll)
+            .child(content)
+            .children(scrollbar)
     }
 }
 
-fn tool_row(item: &ToolStatus, t: &theme::AppTokens) -> gpui::Div {
+/// 三列各自纵向排列：列宽随该列最宽的内容（标签 / 版本 / 路径），
+/// 行底边由各列同一行的单元格拼成，整行仍随滚动容器横向展开。
+fn tool_columns(report: &ToolReport, t: &theme::AppTokens) -> gpui::Div {
+    let last = report.items.len().saturating_sub(1);
+    let mut tags = gpui::div().flex().flex_col().flex_none();
+    let mut versions = gpui::div().flex().flex_col().flex_none();
+    let mut paths = gpui::div().flex().flex_col().flex_none();
+    for (index, item) in report.items.iter().enumerate() {
+        let bottom = index != last;
+        tags = tags.child(tag_cell(item, bottom, t));
+        versions = versions.child(version_cell(item, bottom, t));
+        paths = paths.child(path_cell(item, bottom, t));
+    }
     gpui::div()
         .flex()
+        .items_start()
+        .flex_none()
+        .min_w(relative(1.))
+        .child(tags)
+        .child(versions)
+        .child(paths)
+}
+
+/// 单元格：行高 28（含 1px 分隔线），最后一行不画线。
+fn tool_cell(bottom: bool, t: &theme::AppTokens) -> gpui::Div {
+    let cell = gpui::div()
+        .h(px(28.))
+        .flex()
         .items_center()
-        .gap(px(10.))
-        .py(px(6.))
-        .child(
-            gpui::div()
-                .w(px(84.))
-                .text_size(px(12.))
-                .font_family(t.mono.clone())
-                .text_color(t.text)
-                .child(item.name.to_string()),
-        )
-        .child(
-            gpui::div()
-                .flex_1()
-                .min_w(px(0.))
-                .text_size(px(10.))
-                .font_family(t.mono.clone())
-                .text_color(if item.ok { t.text_faint } else { t.text_dim })
-                .text_ellipsis()
-                .child(if item.ok {
-                    item.path.clone()
-                } else {
-                    strings::TOOL_PATH_NOT_FOUND.to_string()
-                }),
-        )
-        .child(
-            gpui::div()
-                .text_size(px(11.))
-                .font_family(t.sans.clone())
-                .text_color(if item.ok { t.success } else { t.error })
-                .child(if item.ok {
-                    strings::INSTALLED
-                } else {
-                    strings::NOT_INSTALLED
-                }),
-        )
+        .border_color(t.border_row);
+    if bottom { cell.border_b_1() } else { cell }
+}
+
+fn tag_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div {
+    let (chip_bg, chip_fg, mark) = if item.ok {
+        (t.success_bg, t.success, strings::INSTALLED)
+    } else {
+        (t.error_bg, t.error, strings::NOT_INSTALLED)
+    };
+
+    tool_cell(bottom, t).pl(px(10.)).pr(px(10.)).child(
+        gpui::div()
+            .h(px(18.))
+            .px(px(6.))
+            .flex()
+            .items_center()
+            .rounded(px(3.))
+            .bg(chip_bg)
+            .text_size(px(10.))
+            .font_family(t.sans.clone())
+            .text_color(chip_fg)
+            .child(format!("{}{}", item.name, mark)),
+    )
+}
+
+fn version_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div {
+    tool_cell(bottom, t).pr(px(10.)).child(
+        gpui::div()
+            .whitespace_nowrap()
+            .text_size(px(11.))
+            .font_family(t.mono.clone())
+            .text_color(t.text_weak)
+            .child(match &item.version {
+                Some(version) => format!("v{version}"),
+                None => "—".to_string(),
+            }),
+    )
+}
+
+fn path_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div {
+    tool_cell(bottom, t).pr(px(10.)).child(
+        gpui::div()
+            .whitespace_nowrap()
+            .text_size(px(11.))
+            .font_family(t.mono.clone())
+            .text_color(t.text_faint)
+            .child(if item.ok {
+                item.path.clone()
+            } else {
+                "-".to_string()
+            }),
+    )
 }
 
 fn hint(text: &str, t: &theme::AppTokens) -> gpui::Div {
@@ -340,6 +541,11 @@ fn hint(text: &str, t: &theme::AppTokens) -> gpui::Div {
         .font_family(t.sans.clone())
         .text_color(t.text_faint)
         .child(text.to_string())
+}
+
+/// `Button` 不满足 `test_support` 的 Element 约束，用同尺寸容器包一层供 ui-test 定位。
+fn probe(id: &'static str, element: impl IntoElement) -> impl IntoElement {
+    gpui::div().id(id).child(element).test_support()
 }
 
 impl gpui::Render for AppShell {
@@ -371,9 +577,16 @@ impl gpui::Render for AppShell {
             &t,
         );
 
-        let adb_ok = match &self.tools {
-            LoadState::Ready(report) => Some(report.adb_ok()),
-            _ => None,
+        let badges: Vec<status_bar::ToolBadge> = match &self.tools {
+            LoadState::Ready(report) => report
+                .items
+                .iter()
+                .map(|item| status_bar::ToolBadge {
+                    label: item.label().into(),
+                    ok: item.ok,
+                })
+                .collect(),
+            _ => Vec::new(),
         };
 
         let tools_dialog = self
@@ -404,9 +617,33 @@ impl gpui::Render for AppShell {
             )
             .child(status_bar::status_bar(
                 &t,
-                adb_ok,
+                &badges,
+                self.rot_index,
+                self.rot_phase,
                 cx.listener(|this, _, window, cx| this.open_tools_dialog(window, cx)),
             ))
             .children(tools_dialog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_version;
+
+    #[test]
+    fn parse_version_from_known_outputs() {
+        let cases = [
+            ("Android Debug Bridge version 1.0.41", Some("1.0.41")),
+            (
+                "java version \"21.0.10\" 2026-01-20 LTS",
+                Some("21.0.10"),
+            ),
+            ("0.9", Some("0.9")),
+            ("git version 2.53.0.windows.1", Some("2.53.0.windows.1")),
+            ("", None),
+        ];
+        for (output, expected) in cases {
+            assert_eq!(parse_version(output).as_deref(), expected, "output: {output}");
+        }
     }
 }

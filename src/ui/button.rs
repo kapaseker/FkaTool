@@ -29,10 +29,40 @@ pub fn primary(
         .child(label.into())
 }
 
-/// 自绘次级按钮：透明底 + 控件描边。
+/// 自绘次级按钮：`#171c21` 底 + 控件描边。
 pub fn secondary(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    secondary_base(id, t, on_click).child(label.into())
+}
+
+/// 带前置 16px 图标的次级按钮（原型「刷新」）。
+pub fn secondary_icon(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    label: impl Into<SharedString>,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    secondary_base(id, t, on_click)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        // svg 不继承父级 text.color，必须显式着色，否则整块不绘制。
+        .child(
+            gpui::svg()
+                .path(icon.path())
+                .size(px(16.))
+                .text_color(t.text_secondary),
+        )
+        .child(label.into())
+}
+
+fn secondary_base(
+    id: impl Into<ElementId>,
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
@@ -42,16 +72,20 @@ pub fn secondary(
         .rounded(px(4.))
         .border_1()
         .border_color(t.control_border)
+        .bg(t.control_bg)
         .text_color(t.text_secondary)
         .font_family(t.sans.clone())
         .text_size(px(12.))
         .cursor_pointer()
-        .hover(|s| s.bg(t.hover).border_color(t.control_border_hover))
+        .hover(|s| {
+            s.bg(t.selected)
+                .border_color(t.control_border_hover)
+                .text_color(t.text)
+        })
         .on_click(on_click)
-        .child(label.into())
 }
 
-/// 26px 图标按钮，图标 14px。
+/// 26px 图标按钮，图标 16px；hover 时底色与图标一起提亮。
 pub fn icon_button(
     id: impl Into<ElementId>,
     icon: Icon,
@@ -65,9 +99,15 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(t.hover))
+        .text_color(t.text_weak)
+        .hover(|s| s.bg(t.selected).text_color(t.text))
         .on_click(on_click)
-        .child(svg_icon(icon, 14., t.text_weak))
+        .child(
+            gpui::svg()
+                .path(icon.path())
+                .size(px(16.))
+                .text_color(t.text_weak),
+        )
 }
 
 /// 24px 小按钮：表内重试、Tab 条快捷操作。
