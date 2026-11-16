@@ -87,6 +87,7 @@ impl ToolReport {
             strings::TOOL_ADB,
             strings::TOOL_KEYTOOL,
             strings::TOOL_APKSIGNER,
+            strings::TOOL_AAPT2,
             strings::TOOL_GIT,
         ];
         Self {
@@ -100,17 +101,25 @@ impl ToolReport {
 }
 
 fn probe_tool(tool: &'static str) -> ToolStatus {
-    let path = match platform::new_command("cmd")
-        .args(["/c", "where", tool])
-        .output()
-    {
-        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .next()
+    // aapt2 常不在 PATH 上，走与解析清单相同的回退（PATH → apksigner 同目录），
+    // 否则工具面板显示 ✗ 而 APK 清单实际可用。
+    let path = if tool == strings::TOOL_AAPT2 {
+        platform::aapt2_path()
+            .map(|path| path.to_string_lossy().to_string())
             .unwrap_or_default()
-            .trim()
-            .to_string(),
-        _ => String::new(),
+    } else {
+        match platform::new_command("cmd")
+            .args(["/c", "where", tool])
+            .output()
+        {
+            Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
+            _ => String::new(),
+        }
     };
     let version = probe_version(tool, &path);
     ToolStatus {
@@ -127,6 +136,7 @@ fn version_args(tool: &str) -> Option<&'static [&'static str]> {
         "adb" => Some(&["version"]),
         "keytool" => Some(&["-J-version"]),
         "apksigner" => Some(&["version"]),
+        "aapt2" => Some(&["version"]),
         "git" => Some(&["--version"]),
         _ => None,
     }
@@ -136,11 +146,20 @@ fn probe_version(tool: &'static str, path: &str) -> Option<String> {
     if path.is_empty() {
         return None;
     }
-    let output = platform::new_command("cmd")
-        .args(["/c", tool])
-        .args(version_args(tool)?)
-        .output()
-        .ok()?;
+    // aapt2 可能不在 PATH 上（由 `aapt2_path` 回退到 build-tools），直接执行探测到的路径；
+    // 其余工具交给 cmd，兼容 `apksigner.bat` 这类批处理。
+    let output = if tool == strings::TOOL_AAPT2 {
+        platform::new_command(path)
+            .args(version_args(tool)?)
+            .output()
+            .ok()?
+    } else {
+        platform::new_command("cmd")
+            .args(["/c", tool])
+            .args(version_args(tool)?)
+            .output()
+            .ok()?
+    };
     if !output.status.success() {
         return None;
     }
@@ -637,10 +656,10 @@ const SCROLL_STEP: Pixels = px(40.);
 /// 原型 `.tool-scroll` 的 padding-bottom：末行与条带之间的间隙。
 const SCROLL_GAP: Pixels = px(4.);
 
-/// 滚动条端头箭头按钮：禁用态置灰且不可点，可点态 hover 提亮。
+/// 滚动条端头箭头按钮（10×10，横竖两向通用）：禁用态置灰且不可点，可点态 hover 提亮。
 /// 箭头用 SVG 实心三角（`Icon::CaretLeft/Right`）而非 `◀` 字形——
 /// 字形墨迹随回退字体在 6~8px 下浮动，实测 6px 只有 2px 高。
-fn scroll_arrow(
+pub(crate) fn scroll_arrow(
     id: &'static str,
     icon: Icon,
     disabled: bool,

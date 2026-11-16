@@ -69,6 +69,7 @@ const SCENARIOS: &[&Scenario] = &[
     &APK,
     &APK_ERROR,
     &APK_MANIFEST,
+    &APK_SCROLL,
     &TOOLS,
     &TOOLS_HOVER,
     &TOOLS_DRAG,
@@ -96,6 +97,21 @@ const APK_MANIFEST: Scenario = Scenario {
         Step::Wait(300),
         Step::LoadApkFixture,
         Step::Wait(500),
+    ],
+    hold: Duration::from_secs(8),
+};
+
+/// APK 页竖向滚动条：拖滑块 200px，内容随之上移、滑块跟随；截图核对条带位置与内容位移。
+const APK_SCROLL: Scenario = Scenario {
+    name: "apk-scroll",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-apk"),
+        Step::Wait(300),
+        Step::LoadApkFixture,
+        Step::Wait(500),
+        Step::DragBy("apk-scroll-thumb", 0.0, 200.0),
+        Step::Wait(600),
     ],
     hold: Duration::from_secs(8),
 };

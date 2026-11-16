@@ -443,7 +443,7 @@ pub fn read_apk_manifest(apk_path: &Path) -> Result<ApkManifest> {
 }
 
 /// 优先用 PATH 上的 aapt2；缺失时回退到 apksigner 同目录（build-tools）。
-fn aapt2_path() -> Result<PathBuf> {
+pub fn aapt2_path() -> Result<PathBuf> {
     if let Some(path) = find_tool_path("aapt2") {
         return Ok(path);
     }

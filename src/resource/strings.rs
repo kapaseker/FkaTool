@@ -16,6 +16,7 @@ pub const DELETE: &str = "删除";
 pub const TOOL_ADB: &str = "adb";
 pub const TOOL_KEYTOOL: &str = "keytool";
 pub const TOOL_APKSIGNER: &str = "apksigner";
+pub const TOOL_AAPT2: &str = "aapt2";
 pub const INSTALLED: &str = " ✓";
 pub const NOT_INSTALLED: &str = " ✗";
 pub const DEVICE_PAGE: &str = "设备";

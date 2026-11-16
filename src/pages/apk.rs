@@ -4,10 +4,13 @@ use std::path::Path;
 use gpui_kit::AppContext;
 use gpui_kit::TestSupportExt;
 use gpui_kit::gpui::{
-    self, AnyElement, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, px,
+    self, AnyElement, App, ClickEvent, Context, CursorStyle, DispatchPhase, Div, ElementId, Hsla,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, Render, ScrollHandle, StatefulInteractiveElement, Styled, Task, Window,
+    point, px,
 };
 
+use crate::app::scroll_arrow;
 use crate::platform;
 use crate::platform::{ApkComponent, ApkManifest, PackagePermissionStatus};
 use crate::resource::icons::Icon;
@@ -38,6 +41,14 @@ pub struct ApkPage {
     task: Option<Task<()>>,
     grants_generation: u64,
     grants_task: Option<Task<()>>,
+    /// APK 页内容滚动句柄，竖向自绘滚动条与它联动。
+    scroll: ScrollHandle,
+    /// 竖向滚动条滑块拖拽：`Some(抓取点在滑块内的纵向偏移，窗口像素)`。
+    scroll_drag: Option<f32>,
+    /// 内容是否高过视口，竖向滚动条的显示依据。在 prepaint 里按实测高度更新：
+    /// `max_offset` 要到 paint 结束才写入句柄，渲染时读到的是上一帧的值，
+    /// 内容加载完的那一帧会误判为「不溢出」，条带就永远补不出来。
+    scroll_overflow: bool,
 }
 
 impl ApkPage {
@@ -116,12 +127,19 @@ impl ApkPage {
                     entry: false,
                 },
             ],
-            permissions: vec![
-                "android.permission.INTERNET".into(),
-                "android.permission.CAMERA".into(),
-                "android.permission.READ_PHONE_STATE".into(),
-                "com.example.demo.permission.SYNC".into(),
-            ],
+            permissions: {
+                let mut permissions: Vec<String> = vec![
+                    "android.permission.INTERNET".into(),
+                    "android.permission.CAMERA".into(),
+                    "android.permission.READ_PHONE_STATE".into(),
+                    "com.example.demo.permission.SYNC".into(),
+                ];
+                // 真实 APK 的权限列表通常长于一屏，fixture 也铺这么长，才能核对竖向滚动条。
+                permissions.extend(
+                    (0..26).map(|index| format!("android.permission.EXTRA_{index:02}")),
+                );
+                permissions
+            },
         });
         self.device = Some("emulator-5554".into());
         self.grants = GrantState::Ready(HashMap::from([
@@ -655,11 +673,156 @@ impl ApkPage {
                 .into_any_element(),
         )
     }
+
+    /// 自绘竖向滚动条：`[▲][轨道+滑块][▼]`，钉在内容右侧、不随内容滚动。
+    /// 1:1 对齐「工具可用性」弹窗的横向条（`app.rs` 的 `tools_scrollbar`）：
+    /// 条带 10px、箭头 10px 见方、轨道 #14181c、滑块 4px 圆角且左右各留 1px、箭头步进 40px。
+    fn scrollbar(&self, cx: &mut Context<Self>, t: &theme::AppTokens) -> AnyElement {
+        let weak = cx.entity().downgrade();
+        let (_track_top, _track_h, thumb_h, thumb_y) = self.scroll_geom();
+        let off_y = f32::from(self.scroll.offset().y);
+        let scrollable = f32::from(self.scroll.max_offset().y);
+        let at_start = off_y >= 0.0;
+        let at_end = off_y <= -scrollable;
+
+        let on_up = {
+            let weak = weak.clone();
+            move |_: &ClickEvent, _w: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    let cur = this.scroll.offset();
+                    let ny = (f32::from(cur.y) + f32::from(VSCROLL_STEP)).min(0.0);
+                    this.scroll.set_offset(point(cur.x, px(ny)));
+                    cx.notify();
+                });
+            }
+        };
+        let on_down = {
+            let weak = weak.clone();
+            move |_: &ClickEvent, _w: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    let cur = this.scroll.offset();
+                    let ny = (f32::from(cur.y) - f32::from(VSCROLL_STEP))
+                        .max(-f32::from(this.scroll.max_offset().y));
+                    this.scroll.set_offset(point(cur.x, px(ny)));
+                    cx.notify();
+                });
+            }
+        };
+        let on_thumb_down = {
+            let weak = weak.clone();
+            move |e: &MouseDownEvent, _w: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    let (track_top, _th, thumb_h, ty) = this.scroll_geom();
+                    let grab = (f32::from(e.position.y) - track_top - ty).clamp(0.0, thumb_h);
+                    this.scroll_drag = Some(grab);
+                    cx.notify();
+                });
+            }
+        };
+        // 拖拽中的 move/up 走窗口级监听（对齐原型 thumb 的 setPointerCapture），
+        // 理由同横向条：div 的 move/up 只在 hover 时分发，拖出条带会丢事件。
+        let drag_listeners = gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _cx| {
+                let weak_move = weak.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _w, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let _ = weak_move.update(cx, |this, cx| {
+                        let Some(grab) = this.scroll_drag else { return };
+                        let (track_top, track_h, thumb_h, _ty) = this.scroll_geom();
+                        let travel = (track_h - thumb_h).max(0.0);
+                        let new_y = (f32::from(e.position.y) - track_top - grab).clamp(0.0, travel);
+                        let progress = if travel > 0.0 { new_y / travel } else { 0.0 };
+                        let scrollable = f32::from(this.scroll.max_offset().y);
+                        let ny = -(progress * scrollable);
+                        this.scroll.set_offset(point(px(0.), px(ny)));
+                        cx.notify();
+                    });
+                });
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _w, cx| {
+                    if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
+                        return;
+                    }
+                    let _ = weak.update(cx, |this, cx| {
+                        if this.scroll_drag.take().is_some() {
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+        );
+
+        let track = gpui::div()
+            .id("apk-scroll-track")
+            .flex_1()
+            .relative()
+            .w(VSCROLL_W)
+            .bg(t.hover)
+            .child(
+                gpui::div()
+                    .id("apk-scroll-thumb")
+                    .absolute()
+                    .left(VSCROLL_INSET)
+                    .right(VSCROLL_INSET)
+                    .top(px(thumb_y))
+                    .h(px(thumb_h))
+                    .rounded(px(4.))
+                    .bg(Hsla::from(gpui::rgb(0x39434d)))
+                    .hover(|s| s.bg(Hsla::from(gpui::rgb(0x4d5966))))
+                    .cursor(CursorStyle::PointingHand)
+                    .on_mouse_down(MouseButton::Left, on_thumb_down)
+                    .test_support(),
+            );
+
+        gpui::div()
+            .id("apk-scrollbar")
+            .flex_none()
+            .w(VSCROLL_W)
+            .ml(px(4.))
+            .flex()
+            .flex_col()
+            .child(scroll_arrow(
+                "apk-scroll-up",
+                Icon::CaretUp,
+                at_start,
+                on_up,
+                t,
+            ))
+            .child(track)
+            .child(scroll_arrow(
+                "apk-scroll-down",
+                Icon::CaretDown,
+                at_end,
+                on_down,
+                t,
+            ))
+            .child(drag_listeners)
+            .test_support()
+            .into_any_element()
+    }
+
+    /// 竖向滚动条几何（窗口像素）：(轨道顶沿 y, 轨道高, 滑块高, 滑块相对轨道顶沿偏移)。
+    fn scroll_geom(&self) -> (f32, f32, f32, f32) {
+        let b = self.scroll.bounds();
+        let arrow = f32::from(VSCROLL_ARROW_H);
+        let (track_h, thumb_h, thumb_y) = vertical_thumb(
+            f32::from(b.size.height),
+            f32::from(self.scroll.max_offset().y),
+            f32::from(self.scroll.offset().y),
+            arrow,
+        );
+        (f32::from(b.origin.y) + arrow, track_h, thumb_h, thumb_y)
+    }
 }
 
 impl Render for ApkPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
+
+        // 溢出判定来自 prepaint 的实测内容高度（见 `scroll_overflow` 字段注释）。
+        let overflow = self.scroll_overflow;
 
         gpui::div()
             .flex()
@@ -670,17 +833,53 @@ impl Render for ApkPage {
             .pb(px(18.))
             .child(
                 gpui::div()
-                    .id("apk-scroll")
                     .flex()
-                    .flex_col()
-                    .gap(px(12.))
                     .flex_1()
                     .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .child(self.picker_panel(&t, cx))
-                    .children(self.signature_panel(&t, cx))
-                    .children(self.components_panel(&t, cx))
-                    .children(self.permissions_panel(&t, cx)),
+                    .child(
+                        gpui::div()
+                            .on_children_prepainted({
+                                let this = cx.entity().downgrade();
+                                move |_, _window, cx| {
+                                    let _ = this.update(cx, |this, cx| {
+                                        let content_h = this
+                                            .scroll
+                                            .bounds_for_item(0)
+                                            .map(|bounds| f32::from(bounds.size.height))
+                                            .unwrap_or(0.0);
+                                        let viewport_h =
+                                            f32::from(this.scroll.bounds().size.height);
+                                        let overflow = content_h > viewport_h + 0.5;
+                                        if overflow != this.scroll_overflow {
+                                            this.scroll_overflow = overflow;
+                                            cx.notify();
+                                        }
+                                    });
+                                }
+                            })
+                            .id("apk-scroll")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .test_support()
+                            .child(
+                                // 内容按自身高度撑开：默认 `flex_shrink: 1` 会把四块面板压进视口，
+                                // 既不产生溢出（条带永不出现），「选择 APK」面板也会被压扁。
+                                gpui::div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(12.))
+                                    .flex_shrink_0()
+                                    .child(self.picker_panel(&t, cx))
+                                    .children(self.signature_panel(&t, cx))
+                                    .children(self.components_panel(&t, cx))
+                                    .children(self.permissions_panel(&t, cx)),
+                            ),
+                    )
+                    .children(overflow.then(|| self.scrollbar(cx, &t))),
             )
     }
 }
@@ -846,12 +1045,40 @@ fn probe(id: &'static str, element: impl IntoElement) -> impl IntoElement {
     gpui::div().id(id).child(element).test_support()
 }
 
+/// 竖向滚动条尺寸：与「工具可用性」横向条同一套参数，只是方向不同——
+/// 条带 10px、端头箭头 10px 见方、滑块左右各留 1px、箭头步进 40px。
+const VSCROLL_W: Pixels = px(10.);
+const VSCROLL_ARROW_H: Pixels = px(10.);
+const VSCROLL_INSET: Pixels = px(1.);
+const VSCROLL_STEP: Pixels = px(40.);
+
+/// 竖向滚动条滑块几何：视口高、可滚动距离、当前偏移 → (轨道高, 滑块高, 滑块偏移)。
+/// 与横向条算法一致：滑块高 = 轨道高 × 视口 / 内容高，最短 24px，两端留出移动距离。
+fn vertical_thumb(viewport_h: f32, scrollable: f32, off_y: f32, arrow: f32) -> (f32, f32, f32) {
+    let track_h = (viewport_h - arrow * 2.0).max(0.0);
+    let content_h = viewport_h + scrollable;
+    let frac = if content_h > 0.0 {
+        (viewport_h / content_h).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let thumb_h = (track_h * frac).max(24.0).min(track_h);
+    let travel = (track_h - thumb_h).max(0.0);
+    let progress = if scrollable > 0.0 {
+        (-off_y / scrollable).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (track_h, thumb_h, progress * travel)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ApkPage, GrantState, file_name};
     use crate::platform::{ApkComponent, ApkManifest, ComponentKind};
     use crate::ui::state::LoadState;
     use gpui_kit::TestAppContext;
+    use gpui_kit::gpui::{point, px};
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use std::collections::HashMap;
 
@@ -860,6 +1087,21 @@ mod tests {
         assert_eq!(file_name("E:\\FkaSamples\\demo.apk"), "demo.apk");
         assert_eq!(file_name("E:/FkaSamples/demo.apk"), "demo.apk");
         assert_eq!(file_name("demo.apk"), "demo.apk");
+    }
+
+    #[test]
+    fn vertical_thumb_tracks_scroll_position() {
+        // 无溢出：滑块铺满轨道、不移动。
+        let (track, thumb, y) = super::vertical_thumb(400.0, 0.0, 0.0, 10.0);
+        assert_eq!((track, thumb, y), (380.0, 380.0, 0.0));
+        // 视口 400、内容 800：滑块占轨道一半，滚到底贴住轨道末端。
+        let (track, thumb, y) = super::vertical_thumb(400.0, 400.0, 0.0, 10.0);
+        assert_eq!((track, thumb, y), (380.0, 190.0, 0.0));
+        let (_, _, y) = super::vertical_thumb(400.0, 400.0, -400.0, 10.0);
+        assert_eq!(y, 190.0);
+        // 内容长到滑块不足 24px 时保底 24px。
+        let (_, thumb, _) = super::vertical_thumb(400.0, 7000.0, 0.0, 10.0);
+        assert_eq!(thumb, 24.0);
     }
 
     fn manifest() -> ApkManifest {
@@ -901,6 +1143,92 @@ mod tests {
             grants,
             ..Default::default()
         }
+    }
+
+    fn long_manifest() -> ApkManifest {
+        let mut manifest = manifest();
+        manifest.permissions = (0..80)
+            .map(|index| format!("android.permission.PERM_{index:02}"))
+            .collect();
+        manifest
+    }
+
+    fn long_page() -> ApkPage {
+        ApkPage {
+            apk_path: Some("E:\\demo.apk".into()),
+            manifest: LoadState::Ready(long_manifest()),
+            grants: GrantState::Idle,
+            ..Default::default()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn scrollbar_appears_when_content_overflows(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (view, cx) = cx.add_window_view(|_, _| long_page());
+        cx.update(|window, cx| {
+            // 首帧测量并补一次通知，第二帧才画出条带。
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("apk-scrollbar").is_some(), "缺少条带");
+            assert!(window.try_find("apk-scroll-thumb").is_some(), "缺少滑块");
+            // 溢出时「选择 APK」行不能被压缩：按钮仍是 30px 高。
+            assert_eq!(f32::from(window.find("apk-pick").bounds().size.height), 30.0);
+            assert!(view.read(cx).scroll.max_offset().y > px(0.));
+            // 滚动生效：偏移不会被夹回 0。
+            view.update(cx, |page, _| {
+                page.scroll.set_offset(point(px(0.), px(-200.)));
+            });
+            window.render_frame(cx);
+            assert_eq!(f32::from(view.read(cx).scroll.offset().y), -200.0);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn scrollbar_arrows_step_offset(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (view, cx) = cx.add_window_view(|_, _| long_page());
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window.click("apk-scroll-down", cx);
+            assert_eq!(f32::from(view.read(cx).scroll.offset().y), -40.0);
+            window.click("apk-scroll-up", cx);
+            assert_eq!(f32::from(view.read(cx).scroll.offset().y), 0.0);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn scrollbar_appears_after_content_loads(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        // 先只有「选择 APK」面板，清单随后加载：内容变化后必须自己补出条带。
+        let (view, cx) = cx.add_window_view(|_, _| ApkPage {
+            apk_path: Some("E:\\demo.apk".into()),
+            ..Default::default()
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("apk-scrollbar").is_none());
+            view.update(cx, |page, cx| {
+                page.manifest = LoadState::Ready(long_manifest());
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("apk-scrollbar").is_some(), "加载内容后缺少条带");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn scrollbar_hides_when_content_fits(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (_view, cx) = cx.add_window_view(|_, _| page(GrantState::Idle));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("apk-scrollbar").is_none());
+        });
     }
 
     #[gpui_kit::test]

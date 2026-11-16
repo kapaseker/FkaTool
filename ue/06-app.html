@@ -220,6 +220,20 @@ table.tbl{width:100%;border-collapse:collapse;table-layout:fixed}
 #toolRows .ver{flex:none;width:56px;color:#8b949e;font-size:11px}
 #toolRows .path{flex:none;color:#6d7681;font-size:11px}
 
+/* ---------- APK 页竖向滚动条 ---------- */
+/* 与工具可用性横向条同一套参数（条带 10px、箭头 10px 见方、轨道铺满、滑块左右留 1px），方向改为竖向。 */
+.apk-scrollwrap{flex:1;min-height:0;display:flex}
+.apk-scroll{overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.apk-scroll::-webkit-scrollbar{display:none}
+.vscroll{display:none;width:10px;flex:none;margin-left:4px;flex-direction:column;align-items:stretch}
+.vscroll.is-on{display:flex}
+.vscr-btn{flex:none;width:10px;height:10px;background:none;border:0;padding:0;color:#6d7681;font-size:6px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.vscr-btn:hover:not(:disabled){background:#14181c}
+.vscr-btn:disabled{color:#5b646d;cursor:default}
+.vscr-track{flex:1;position:relative;width:10px;background:#14181c}
+.vscr-thumb{position:absolute;left:1px;right:1px;top:0;min-height:24px;border-radius:4px;background:#39434d;cursor:pointer}
+.vscr-thumb:hover{background:#4d5966}
+
 /* ---------- 列表行（启动器 / Repo） ---------- */
 .lrow{height:30px;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid #171c21;font-size:12px}
 .lrow:last-child{border-bottom:0}
@@ -726,7 +740,8 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
 
     <!-- ========== 3 · APK 签名 ========== -->
     <section class="page is-hidden" data-page="apk">
-      <div class="scroll" data-scope="apk">
+      <div class="apk-scrollwrap">
+      <div class="scroll apk-scroll" data-scope="apk">
         <section class="panel">
           <div class="panel-head"><div class="mini"><h2>选择 APK 文件</h2><em>文件过滤：APK 文件</em></div><div class="seg" data-seg="apk"><span class="seg-label">数据状态</span><button class="seg-btn is-active" data-state="normal">正常</button><button class="seg-btn" data-state="loading">加载中</button><button class="seg-btn" data-state="error">错误</button></div></div>
           <div class="panel-body">
@@ -804,6 +819,12 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
           <div class="panel-head"><h2>APK 签名信息</h2><em>apksigner</em></div>
           <div class="ph err"><svg class="ic"><use href="#i-alert"/></svg>读取签名失败：文件不是有效的 APK 归档<button class="btn tiny" id="apkRetry">重试</button></div>
         </section>
+      </div>
+      <div class="vscroll" id="apkVscr">
+        <button class="vscr-btn" id="apkVscrUp" title="上移">▲</button>
+        <div class="vscr-track" id="apkVscrTrack"><div class="vscr-thumb" id="apkVscrThumb"></div></div>
+        <button class="vscr-btn" id="apkVscrDown" title="下移">▼</button>
+      </div>
       </div>
     </section>
 
@@ -1032,6 +1053,11 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
             <span class="tagcell"><span class="tag" style="background:#12312a;color:#5fe0b0">apksigner ✓</span></span>
             <span class="mono ver">v34.0.4</span>
             <span class="mono path">E:\platform-tools\apksigner.bat</span>
+          </div>
+          <div class="kv" data-tool="aapt2" data-ver="34.0.4" data-ok="1">
+            <span class="tagcell"><span class="tag" style="background:#12312a;color:#5fe0b0">aapt2 ✓</span></span>
+            <span class="mono ver">v34.0.4</span>
+            <span class="mono path">C:\Android\Sdk\build-tools\34.0.0\aapt2.exe</span>
           </div>
           <div class="kv" data-tool="git" data-ver="-" data-ok="0">
             <span class="tagcell"><span class="tag" style="background:#3a1e1c;color:#ff9a90">git ✗</span></span>
@@ -1681,7 +1707,7 @@ setInterval(rotateTool, 3200);
 
 /* ---------- 工具检测浮层刷新 ---------- */
 $('#homeCheck').addEventListener('click', function(){
-  toast('', '检测完成：adb ✓ · keytool ✓ · apksigner ✓ · git ✗');
+  toast('', '检测完成：adb ✓ · keytool ✓ · apksigner ✓ · aapt2 ✓ · git ✗');
 });
 
 /* ---------- 工具弹窗自绘横向滚动条：同步 / 箭头步进 / 滑块拖拽（与 Rust 实现一致） ---------- */
@@ -1719,6 +1745,44 @@ $('#homeCheck').addEventListener('click', function(){
   new MutationObserver(function(){
     if (!$('#dlg-env').classList.contains('is-hidden')) requestAnimationFrame(sync);
   }).observe($('#dlg-env'), {attributeFilter:['class']});
+  sync();
+})();
+
+/* ---------- APK 页自绘竖向滚动条：同步 / 箭头步进 / 滑块拖拽（参数同工具弹窗横向条） ---------- */
+(function(){
+  var box = document.querySelector('.apk-scroll');
+  var bar = $('#apkVscr'), track = $('#apkVscrTrack'), thumb = $('#apkVscrThumb');
+  var btnUp = $('#apkVscrUp'), btnDown = $('#apkVscrDown');
+  if (!box || !bar) return;
+  var STEP = 40, drag = null;
+  function sync(){
+    var scrollable = box.scrollHeight - box.clientHeight;
+    bar.classList.toggle('is-on', scrollable > 0);
+    if (scrollable <= 0) return;
+    var trackH = track.clientHeight;
+    thumb.style.height = Math.max(24, Math.min(trackH, trackH * box.clientHeight / box.scrollHeight)) + 'px';
+    var travel = Math.max(0, trackH - thumb.offsetHeight);
+    thumb.style.top = (box.scrollTop / scrollable) * travel + 'px';
+    btnUp.disabled = box.scrollTop <= 0;
+    btnDown.disabled = box.scrollTop >= scrollable - 0.5;
+  }
+  box.addEventListener('scroll', sync);
+  btnUp.addEventListener('click', function(){ box.scrollBy({top:-STEP}); });
+  btnDown.addEventListener('click', function(){ box.scrollBy({top:STEP}); });
+  thumb.addEventListener('pointerdown', function(e){
+    e.preventDefault();
+    drag = {y:e.clientY, st:box.scrollTop, travel:Math.max(1, track.clientHeight - thumb.offsetHeight)};
+    thumb.setPointerCapture(e.pointerId);
+  });
+  thumb.addEventListener('pointermove', function(e){
+    if (!drag) return;
+    box.scrollTop = drag.st + (e.clientY - drag.y) / drag.travel * (box.scrollHeight - box.clientHeight);
+  });
+  thumb.addEventListener('pointerup', function(){ drag = null; });
+  // 页面切换、数据状态切换都会改内容高度，统一在下一帧同步。
+  new MutationObserver(function(){ requestAnimationFrame(sync); })
+    .observe($('[data-page="apk"]'), {attributes:true, attributeFilter:['class'], subtree:true});
+  window.addEventListener('resize', sync);
   sync();
 })();
 
