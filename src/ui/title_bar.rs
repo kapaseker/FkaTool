@@ -25,7 +25,11 @@ pub fn title_bar(t: &AppTokens) -> gpui::Div {
                 .gap(px(8.))
                 .h_full()
                 .pl(px(12.))
-                .child(gpui::img("app/icon_fkatool.png").w(px(20.)).h(px(20.)))
+                .child(
+                    gpui::img("app/icon_fkatool_small.png")
+                        .w(px(20.))
+                        .h(px(20.)),
+                )
                 .child(
                     gpui::div()
                         .text_size(px(12.))
