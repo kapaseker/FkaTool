@@ -6,7 +6,6 @@ use gpui_kit::gpui::{
 
 use super::metrics::TITLEBAR_H;
 use super::theme::AppTokens;
-use crate::resource::icons::Icon;
 use crate::resource::strings;
 
 /// 自绘 34px 标题栏：品牌 + 可拖动区 + 三枚窗口按钮（透明标题栏模式）。
@@ -26,7 +25,7 @@ pub fn title_bar(t: &AppTokens) -> gpui::Div {
                 .gap(px(8.))
                 .h_full()
                 .pl(px(12.))
-                .child(super::button::svg_icon(Icon::Terminal, 15., t.primary))
+                .child(gpui::img("app/icon_fkatool.png").w(px(20.)).h(px(20.)))
                 .child(
                     gpui::div()
                         .text_size(px(12.))

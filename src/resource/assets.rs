@@ -10,6 +10,7 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "app/icon_fkatool.png" => Some(image::APP_ICON_FKATOOL),
             "icon_add.svg" => Some(image::ICON_ADD),
             "icon_alert.svg" => Some(image::ICON_ALERT),
             "icon_app.svg" => Some(image::ICON_APP),

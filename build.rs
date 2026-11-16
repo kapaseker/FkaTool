@@ -35,6 +35,14 @@ fn collect_images(dir: &Path, base: &Path, entries: &mut Vec<String>) {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=assets/app.rc");
+    println!("cargo:rerun-if-changed=assets/app.ico");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_resource::compile_for("assets/app.rc", &["fka_tool"], embed_resource::NONE)
+            .manifest_required()
+            .expect("failed to embed application icon");
+    }
+
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
     let image_dir = Path::new(&manifest_dir).join("assets").join("image");
 
