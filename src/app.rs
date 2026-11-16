@@ -3,12 +3,14 @@ use std::time::Duration;
 
 use gpui_kit::AppContext;
 use gpui_kit::TestSupportExt;
-use gpui_kit::base::{DialogChangeReason, Scrollbar, ScrollbarMode};
+use gpui_kit::base::DialogChangeReason;
 use gpui_kit::gpui::{
-    self, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Hsla, InteractiveElement,
-    IntoElement, ParentElement, ScrollHandle, StatefulInteractiveElement, Styled, Task, Window, px,
-    relative, rgb,
+    self, AnyElement, App, ClickEvent, Context, CursorStyle, DispatchPhase, Entity, FocusHandle,
+    Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, ScrollHandle, StatefulInteractiveElement, Styled, Task,
+    Window, point, px, relative, rgb,
 };
+use gpui_kit::gpui::prelude::FluentBuilder;
 
 use crate::db::Db;
 use crate::pages::{apk::ApkPage, device::DevicePage, repo::RepoPage, startup::StartupPage};
@@ -185,6 +187,8 @@ pub struct AppShell {
     _rot_task: Option<Task<()>>,
     /// 工具可用性弹窗的横向滚动条句柄。
     tools_scroll: ScrollHandle,
+    /// 自绘滚动条滑块拖拽：`Some(抓取点在滑块内的横向偏移，窗口像素)`。
+    tools_drag: Option<f32>,
     /// `--ui-test` 注入脚本句柄，丢弃即取消。
     _ui_test_task: Option<Task<()>>,
     _db: Arc<Db>,
@@ -214,6 +218,7 @@ impl AppShell {
             rot_phase: status_bar::RotPhase::Idle,
             _rot_task: None,
             tools_scroll: ScrollHandle::new(),
+            tools_drag: None,
             _ui_test_task,
             _db: db,
         };
@@ -353,6 +358,7 @@ impl AppShell {
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(|this, _, _, cx| {
             this.dialog = None;
+            this.tools_drag = None;
             cx.notify();
         })
     }
@@ -364,6 +370,7 @@ impl AppShell {
                 if !open {
                     let _ = weak.update(cx, |this, cx| {
                         this.dialog = None;
+                        this.tools_drag = None;
                         cx.notify();
                     });
                 }
@@ -396,10 +403,11 @@ impl AppShell {
                 ),
             ));
 
+        let body = self.tools_body(cx, t);
         dialog::modal(
             cx,
             strings::TOOLS_TITLE,
-            self.tools_body(t),
+            body,
             footer,
             t,
             self.dialog_focus.clone(),
@@ -409,7 +417,7 @@ impl AppShell {
         .into_any_element()
     }
 
-    fn tools_body(&self, t: &theme::AppTokens) -> gpui::Stateful<gpui::Div> {
+    fn tools_body(&self, cx: &mut Context<Self>, t: &theme::AppTokens) -> AnyElement {
         let content = match &self.tools {
             // 原型：#toolRows 宽 max-content、最小撑满弹窗；列宽随该列最宽的内容增长。
             LoadState::Ready(report) => tool_columns(report, t),
@@ -417,36 +425,228 @@ impl AppShell {
             LoadState::Failed(message) => hint(message, t),
         };
 
-        let scrollbar = matches!(self.tools, LoadState::Ready(_)).then(|| {
-            Scrollbar::horizontal(&self.tools_scroll)
-                .id("tools-scrollbar")
-                .mode(ScrollbarMode::Always)
-                .styles(|s| {
-                    // 原型 .tool-scroll：轨道 8px / #14181c，滑块 8px 填满轨道 / #39434d，
-                    // 圆角 4px，hover #4d5966，无左右箭头。轨道圆角是组件上限（恒 0），
-                    // 由滑块圆角覆盖观感。inset 必须显式归零，否则滑块落到默认 4px 内缩被裁细。
-                    s.track(|track| track.bg(t.hover).width(px(8.)))
-                        .thumb(|thumb| {
-                            thumb
-                                .bg(Hsla::from(rgb(0x39434d)))
-                                .width(px(8.))
-                                .inset(px(0.))
-                                .radius(px(4.))
-                        })
-                        .thumb_hover(|thumb| thumb.bg(Hsla::from(rgb(0x4d5966))))
-                })
-        });
+        // 溢出判定：`max_offset` 是非负的「可滚动距离」（gpui-fast 语义），> 0 即内容宽于视口。
+        // 读取会注册响应式依赖，布局完成后自动触发二次渲染补出条带。
+        let overflow =
+            matches!(self.tools, LoadState::Ready(_)) && self.tools_scroll.max_offset().x > px(0.);
 
-        gpui::div()
+        let scroll = gpui::div()
             .id("tools-scroll")
-            .relative()
             .flex()
             .items_start()
-            .pb(px(12.))
             .overflow_x_scroll()
             .track_scroll(&self.tools_scroll)
-            .child(content)
-            .children(scrollbar)
+            .child(content);
+
+        let strip = overflow.then(|| self.tools_scrollbar(cx, t));
+
+        gpui::div()
+            .relative()
+            .flex()
+            .flex_col()
+            .when(overflow, |d| d.pb(SCROLL_STRIP_H + SCROLL_GAP))
+            .child(scroll)
+            .children(strip)
+            .into_any_element()
+    }
+
+    /// 自绘横向滚动条：`[◀][轨道+滑块][▶]`（箭头为 SVG 实心三角），
+    /// 绝对钉在滚动容器底部、不随内容滚动，
+    /// 1:1 对齐原型 `.hscroll`（CSS 自绘：条带 10px、箭头 10px、轨道 #14181c、滑块 4px 圆角）。
+    fn tools_scrollbar(&self, cx: &mut Context<Self>, t: &theme::AppTokens) -> AnyElement {
+        let weak = cx.entity().downgrade();
+        let (_track_left, _track_w, thumb_w, thumb_x) = self.scroll_track_geom();
+        let off_x = f32::from(self.tools_scroll.offset().x);
+        let scrollable = f32::from(self.tools_scroll.max_offset().x);
+        let at_start = off_x >= 0.0;
+        let at_end = off_x <= -scrollable;
+
+        let on_left = {
+            let weak = weak.clone();
+            move |_: &ClickEvent, _w: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    let cur = this.tools_scroll.offset();
+                    let nx = (f32::from(cur.x) + f32::from(SCROLL_STEP)).min(0.0);
+                    this.tools_scroll.set_offset(point(px(nx), cur.y));
+                    cx.notify();
+                });
+            }
+        };
+        let on_right = {
+            let weak = weak.clone();
+            move |_: &ClickEvent, _w: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    let cur = this.tools_scroll.offset();
+                    let nx = (f32::from(cur.x) - f32::from(SCROLL_STEP))
+                        .max(-f32::from(this.tools_scroll.max_offset().x));
+                    this.tools_scroll.set_offset(point(px(nx), cur.y));
+                    cx.notify();
+                });
+            }
+        };
+        let on_thumb_down = {
+            let weak = weak.clone();
+            move |e: &MouseDownEvent, _w: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    let (track_left, _tw, thumb_w, tx) = this.scroll_track_geom();
+                    let grab = (f32::from(e.position.x) - track_left - tx).clamp(0.0, thumb_w);
+                    this.tools_drag = Some(grab);
+                    cx.notify();
+                });
+            }
+        };
+        // 拖拽中的 move/up 走窗口级监听（对齐原型 thumb 的 setPointerCapture）：
+        // div 的 on_mouse_move/on_mouse_up 只在 is_hovered（即 10px 条带内）时分发——
+        // 拖出条带丢事件=卡顿，条带外松手 tools_drag 泄漏=hover 即拖。
+        // on_mouse_event 只能在 paint 阶段调用，借 0 尺寸 canvas 挂进去；
+        // 未拖拽时闭包内短路，代价可忽略。
+        let drag_listeners = gpui::canvas(
+            |_, _, _| (),
+            move |_, _, window, _cx| {
+                let weak_move = weak.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, _w, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let _ = weak_move.update(cx, |this, cx| {
+                        let Some(grab) = this.tools_drag else { return };
+                        let (track_left, track_w, thumb_w, _tx) = this.scroll_track_geom();
+                        let travel = (track_w - thumb_w).max(0.0);
+                        let new_x = (f32::from(e.position.x) - track_left - grab).clamp(0.0, travel);
+                        let progress = if travel > 0.0 { new_x / travel } else { 0.0 };
+                        let scrollable = f32::from(this.tools_scroll.max_offset().x);
+                        let nx = -(progress * scrollable);
+                        this.tools_scroll.set_offset(point(px(nx), px(0.)));
+                        cx.notify();
+                    });
+                });
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, _w, cx| {
+                    if phase != DispatchPhase::Capture || e.button != MouseButton::Left {
+                        return;
+                    }
+                    let _ = weak.update(cx, |this, cx| {
+                        if this.tools_drag.take().is_some() {
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+        );
+
+        let track = gpui::div()
+            .id("tools-track")
+            .flex_1()
+            .relative()
+            .h(SCROLL_STRIP_H)
+            .bg(t.hover)
+            .child(
+                gpui::div()
+                    .id("tools-thumb")
+                    .absolute()
+                    .top(SCROLL_THUMB_INSET)
+                    .bottom(SCROLL_THUMB_INSET)
+                    .left(px(thumb_x))
+                    .w(px(thumb_w))
+                    .rounded(px(4.))
+                    .bg(Hsla::from(rgb(0x39434d)))
+                    .hover(|s| s.bg(Hsla::from(rgb(0x4d5966))))
+                    .cursor(CursorStyle::PointingHand)
+                    .on_mouse_down(MouseButton::Left, on_thumb_down)
+                    .test_support(),
+            );
+
+        gpui::div()
+            .id("tools-scrollbar")
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(SCROLL_STRIP_H)
+            .flex()
+            .items_center()
+            .child(scroll_arrow(
+                "tools-scroll-left",
+                Icon::CaretLeft,
+                at_start,
+                on_left,
+                t,
+            ))
+            .child(track)
+            .child(scroll_arrow(
+                "tools-scroll-right",
+                Icon::CaretRight,
+                at_end,
+                on_right,
+                t,
+            ))
+            .child(drag_listeners)
+            .into_any_element()
+    }
+
+    /// 滚动条几何（窗口像素，f32）：(轨道左沿 x, 轨道宽, 滑块宽, 滑块相对轨道左沿偏移)。
+    fn scroll_track_geom(&self) -> (f32, f32, f32, f32) {
+        let b = self.tools_scroll.bounds();
+        let vw = f32::from(b.size.width);
+        let scrollable = f32::from(self.tools_scroll.max_offset().x);
+        let off_x = f32::from(self.tools_scroll.offset().x);
+        let content_w = vw + scrollable;
+        let arrow = f32::from(SCROLL_ARROW_W);
+        let track_w = (vw - arrow * 2.0).max(0.0);
+        let frac = if content_w > 0.0 {
+            (vw / content_w).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let thumb_w = (track_w * frac).max(24.0).min(track_w);
+        let travel = (track_w - thumb_w).max(0.0);
+        let progress = if scrollable > 0.0 {
+            (-off_x / scrollable).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (f32::from(b.origin.x) + arrow, track_w, thumb_w, progress * travel)
+    }
+}
+
+/// 自绘横向滚动条尺寸：1:1 对齐原型 `.hscroll` CSS 自绘实现——
+/// 条带 10px、端头箭头 10px 见方、轨道铺满条带、滑块上下各留 1px、箭头步进 40px。
+const SCROLL_STRIP_H: Pixels = px(10.);
+const SCROLL_ARROW_W: Pixels = px(10.);
+const SCROLL_THUMB_INSET: Pixels = px(1.);
+const SCROLL_STEP: Pixels = px(40.);
+/// 原型 `.tool-scroll` 的 padding-bottom：末行与条带之间的间隙。
+const SCROLL_GAP: Pixels = px(4.);
+
+/// 滚动条端头箭头按钮：禁用态置灰且不可点，可点态 hover 提亮。
+/// 箭头用 SVG 实心三角（`Icon::CaretLeft/Right`）而非 `◀` 字形——
+/// 字形墨迹随回退字体在 6~8px 下浮动，实测 6px 只有 2px 高。
+fn scroll_arrow(
+    id: &'static str,
+    icon: Icon,
+    disabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    t: &theme::AppTokens,
+) -> AnyElement {
+    let color = if disabled { t.text_dim } else { t.text_faint };
+    let base = gpui::div()
+        .id(id)
+        .flex_none()
+        .w(SCROLL_ARROW_W)
+        .h(SCROLL_STRIP_H)
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(t.panel)
+        // 图标盒 10px = 箭头格宽，三角墨迹约占盒内 5×5.6px，对齐原型实测墨迹。
+        .child(button::svg_icon(icon, 10., color));
+    if disabled {
+        base.test_support().into_any_element()
+    } else {
+        base.hover(|s| s.bg(t.hover))
+            .cursor(CursorStyle::PointingHand)
+            .on_click(on_click)
+            .test_support()
+            .into_any_element()
     }
 }
 

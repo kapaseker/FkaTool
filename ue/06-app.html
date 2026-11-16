@@ -203,11 +203,17 @@ table.tbl{width:100%;border-collapse:collapse;table-layout:fixed}
 .copy:hover{background:#191e23;color:#f2a93b}
 
 /* ---------- 工具可用性 ---------- */
-.tool-scroll{overflow-x:auto;overflow-y:hidden;padding-bottom:4px;scrollbar-width:thin;scrollbar-color:#39434d #14181c}
-.tool-scroll::-webkit-scrollbar{height:8px}
-.tool-scroll::-webkit-scrollbar-track{background:#14181c;border-radius:4px}
-.tool-scroll::-webkit-scrollbar-thumb{background:#39434d;border-radius:4px}
-.tool-scroll::-webkit-scrollbar-thumb:hover{background:#4d5966}
+/* 横向滚动条改为自绘 DOM 实现（隐藏原生条），尺寸/颜色/交互全部可见可改，与 Rust 实现参数一致：条带 10px、箭头 10px 见方、轨道铺满、滑块上下留 1px。 */
+.tool-scroll{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.tool-scroll::-webkit-scrollbar{display:none}
+.hscroll{display:none;height:10px;margin-top:4px;align-items:stretch}
+.hscroll.is-on{display:flex}
+.hscr-btn{flex:none;width:10px;background:none;border:0;padding:0;color:#6d7681;font-size:6px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.hscr-btn:hover:not(:disabled){background:#14181c}
+.hscr-btn:disabled{color:#5b646d;cursor:default}
+.hscr-track{flex:1;position:relative;background:#14181c}
+.hscr-thumb{position:absolute;top:1px;bottom:1px;left:0;min-width:24px;border-radius:4px;background:#39434d;cursor:pointer}
+.hscr-thumb:hover{background:#4d5966}
 #toolRows{display:flex;flex-direction:column;width:max-content;min-width:100%}
 #toolRows .kv span{overflow:visible;text-overflow:clip}
 #toolRows .tagcell{display:flex;align-items:center;width:80px;flex:none}
@@ -977,6 +983,11 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
           </div>
         </div>
       </div>
+      <div class="hscroll" id="toolHscr">
+        <button class="hscr-btn" id="toolHscrL" title="左移">◀</button>
+        <div class="hscr-track" id="toolHscrTrack"><div class="hscr-thumb" id="toolHscrThumb"></div></div>
+        <button class="hscr-btn" id="toolHscrR" title="右移">▶</button>
+      </div>
     </div>
     <div class="modal-foot">
       <button class="btn" id="homeCheck"><svg class="ic"><use href="#i-refresh"/></svg>刷新</button>
@@ -1573,6 +1584,44 @@ setInterval(rotateTool, 3200);
 $('#homeCheck').addEventListener('click', function(){
   toast('', '检测完成：adb ✓ · keytool ✓ · apksigner ✓ · git ✗');
 });
+
+/* ---------- 工具弹窗自绘横向滚动条：同步 / 箭头步进 / 滑块拖拽（与 Rust 实现一致） ---------- */
+(function(){
+  var box = document.querySelector('#dlg-env .tool-scroll');
+  var bar = $('#toolHscr'), track = $('#toolHscrTrack'), thumb = $('#toolHscrThumb');
+  var btnL = $('#toolHscrL'), btnR = $('#toolHscrR');
+  if (!box || !bar) return;
+  var STEP = 40, drag = null;
+  function sync(){
+    var scrollable = box.scrollWidth - box.clientWidth;
+    bar.classList.toggle('is-on', scrollable > 0);
+    if (scrollable <= 0) return;
+    var trackW = track.clientWidth;
+    thumb.style.width = Math.max(24, Math.min(trackW, trackW * box.clientWidth / box.scrollWidth)) + 'px';
+    var travel = Math.max(0, trackW - thumb.offsetWidth);
+    thumb.style.left = (box.scrollLeft / scrollable) * travel + 'px';
+    btnL.disabled = box.scrollLeft <= 0;
+    btnR.disabled = box.scrollLeft >= scrollable - 0.5;
+  }
+  box.addEventListener('scroll', sync);
+  btnL.addEventListener('click', function(){ box.scrollBy({left:-STEP}); });
+  btnR.addEventListener('click', function(){ box.scrollBy({left:STEP}); });
+  thumb.addEventListener('pointerdown', function(e){
+    e.preventDefault();
+    drag = {x:e.clientX, sl:box.scrollLeft, travel:Math.max(1, track.clientWidth - thumb.offsetWidth)};
+    thumb.setPointerCapture(e.pointerId);
+  });
+  thumb.addEventListener('pointermove', function(e){
+    if (!drag) return;
+    box.scrollLeft = drag.sl + (e.clientX - drag.x) / drag.travel * (box.scrollWidth - box.clientWidth);
+  });
+  thumb.addEventListener('pointerup', function(){ drag = null; });
+  // 弹窗隐藏时宽度为 0，打开后再同步一次。
+  new MutationObserver(function(){
+    if (!$('#dlg-env').classList.contains('is-hidden')) requestAnimationFrame(sync);
+  }).observe($('#dlg-env'), {attributeFilter:['class']});
+  sync();
+})();
 
 /* ---------- 初始化 ---------- */
 Object.keys(pageState).forEach(function(k){ if (k !== 'wifi') applyStates(k); });

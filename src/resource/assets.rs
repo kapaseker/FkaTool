@@ -15,6 +15,8 @@ impl AssetSource for Assets {
             "icon_alert.svg" => Some(image::ICON_ALERT),
             "icon_app.svg" => Some(image::ICON_APP),
             "icon_back.svg" => Some(image::ICON_BACK),
+            "icon_caret-left.svg" => Some(image::ICON_CARET_LEFT),
+            "icon_caret-right.svg" => Some(image::ICON_CARET_RIGHT),
             "icon_clear.svg" => Some(image::ICON_CLEAR),
             "icon_close.svg" => Some(image::ICON_CLOSE),
             "icon_copy.svg" => Some(image::ICON_COPY),

@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use gpui_kit::gpui::{Context, Task, Window};
+use gpui_kit::gpui::{Context, Task, Window, point, px};
 
 use crate::app::AppShell;
 
@@ -24,6 +24,8 @@ enum Step {
     Click(&'static str),
     /// 悬停到目标元素中心，触发 hover 态。
     Hover(&'static str),
+    /// 从目标元素中心按下，按 (dx, dy) 窗口像素拖拽后松开（8 步插值）。
+    DragBy(&'static str, f32, f32),
     /// 向当前焦点输入文本。
     Type(&'static str),
     /// ui-test 专用：绕过文件对话框，直接让 APK 页读取指定路径。
@@ -66,6 +68,7 @@ const SCENARIOS: &[&Scenario] = &[
     &APK_ERROR,
     &TOOLS,
     &TOOLS_HOVER,
+    &TOOLS_DRAG,
     &TOOLS_REFRESH,
     &STARTUP_HOVER,
     &REPO,
@@ -99,6 +102,23 @@ const TOOLS_HOVER: Scenario = Scenario {
         Step::Wait(300),
     ],
     hold: Duration::from_secs(9),
+};
+
+/// 滚动条拖拽回归：斜向拖出 10px 条带并在上方松开（验证按下才拖、拖出仍跟手、
+/// 条带外松手清状态），再纯 hover 右箭头（验证 hover 不再触发滚动）。
+/// 截图点：shot1 初始、shot2 拖后（内容应右移 150px）、shot3 hover 后（须与 shot2 一致）。
+const TOOLS_DRAG: Scenario = Scenario {
+    name: "tools-drag",
+    steps: &[
+        Step::Wait(900),
+        Step::OpenTools,
+        Step::Wait(1200),
+        Step::DragBy("tools-thumb", 150.0, -260.0),
+        Step::Wait(800),
+        Step::Hover("tools-scroll-right"),
+        Step::Wait(800),
+    ],
+    hold: Duration::from_secs(12),
 };
 
 /// 工具弹窗刷新流程：点「刷新」，验证弹窗不关且完成后弹 toast。
@@ -344,6 +364,26 @@ pub fn run(
                             log(&label);
                             window.hover(*id, cx);
                             // hover 态在下一帧才参与样式解析，补一帧才能落进截图。
+                            window.render_frame(cx);
+                        });
+                    }
+                    Step::DragBy(id, dx, dy) => {
+                        let label =
+                            format!("{}/{} drag {id} ({dx},{dy})", index + 1, scenario.steps.len());
+                        let _ = cx.update(|window, cx| {
+                            window.render_frame(cx);
+                            let Some(snap) = window.try_find(*id) else {
+                                log(&format!("{label}：元素未注册，跳过"));
+                                return;
+                            };
+                            let b = snap.bounds();
+                            let center = point(
+                                b.origin.x + b.size.width / 2.0,
+                                b.origin.y + b.size.height / 2.0,
+                            );
+                            let to = point(center.x + px(*dx), center.y + px(*dy));
+                            log(&label);
+                            window.drag(center, to, cx);
                             window.render_frame(cx);
                         });
                     }
