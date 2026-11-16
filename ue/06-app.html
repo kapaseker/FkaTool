@@ -256,6 +256,9 @@ table.tbl{width:100%;border-collapse:collapse;table-layout:fixed}
 .statusbar .tool-rot:hover{color:#cfd5da}
 .statusbar .tool-rot span{font-family:"Cascadia Mono","Consolas",monospace;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap;transition:opacity .18s ease}
 .statusbar .tool-rot span.is-out{opacity:0}
+.statusbar .sb-dev{display:flex;align-items:center;gap:6px;min-width:0;line-height:1;color:#8b949e;white-space:nowrap}
+.statusbar .sb-dev code{color:#5b646d;font-size:10px;line-height:1;overflow:hidden;text-overflow:ellipsis}
+.statusbar .sb-dev.is-off{color:#5b646d}
 
 /* ---------- 弹窗 / 遮罩 ---------- */
 .overlay{position:fixed;inset:0;z-index:150;display:flex;align-items:center;justify-content:center}
@@ -359,11 +362,11 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
     </div>
     <div class="dev-list" id="devList">
       <div id="devListRows">
-        <button class="device is-selected">
+        <button class="device is-selected" data-serial="460PA0AAT12345678" data-installed="1">
           <div class="device-row"><i class="dot ok"></i><strong>Pixel 8 Pro</strong><span class="tag">在线</span></div>
           <div class="device-sub">460PA0AAT12345678 · Android 15</div>
         </button>
-        <button class="device">
+        <button class="device" data-serial="a1b2c3d4e5f6" data-installed="0">
           <div class="device-row"><i class="dot ok"></i><strong>Xiaomi 14</strong><span class="tag">在线</span></div>
           <div class="device-sub">a1b2c3d4e5f6 · Android 14</div>
         </button>
@@ -739,11 +742,62 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
           <div class="sig-row"><span class="sig-key">SHA1</span><code>3A:7F:1C:92:0D:5B:E4:6A:88:21:9F:3C:74:D0:11:8E:52:6B:01:AC</code><button class="copy" title="复制"><svg class="ic"><use href="#i-copy"/></svg></button></div>
           <div class="sig-row"><span class="sig-key">SHA256</span><code>91:C4:0E:7A:38:5D:B2:66:F0:1A:9C:4E:73:28:5B:AF:0D:62:E1:94:3C:77:8A:50:1F:6D:B3:09:EE:24:7C:58</code><button class="copy" title="复制"><svg class="ic"><use href="#i-copy"/></svg></button></div>
         </section>
+        <section class="panel" data-state="normal">
+          <div class="panel-head"><h2>组件与入口</h2><em>com.example.demo · targetSdk 35</em></div>
+          <div class="table-wrap short">
+            <table class="tbl" id="apkCompTbl">
+              <colgroup><col><col style="width:96px"><col style="width:72px"></colgroup>
+              <thead><tr><th>组件</th><th>类型</th><th>导出</th></tr></thead>
+              <tbody>
+                <tr><td class="val">com.example.demo.ui.MainActivity<span class="tag" style="background:#2b2310;color:#f2a93b;margin-left:6px;vertical-align:middle">入口</span></td><td><span class="tag" style="background:#171c21;color:#8b949e">Activity</span></td><td class="val">是</td></tr>
+                <tr><td class="val">com.example.demo.ui.SettingsActivity</td><td><span class="tag" style="background:#171c21;color:#8b949e">Activity</span></td><td class="val">是</td></tr>
+                <tr><td class="val">com.example.demo.ui.DebugActivity</td><td><span class="tag" style="background:#171c21;color:#8b949e">Activity</span></td><td class="val" style="color:#5b646d">否</td></tr>
+                <tr><td class="val">com.example.demo.sync.SyncService</td><td><span class="tag" style="background:#171c21;color:#8b949e">Service</span></td><td class="val" style="color:#5b646d">否</td></tr>
+                <tr><td class="val">com.example.demo.boot.BootReceiver</td><td><span class="tag" style="background:#171c21;color:#8b949e">Receiver</span></td><td class="val">是</td></tr>
+                <tr><td class="val">com.example.demo.data.FileProvider</td><td><span class="tag" style="background:#171c21;color:#8b949e">Provider</span></td><td class="val" style="color:#5b646d">否</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section class="panel" data-state="normal">
+          <div class="panel-head"><h2>声明权限</h2><em id="apkPermMeta">9 项</em></div>
+          <div class="table-wrap short">
+            <table class="tbl" id="apkPermTbl">
+              <colgroup><col><col id="apkPermCol" style="width:120px"></colgroup>
+              <thead><tr><th>权限</th><th id="apkPermTh">授予状态</th></tr></thead>
+              <tbody>
+                <tr><td class="val">android.permission.INTERNET</td><td><span class="tag" style="background:#12312a;color:#5fe0b0">已授予</span></td></tr>
+                <tr><td class="val">android.permission.ACCESS_NETWORK_STATE</td><td><span class="tag" style="background:#12312a;color:#5fe0b0">已授予</span></td></tr>
+                <tr><td class="val">android.permission.CAMERA</td><td><span class="tag" style="background:#12312a;color:#5fe0b0">已授予</span></td></tr>
+                <tr><td class="val">android.permission.ACCESS_FINE_LOCATION</td><td><span class="tag" style="background:#12312a;color:#5fe0b0">已授予</span></td></tr>
+                <tr><td class="val">android.permission.FOREGROUND_SERVICE</td><td><span class="tag" style="background:#12312a;color:#5fe0b0">已授予</span></td></tr>
+                <tr><td class="val">android.permission.RECORD_AUDIO</td><td><span class="tag" style="background:#171c21;color:#5b646d">未授予</span></td></tr>
+                <tr><td class="val">android.permission.POST_NOTIFICATIONS</td><td><span class="tag" style="background:#171c21;color:#5b646d">未授予</span></td></tr>
+                <tr><td class="val">android.permission.READ_MEDIA_IMAGES</td><td><span class="tag" style="background:#171c21;color:#5b646d">未授予</span></td></tr>
+                <tr><td class="val">com.example.demo.permission.SYNC</td><td><span class="tag" style="background:#171c21;color:#5b646d">未授予</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
         <section class="panel" data-state="loading">
           <div class="panel-head"><h2>APK 签名信息</h2><em>apksigner</em></div>
           <div class="panel-body">
             <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:#8b949e"><span class="spin"></span>正在读取签名...</div>
             <div class="sk" style="width:62%"></div><div class="sk"></div><div class="sk" style="width:84%"></div>
+          </div>
+        </section>
+        <section class="panel" data-state="loading">
+          <div class="panel-head"><h2>组件与入口</h2><em>AndroidManifest.xml</em></div>
+          <div class="panel-body">
+            <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:#8b949e"><span class="spin"></span>正在解析 AndroidManifest...</div>
+            <div class="sk" style="width:66%"></div><div class="sk"></div><div class="sk" style="width:52%"></div>
+          </div>
+        </section>
+        <section class="panel" data-state="loading">
+          <div class="panel-head"><h2>声明权限</h2><em>pm list permissions</em></div>
+          <div class="panel-body">
+            <div style="display:flex;align-items:center;gap:8px;font-size:11px;color:#8b949e"><span class="spin"></span>正在核对权限授予状态...</div>
+            <div class="sk" style="width:70%"></div><div class="sk" style="width:88%"></div><div class="sk" style="width:58%"></div>
           </div>
         </section>
         <section class="panel" data-state="error">
@@ -905,6 +959,9 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
   <button class="tool-rot" data-open-dlg="dlg-env" title="工具可用性 · 点击查看全部">
     <i class="dot ok" id="toolDot"></i><span id="toolRot">adb 1.0.41</span>
   </button>
+  <span class="sb-dev is-off" id="sbDevice" title="当前设备 · 由设备页选中项决定">
+    <i class="dot off" id="sbDevDot"></i><code class="mono" id="sbDevSerial">未连接设备</code>
+  </span>
   <div class="right"><span>FkaTool 0.1.0</span></div>
 </footer>
 
@@ -1222,6 +1279,7 @@ function setSeg(name, val){
   var seg = $('.seg[data-seg="' + name + '"]');
   if (seg) $$('.seg-btn', seg).forEach(function(b){ b.classList.toggle('is-active', b.dataset.state === val); });
   applyStates(name);
+  if (name === 'device') syncDeviceSelection();
 }
 $$('.seg').forEach(function(seg){
   $$('.seg-btn', seg).forEach(function(btn){
@@ -1364,7 +1422,47 @@ function devReloadPulse(){
   setTimeout(function(){
     $('#devListLoading').classList.add('is-hidden');
     $('#devListRows').classList.remove('is-hidden');
+    syncDeviceSelection();
   }, 1000);
+}
+/* ---------- 当前设备：唯一来源是设备页选中行；丢失/断联即无选择，不自动切换 ---------- */
+var currentDevice = null;
+function selectedDeviceRow(){ return $('#devListRows .device.is-selected'); }
+function applyDeviceSelection(dev){
+  currentDevice = dev ? {
+    serial: dev.dataset.serial || '',
+    installed: dev.dataset.installed !== '0'
+  } : null;
+  $('#sbDevice').classList.toggle('is-off', !currentDevice);
+  $('#sbDevDot').className = currentDevice ? 'dot ok' : 'dot off';
+  $('#sbDevSerial').textContent = currentDevice ? currentDevice.serial : '未连接设备';
+  renderApkPermState();
+}
+function syncDeviceSelection(){
+  var row = selectedDeviceRow();
+  var usable = !$('#devListRows').classList.contains('is-hidden');
+  if (!usable || !row || row.disabled) {
+    $$('#devListRows .device').forEach(function(x){ x.classList.remove('is-selected'); });
+    $('#devWork').classList.add('is-hidden');
+    $('#devNoSel').classList.remove('is-hidden');
+    applyDeviceSelection(null);
+    return;
+  }
+  applyDeviceSelection(row);
+}
+/* 声明权限的授予状态随当前设备变化：无设备不展示；未安装仅提示；已安装才出状态 */
+function renderApkPermState(){
+  var meta = $('#apkPermMeta'), th = $('#apkPermTh'), col = $('#apkPermCol');
+  if (!meta || !th) return;
+  var state = !currentDevice ? 'none' : (currentDevice.installed ? 'granted' : 'absent');
+  var show = state === 'granted';
+  th.classList.toggle('is-hidden', !show);
+  col.style.width = show ? '120px' : '0';
+  $$('#apkPermTbl tbody tr').forEach(function(tr){
+    tr.lastElementChild.classList.toggle('is-hidden', !show);
+  });
+  meta.style.color = state === 'absent' ? '#f5c451' : '';
+  meta.textContent = state === 'none' ? '9 项' : state === 'absent' ? '未在该设备安装' : '已授予 5 / 9';
 }
 ['devReload', 'devReload2', 'devReload3'].forEach(function(id){ $('#' + id).addEventListener('click', devReloadPulse); });
 document.addEventListener('click', function(e){
@@ -1376,6 +1474,7 @@ document.addEventListener('click', function(e){
     $$('.device').forEach(function(x){ x.classList.toggle('is-selected', sel && x === dev); });
     $('#devWork').classList.toggle('is-hidden', !sel);
     $('#devNoSel').classList.toggle('is-hidden', sel);
+    applyDeviceSelection(sel ? dev : null);
   }
   var cp = e.target.closest('.copy');
   if (cp) {
@@ -1626,6 +1725,7 @@ $('#homeCheck').addEventListener('click', function(){
 /* ---------- 初始化 ---------- */
 Object.keys(pageState).forEach(function(k){ if (k !== 'wifi') applyStates(k); });
 applyStates('wifi');
+syncDeviceSelection();
 showPage('device');
 </script>
 </body>

@@ -1,9 +1,10 @@
 use std::time::Duration;
 
+use gpui_kit::TestSupportExt;
 use gpui_kit::base::Button;
 use gpui_kit::gpui::{
     self, Animation, AnimationExt, App, ClickEvent, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, Window, ease_in_out, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, ease_in_out, px,
 };
 
 use super::metrics::STATUS_H;
@@ -25,12 +26,13 @@ pub enum RotPhase {
     FadingIn,
 }
 
-/// 24px 状态栏：左侧轮播各工具状态（点击打开工具可用性），右侧版本。
+/// 24px 状态栏：左侧轮播各工具状态（点击打开工具可用性）、当前设备、右侧版本。
 pub fn status_bar(
     t: &AppTokens,
     badges: &[ToolBadge],
     index: usize,
     phase: RotPhase,
+    device: Option<&str>,
     on_tools_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Div {
     let cycle = if badges.is_empty() {
@@ -71,6 +73,34 @@ pub fn status_bar(
         }
     };
 
+    // 当前设备：圆点 + 序列号，行高与工具轮播一致（10px）。
+    let device_text = SharedString::from(device.unwrap_or(strings::NO_DEVICE_CONNECTED));
+    let device_dot = if device.is_some() {
+        t.success
+    } else {
+        t.text_dim
+    };
+    let device_item = gpui::div()
+        .id("status-device")
+        .aria_label(device_text.clone())
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(gpui::div().size(px(6.)).rounded_full().bg(device_dot))
+        .child(
+            gpui::div()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_size(px(10.))
+                .line_height(px(10.))
+                .font_family(t.mono.clone())
+                .text_color(t.text_dim)
+                .whitespace_nowrap()
+                .child(device_text),
+        )
+        .test_support();
+
     gpui::div()
         .flex()
         .items_center()
@@ -82,20 +112,29 @@ pub fn status_bar(
         .border_t_1()
         .border_color(t.border)
         .child(
-            Button::new("status-tools")
+            // 左侧一组：工具轮播 + 当前设备（原型 gap 18px）。
+            gpui::div()
                 .flex()
                 .items_center()
-                // gpui_base 的 Button 默认居中，原型是贴左开始排布。
-                .justify_start()
-                .gap(px(6.))
-                .h_full()
-                .min_w(px(132.))
-                .cursor_pointer()
-                .text_color(t.text_dim)
-                .hover(|s| s.text_color(t.text_secondary))
-                .on_click(on_tools_click)
-                .child(gpui::div().size(px(6.)).rounded_full().bg(dot))
-                .child(label),
+                .gap(px(18.))
+                .min_w(px(0.))
+                .child(
+                    Button::new("status-tools")
+                        .flex()
+                        .items_center()
+                        // gpui_base 的 Button 默认居中，原型是贴左开始排布。
+                        .justify_start()
+                        .gap(px(6.))
+                        .h_full()
+                        .min_w(px(132.))
+                        .cursor_pointer()
+                        .text_color(t.text_dim)
+                        .hover(|s| s.text_color(t.text_secondary))
+                        .on_click(on_tools_click)
+                        .child(gpui::div().size(px(6.)).rounded_full().bg(dot))
+                        .child(label),
+                )
+                .child(device_item),
         )
         .child(
             gpui::div()
@@ -108,4 +147,45 @@ pub fn status_bar(
                     env!("CARGO_PKG_VERSION")
                 ))),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RotPhase, status_bar};
+    use crate::ui::theme;
+    use gpui_kit::gpui::{Context, IntoElement, Render, Window};
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt;
+
+    struct Fixture {
+        device: Option<&'static str>,
+    }
+
+    impl Render for Fixture {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = theme::app(cx);
+            status_bar(&t, &[], 0, RotPhase::Idle, self.device, |_, _, _| {})
+        }
+    }
+
+    #[gpui_kit::test]
+    fn status_bar_shows_current_device_serial(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (_view, cx) =
+            cx.add_window_view(|_, _| Fixture { device: Some("emulator-5554") });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("status-device").label(), Some("emulator-5554"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn status_bar_shows_placeholder_without_device(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (_view, cx) = cx.add_window_view(|_, _| Fixture { device: None });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("status-device").label(), Some("未连接设备"));
+        });
+    }
 }

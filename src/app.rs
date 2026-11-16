@@ -223,6 +223,20 @@ impl AppShell {
             _db: db,
         };
         this.device_page.update(cx, |page, cx| page.on_activate(cx));
+        // 设备页的选中行是全局唯一「当前设备」：变化时同步给 APK 页。
+        let initial_device = this
+            .device_page
+            .read(cx)
+            .selected_serial()
+            .map(str::to_string);
+        this.apk_page
+            .update(cx, |page, cx| page.set_device(initial_device, cx));
+        cx.observe(&this.device_page, |this, page, cx| {
+            let serial = page.read(cx).selected_serial().map(str::to_string);
+            this.apk_page.update(cx, |page, cx| page.set_device(serial, cx));
+            cx.notify();
+        })
+        .detach();
         this.refresh_tools(false, cx);
         // 轮播按原型的 3.2s 周期：先 180ms 淡出，换项后再留 3.02s 淡入态。
         this._rot_task = Some(cx.spawn(async move |this, cx| {
@@ -284,6 +298,12 @@ impl AppShell {
     pub fn open_apk_path(&mut self, path: String, cx: &mut Context<Self>) {
         self.apk_page
             .update(cx, |page, cx| page.open_path(path, cx));
+    }
+
+    /// ui-test 专用：往 APK 页注入清单与授予状态展示数据。
+    #[cfg(feature = "ui-test")]
+    pub fn open_apk_fixture(&mut self, cx: &mut Context<Self>) {
+        self.apk_page.update(cx, |page, cx| page.load_fixture(cx));
     }
 
     /// ui-test 专用：直接打开工具可用性弹窗（不经过焦点宿主）。
@@ -789,6 +809,12 @@ impl gpui::Render for AppShell {
             _ => Vec::new(),
         };
 
+        let device = self
+            .device_page
+            .read(cx)
+            .selected_serial()
+            .map(str::to_string);
+
         let tools_dialog = self
             .dialog
             .is_some()
@@ -820,6 +846,7 @@ impl gpui::Render for AppShell {
                 &badges,
                 self.rot_index,
                 self.rot_phase,
+                device.as_deref(),
                 cx.listener(|this, _, window, cx| this.open_tools_dialog(window, cx)),
             ))
             .children(tools_dialog)

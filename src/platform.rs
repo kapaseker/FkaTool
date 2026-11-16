@@ -377,6 +377,339 @@ fn parse_sha1_sha256(text: &str) -> Option<(String, String)> {
     }
 }
 
+// ---- APK 清单 ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ComponentKind {
+    Activity,
+    Service,
+    Receiver,
+    Provider,
+}
+
+impl ComponentKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Activity => "Activity",
+            Self::Service => "Service",
+            Self::Receiver => "Receiver",
+            Self::Provider => "Provider",
+        }
+    }
+
+    fn from_tag(tag: &str) -> Option<Self> {
+        match tag {
+            "activity" => Some(Self::Activity),
+            "service" => Some(Self::Service),
+            "receiver" => Some(Self::Receiver),
+            "provider" => Some(Self::Provider),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApkComponent {
+    pub kind: ComponentKind,
+    pub name: String,
+    pub exported: bool,
+    /// intent-filter 同时包含 MAIN 与 LAUNCHER。
+    pub entry: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ApkManifest {
+    pub package: String,
+    pub application: Option<String>,
+    pub components: Vec<ApkComponent>,
+    pub permissions: Vec<String>,
+}
+
+/// 用 aapt2 解析 APK 内的 AndroidManifest.xml。
+pub fn read_apk_manifest(apk_path: &Path) -> Result<ApkManifest> {
+    let aapt2 = aapt2_path()?;
+    let output = new_command(aapt2.to_string_lossy().as_ref())
+        .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
+        .arg(apk_path)
+        .output()
+        .context(strings::ERR_RUN_AAPT2_FAILED)?;
+    if !output.status.success() {
+        let message = strings::ERR_AAPT2_NON_ZERO
+            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(message);
+    }
+    parse_manifest_xmltree(&String::from_utf8_lossy(&output.stdout))
+        .ok_or_else(|| anyhow!(strings::ERR_MANIFEST_UNPARSABLE))
+}
+
+/// 优先用 PATH 上的 aapt2；缺失时回退到 apksigner 同目录（build-tools）。
+fn aapt2_path() -> Result<PathBuf> {
+    if let Some(path) = find_tool_path("aapt2") {
+        return Ok(path);
+    }
+    if let Some(apksigner) = find_tool_path("apksigner")
+        && let Some(dir) = apksigner.parent()
+    {
+        for name in ["aapt2.exe", "aapt2"] {
+            let candidate = dir.join(name);
+            if candidate.exists() {
+                return Ok(candidate);
+            }
+        }
+    }
+    bail!(strings::ERR_AAPT2_NOT_FOUND)
+}
+
+fn find_tool_path(tool: &str) -> Option<PathBuf> {
+    let output = new_command("cmd")
+        .args(["/c", "where", tool])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(PathBuf::from)
+}
+
+struct XmlElem {
+    tag: String,
+    depth: usize,
+    parent: Option<usize>,
+    attrs: Vec<(String, String)>,
+}
+
+impl XmlElem {
+    fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// 解析 `aapt2 dump xmltree` 的缩进文本；无法识别出 manifest/package 时返回 None。
+fn parse_manifest_xmltree(text: &str) -> Option<ApkManifest> {
+    let elems = parse_xmltree(text);
+    let manifest = elems.iter().position(|elem| elem.tag == "manifest")?;
+    let package = elems[manifest].attr("package")?.to_string();
+    if package.is_empty() {
+        return None;
+    }
+
+    let application_index = elems
+        .iter()
+        .position(|elem| elem.parent == Some(manifest) && elem.tag == "application");
+    let application = application_index
+        .and_then(|index| elems[index].attr("name"))
+        .map(|name| resolve_class(name, &package));
+
+    let permissions = elems
+        .iter()
+        .filter(|elem| {
+            elem.parent == Some(manifest)
+                && matches!(elem.tag.as_str(), "uses-permission" | "uses-permission-sdk-23")
+        })
+        .filter_map(|elem| elem.attr("name").map(str::to_string))
+        .collect();
+
+    // 组件声明在 <application> 里；极端情况下也兼容直接挂在 manifest 下。
+    let component_parent = application_index.unwrap_or(manifest);
+    let mut components: Vec<ApkComponent> = elems
+        .iter()
+        .enumerate()
+        .filter(|(_, elem)| elem.parent == Some(component_parent))
+        .filter_map(|(index, elem)| {
+            let kind = ComponentKind::from_tag(&elem.tag)?;
+            let name = elem.attr("name")?;
+            Some(ApkComponent {
+                kind,
+                name: resolve_class(name, &package),
+                exported: elem.attr("exported").is_some_and(is_true),
+                entry: is_launcher_component(&elems, index),
+            })
+        })
+        .collect();
+    // 稳定排序：同类组件保持 manifest 声明顺序。
+    components.sort_by_key(|component| component.kind);
+
+    Some(ApkManifest {
+        package,
+        application,
+        components,
+        permissions,
+    })
+}
+
+/// 按缩进还原元素父子关系；只识别 `E:`（元素）与 `A:`（属性）行。
+fn parse_xmltree(text: &str) -> Vec<XmlElem> {
+    let mut elems: Vec<XmlElem> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut last = None;
+
+    for line in text.lines() {
+        let indent = line.len() - line.trim_start().len();
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("E: ") {
+            let tag = rest.split_whitespace().next().unwrap_or_default();
+            while stack
+                .last()
+                .is_some_and(|index| elems[*index].depth >= indent)
+            {
+                stack.pop();
+            }
+            elems.push(XmlElem {
+                tag: tag.to_string(),
+                depth: indent,
+                parent: stack.last().copied(),
+                attrs: Vec::new(),
+            });
+            last = Some(elems.len() - 1);
+            stack.push(elems.len() - 1);
+        } else if let Some(rest) = trimmed.strip_prefix("A: ")
+            && let Some(index) = last
+            && let Some(attr) = parse_xmltree_attr(rest)
+        {
+            elems[index].attrs.push(attr);
+        }
+    }
+
+    elems
+}
+
+/// `http://…/android:name(0x01010003)="x" (Raw: "x")` → (`android:name`, `x`)。
+fn parse_xmltree_attr(text: &str) -> Option<(String, String)> {
+    let (key, value) = text.split_once('=')?;
+    let key = key.rsplit('/').next().unwrap_or(key);
+    let key = key.split('(').next().unwrap_or(key);
+    let key = key.rsplit(':').next().unwrap_or(key).to_string();
+    let value = match value.find("(Raw: \"") {
+        Some(start) => value[start + 7..].split('"').next()?.to_string(),
+        None => value
+            .split_once(" (Raw:")
+            .map(|(value, _)| value)
+            .unwrap_or(value)
+            .trim()
+            .trim_matches('"')
+            .to_string(),
+    };
+    Some((key, value))
+}
+
+fn is_true(value: &str) -> bool {
+    value == "true" || value.ends_with("0xffffffff")
+}
+
+fn resolve_class(name: &str, package: &str) -> String {
+    match name.strip_prefix('.') {
+        Some(rest) => format!("{package}.{rest}"),
+        None => name.to_string(),
+    }
+}
+
+fn is_launcher_component(elems: &[XmlElem], component: usize) -> bool {
+    elems
+        .iter()
+        .enumerate()
+        .filter(|(_, elem)| elem.parent == Some(component) && elem.tag == "intent-filter")
+        .any(|(filter, _)| {
+            let mut main = false;
+            let mut launcher = false;
+            for (index, elem) in elems.iter().enumerate() {
+                if !is_descendant(elems, index, filter) {
+                    continue;
+                }
+                match (elem.tag.as_str(), elem.attr("name")) {
+                    ("action", Some("android.intent.action.MAIN")) => main = true,
+                    ("category", Some("android.intent.category.LAUNCHER")) => launcher = true,
+                    _ => {}
+                }
+            }
+            main && launcher
+        })
+}
+
+fn is_descendant(elems: &[XmlElem], child: usize, ancestor: usize) -> bool {
+    let mut current = child;
+    while let Some(parent) = elems[current].parent {
+        if parent == ancestor {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
+// ---- 设备侧权限授予状态 ----
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackagePermissionStatus {
+    NotInstalled,
+    Installed(std::collections::HashMap<String, bool>),
+}
+
+/// 查询当前设备上该包的权限授予状态。
+pub fn fetch_package_permissions(serial: &str, package: &str) -> Result<PackagePermissionStatus> {
+    let output = new_command("adb")
+        .args(["-s", serial, "shell", "dumpsys", "package", package])
+        .output()
+        .context(strings::ERR_RUN_DUMPSYS_FAILED)?;
+    if !output.status.success() {
+        let message = strings::ERR_DUMPSYS_NON_ZERO
+            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(message);
+    }
+    Ok(parse_package_permissions(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
+}
+
+/// 解析 `install permissions:` 与 `runtime permissions:` 两段。
+/// 已知取舍：不查 appops，两段都没出现的权限按未授予处理；多用户时取首次出现的值。
+fn parse_package_permissions(text: &str) -> PackagePermissionStatus {
+    if !text.lines().any(|line| line.contains("Package [")) {
+        return PackagePermissionStatus::NotInstalled;
+    }
+
+    let mut install = std::collections::HashMap::new();
+    let mut runtime = std::collections::HashMap::new();
+    // None = 不在权限段内；Some(false) = install permissions；Some(true) = runtime permissions。
+    let mut section: Option<bool> = None;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("install permissions:") {
+            section = Some(false);
+            continue;
+        }
+        if trimmed.starts_with("runtime permissions:") {
+            section = Some(true);
+            continue;
+        }
+        let Some(is_runtime) = section else {
+            continue;
+        };
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !line.starts_with(' ') {
+            section = None;
+            continue;
+        }
+        if let Some((permission, rest)) = trimmed.split_once(": granted=") {
+            let target = if is_runtime { &mut runtime } else { &mut install };
+            target
+                .entry(permission.to_string())
+                .or_insert_with(|| rest.starts_with("true"));
+        }
+    }
+    // runtime 段是实际授予状态，覆盖 install 段的默认值。
+    install.extend(runtime);
+    PackagePermissionStatus::Installed(install)
+}
+
 fn sanitize_device_dir_name(serial: &str) -> String {
     serial
         .chars()
@@ -999,7 +1332,109 @@ fn is_tracked_symlink_path(project_dir: &Path, relative_path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_repo_manifest;
+    use super::{
+        ComponentKind, PackagePermissionStatus, parse_manifest_xmltree, parse_package_permissions,
+        parse_repo_manifest,
+    };
+
+    const XMLTREE: &str = r#"N: android=http://schemas.android.com/apk/res/android (line=2)
+  E: manifest (line=2)
+    A: http://schemas.android.com/apk/res/android:versionCode(0x0101021b)=1
+    A: package="com.example.demo"
+    E: uses-permission (line=4)
+      A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.INTERNET" (Raw: "android.permission.INTERNET")
+    E: uses-permission (line=5)
+      A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.CAMERA" (Raw: "android.permission.CAMERA")
+    E: application (line=7)
+      A: http://schemas.android.com/apk/res/android:label(0x01010001)="Demo" (Raw: "Demo")
+      E: service (line=9)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.example.demo.SyncService" (Raw: "com.example.demo.SyncService")
+      E: activity (line=11)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)=".MainActivity" (Raw: ".MainActivity")
+        A: http://schemas.android.com/apk/res/android:exported(0x01010010)=(type 0x12)0xffffffff
+        E: intent-filter (line=12)
+          E: action (line=13)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")
+          E: category (line=14)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.category.LAUNCHER" (Raw: "android.intent.category.LAUNCHER")
+      E: receiver (line=16)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)=".BootReceiver" (Raw: ".BootReceiver")
+        A: http://schemas.android.com/apk/res/android:exported(0x01010010)=(type 0x12)0x0
+      E: provider (line=18)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)=".DataProvider" (Raw: ".DataProvider")
+        A: http://schemas.android.com/apk/res/android:exported(0x01010010)=(type 0x12)0xffffffff
+"#;
+
+    #[test]
+    fn manifest_parses_components_and_permissions() {
+        let manifest = parse_manifest_xmltree(XMLTREE).unwrap();
+
+        assert_eq!(manifest.package, "com.example.demo");
+        assert_eq!(
+            manifest.permissions,
+            vec!["android.permission.INTERNET", "android.permission.CAMERA"]
+        );
+        let summary: Vec<_> = manifest
+            .components
+            .iter()
+            .map(|component| {
+                (
+                    component.kind,
+                    component.name.as_str(),
+                    component.exported,
+                    component.entry,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (ComponentKind::Activity, "com.example.demo.MainActivity", true, true),
+                (
+                    ComponentKind::Service,
+                    "com.example.demo.SyncService",
+                    false,
+                    false
+                ),
+                (ComponentKind::Receiver, "com.example.demo.BootReceiver", false, false),
+                (ComponentKind::Provider, "com.example.demo.DataProvider", true, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn manifest_without_manifest_element_is_unparsable() {
+        assert!(parse_manifest_xmltree("E: resources (line=1)\n").is_none());
+    }
+
+    const DUMPSYS: &str = r#"Packages:
+  Package [com.example.demo] (abc123):
+    userId=10123
+    install permissions:
+      android.permission.INTERNET: granted=true, flags=[ INSTALLED ]
+      android.permission.CAMERA: granted=false, flags=[ RESTRICTED ]
+    User 0: 
+      runtime permissions:
+        android.permission.CAMERA: granted=true, flags=[ USER_SET ]
+"#;
+
+    #[test]
+    fn dumpsys_grant_state_prefers_runtime_section() {
+        let status = parse_package_permissions(DUMPSYS);
+        let PackagePermissionStatus::Installed(granted) = status else {
+            panic!("expected installed");
+        };
+        assert_eq!(granted.get("android.permission.INTERNET"), Some(&true));
+        assert_eq!(granted.get("android.permission.CAMERA"), Some(&true));
+    }
+
+    #[test]
+    fn dumpsys_without_package_section_is_not_installed() {
+        assert_eq!(
+            parse_package_permissions("Unable to find package: com.missing\n"),
+            PackagePermissionStatus::NotInstalled
+        );
+    }
 
     #[test]
     fn manifest_parse_error_reports_line_number() {

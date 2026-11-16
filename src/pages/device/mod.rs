@@ -162,12 +162,19 @@ impl DevicePage {
         cx.notify();
     }
 
+    /// 当前选中的设备序列号；未选择时为 None。
+    pub fn selected_serial(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
     fn select_device(&mut self, serial: String, cx: &mut Context<Self>) {
-        if self.selected.as_deref() == Some(serial.as_str()) {
-            return;
-        }
         self.stop_polling(cx);
-        self.selected = Some(serial);
+        // 再次点击已选中的设备 = 取消选择。
+        self.selected = if self.selected.as_deref() == Some(serial.as_str()) {
+            None
+        } else {
+            Some(serial)
+        };
         self.activate_tab(cx);
         cx.notify();
     }
@@ -198,27 +205,14 @@ impl DevicePage {
         match result {
             Ok(devices) => {
                 self.devices = LoadState::Ready(devices);
+                // 已选设备掉线 / 被拔掉时清空，不自动补选其它设备。
                 let keep = self
                     .selected
                     .as_deref()
-                    .and_then(|serial| self.online_device(serial))
-                    .is_some();
-                if !keep {
+                    .is_some_and(|serial| self.online_device(serial).is_some());
+                if !keep && self.selected.is_some() {
                     self.stop_polling(cx);
                     self.selected = None;
-                    let first = self
-                        .devices
-                        .ready()
-                        .and_then(|devices| {
-                            devices
-                                .iter()
-                                .find(|device| device.state == DeviceState::Online)
-                        })
-                        .map(|device| device.serial.clone());
-                    if let Some(serial) = first {
-                        self.selected = Some(serial);
-                        self.activate_tab(cx);
-                    }
                 }
             }
             Err(error) => {
@@ -840,5 +834,56 @@ impl Render for DevicePage {
                     .child(right),
             )
             .children(self.wifi_dialog(&t, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DevicePage;
+    use crate::db::Db;
+    use crate::platform::{DeviceInfo, DeviceState};
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt;
+    use std::sync::Arc;
+
+    fn device(serial: &str) -> DeviceInfo {
+        DeviceInfo {
+            serial: serial.into(),
+            state: DeviceState::Online,
+            model: None,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn selection_is_manual_toggles_and_clears_when_device_is_gone(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let db = Arc::new(Db::in_memory().unwrap());
+        let (page, cx) = cx.add_window_view(|window, cx| DevicePage::new(db, window, cx));
+
+        // 刷新后保持无选择，即使有在线设备。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
+            });
+        });
+        cx.update(|window, cx| window.render_frame(cx));
+        cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), None));
+
+        // 点击选中，再次点击取消。
+        cx.update(|window, cx| window.click("device-emulator-5554", cx));
+        cx.update(|_, cx| {
+            assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554"))
+        });
+        cx.update(|window, cx| window.click("device-emulator-5554", cx));
+        cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), None));
+
+        // 选中后设备从列表消失 → 清空，不自动切到其它设备。
+        cx.update(|window, cx| window.click("device-emulator-5554", cx));
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("emulator-5556")]), cx);
+            });
+        });
+        cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), None));
     }
 }

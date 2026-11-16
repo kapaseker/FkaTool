@@ -1,3 +1,4 @@
+use gpui_kit::TestSupportExt;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement,
     ParentElement, StatefulInteractiveElement, Styled, Window, px,
@@ -24,7 +25,8 @@ pub fn row(
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(content);
+        .child(content)
+        .test_support();
 
     el = if selected {
         el.bg(t.selected).child(

@@ -31,7 +31,16 @@ impl Db {
     /// 出参：
     /// - `Result<Self>`: 成功返回数据库访问实例，失败返回数据库错误。
     pub fn new() -> Result<Self> {
-        let conn = Connection::open("data.db")?;
+        Self::from_connection(Connection::open("data.db")?)
+    }
+
+    /// 测试专用：内存数据库，避免在仓库目录落 `data.db`。
+    #[cfg(test)]
+    pub fn in_memory() -> Result<Self> {
+        Self::from_connection(Connection::open_in_memory()?)
+    }
+
+    fn from_connection(conn: Connection) -> Result<Self> {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS launchers (
                 id INTEGER PRIMARY KEY,

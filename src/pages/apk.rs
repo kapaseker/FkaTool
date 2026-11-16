@@ -1,25 +1,43 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use gpui_kit::AppContext;
 use gpui_kit::TestSupportExt;
 use gpui_kit::gpui::{
-    self, AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement, IntoElement,
+    self, AnyElement, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, px,
 };
 
 use crate::platform;
+use crate::platform::{ApkComponent, ApkManifest, PackagePermissionStatus};
 use crate::resource::icons::Icon;
 use crate::resource::strings;
 use crate::ui::state::LoadState;
 use crate::ui::{button, panel, table, theme, toast};
 
-/// APK 页：选择 APK + 签名信息（SHA1 / SHA256）。
+/// 当前设备上的权限授予状态；`Idle` 表示无设备或清单未就绪，不显示状态列。
+#[derive(Default, Clone, PartialEq, Eq)]
+enum GrantState {
+    #[default]
+    Idle,
+    Loading,
+    NotInstalled,
+    Ready(HashMap<String, bool>),
+    Failed(String),
+}
+
+/// APK 页：选择 APK + 签名信息 + 组件与入口 + 声明权限。
 #[derive(Default)]
 pub struct ApkPage {
     apk_path: Option<String>,
     signature: LoadState<(String, String)>,
+    manifest: LoadState<ApkManifest>,
+    grants: GrantState,
+    device: Option<String>,
     generation: u64,
     task: Option<Task<()>>,
+    grants_generation: u64,
+    grants_task: Option<Task<()>>,
 }
 
 impl ApkPage {
@@ -35,13 +53,83 @@ impl ApkPage {
     pub fn on_deactivate(&mut self) {
         log::info!("apk: deactivate");
         self.task = None;
+        self.grants_task = None;
+    }
+
+    /// 当前设备变化时只重查授予状态，不重读 APK。
+    pub fn set_device(&mut self, device: Option<String>, cx: &mut Context<Self>) {
+        if self.device == device {
+            return;
+        }
+        self.device = device;
+        self.refresh_grants(cx);
+        cx.notify();
     }
 
     /// ui-test 专用：跳过系统文件对话框直接读取指定路径。
     #[cfg(feature = "ui-test")]
     pub fn open_path(&mut self, path: String, cx: &mut Context<Self>) {
         self.apk_path = Some(path.clone());
-        self.read_signature(path, cx);
+        self.read_file(path, cx);
+    }
+
+    /// ui-test 专用：注入清单与授予状态展示数据，用于真窗口核对面板排版。
+    #[cfg(feature = "ui-test")]
+    pub fn load_fixture(&mut self, cx: &mut Context<Self>) {
+        self.apk_path = Some("E:\\FkaSamples\\demo-app-release.apk".into());
+        self.signature = LoadState::Ready((
+            "3f2c9a1d8b7e6f5a4c3d2e1f0a9b8c7d6e5f4a3b".into(),
+            "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b".into(),
+        ));
+        self.manifest = LoadState::Ready(ApkManifest {
+            package: "com.example.demo".into(),
+            application: Some("com.example.demo.DemoApp".into()),
+            components: vec![
+                ApkComponent {
+                    kind: platform::ComponentKind::Activity,
+                    name: "com.example.demo.MainActivity".into(),
+                    exported: true,
+                    entry: true,
+                },
+                ApkComponent {
+                    kind: platform::ComponentKind::Activity,
+                    name: "com.example.demo.SettingsActivity".into(),
+                    exported: false,
+                    entry: false,
+                },
+                ApkComponent {
+                    kind: platform::ComponentKind::Service,
+                    name: "com.example.demo.SyncService".into(),
+                    exported: false,
+                    entry: false,
+                },
+                ApkComponent {
+                    kind: platform::ComponentKind::Receiver,
+                    name: "com.example.demo.BootReceiver".into(),
+                    exported: true,
+                    entry: false,
+                },
+                ApkComponent {
+                    kind: platform::ComponentKind::Provider,
+                    name: "com.example.demo.DataProvider".into(),
+                    exported: false,
+                    entry: false,
+                },
+            ],
+            permissions: vec![
+                "android.permission.INTERNET".into(),
+                "android.permission.CAMERA".into(),
+                "android.permission.READ_PHONE_STATE".into(),
+                "com.example.demo.permission.SYNC".into(),
+            ],
+        });
+        self.device = Some("emulator-5554".into());
+        self.grants = GrantState::Ready(HashMap::from([
+            ("android.permission.INTERNET".to_string(), true),
+            ("android.permission.CAMERA".to_string(), false),
+            ("android.permission.READ_PHONE_STATE".to_string(), true),
+        ]));
+        cx.notify();
     }
 
     fn pick_file(&mut self, cx: &mut Context<Self>) {
@@ -60,31 +148,82 @@ impl ApkPage {
             };
             let _ = this.update(cx, |this, cx| {
                 this.apk_path = Some(path.clone());
-                this.read_signature(path, cx);
+                this.read_file(path, cx);
             });
         })
         .detach();
     }
 
-    fn read_signature(&mut self, path: String, cx: &mut Context<Self>) {
+    fn read_file(&mut self, path: String, cx: &mut Context<Self>) {
         self.generation += 1;
         let generation = self.generation;
         self.signature = LoadState::Loading;
+        self.manifest = LoadState::Loading;
+        self.grants = GrantState::Idle;
+        self.grants_generation += 1;
+        self.grants_task = None;
         cx.notify();
 
         self.task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
+            let apk = Path::new(&path).to_path_buf();
+            let signature = cx
+                .background_spawn({
+                    let apk = apk.clone();
+                    async move { platform::get_apk_signature(&apk).map_err(|e| e.to_string()) }
+                })
+                .await;
+            let manifest = cx
                 .background_spawn(async move {
-                    platform::get_apk_signature(Path::new(&path)).map_err(|e| e.to_string())
+                    platform::read_apk_manifest(&apk).map_err(|e| e.to_string())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
                 }
-                this.signature = match result {
+                this.signature = match signature {
                     Ok(signature) => LoadState::Ready(signature),
                     Err(error) => LoadState::Failed(error),
+                };
+                this.manifest = match manifest {
+                    Ok(manifest) => LoadState::Ready(manifest),
+                    Err(error) => LoadState::Failed(error),
+                };
+                this.refresh_grants(cx);
+                cx.notify();
+            });
+        }));
+    }
+
+    fn refresh_grants(&mut self, cx: &mut Context<Self>) {
+        self.grants_generation += 1;
+        let generation = self.grants_generation;
+        let Some(device) = self.device.clone() else {
+            self.grants = GrantState::Idle;
+            self.grants_task = None;
+            return;
+        };
+        let Some(manifest) = self.manifest.ready() else {
+            self.grants = GrantState::Idle;
+            self.grants_task = None;
+            return;
+        };
+        let package = manifest.package.clone();
+        self.grants = GrantState::Loading;
+        self.grants_task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    platform::fetch_package_permissions(&device, &package).map_err(|e| e.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.grants_generation != generation {
+                    return;
+                }
+                this.grants = match result {
+                    Ok(PackagePermissionStatus::NotInstalled) => GrantState::NotInstalled,
+                    Ok(PackagePermissionStatus::Installed(granted)) => GrantState::Ready(granted),
+                    Err(error) => GrantState::Failed(error),
                 };
                 cx.notify();
             });
@@ -95,7 +234,7 @@ impl ApkPage {
         let Some(path) = self.apk_path.clone() else {
             return;
         };
-        self.read_signature(path, cx);
+        self.read_file(path, cx);
     }
 
     // ---- 渲染 ----
@@ -262,6 +401,260 @@ impl ApkPage {
             }
         }
     }
+
+    /// 组件与入口：三列表格（组件 / 类型 / 导出）。
+    fn components_panel(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let head = |meta: Div| {
+            panel::head(
+                t,
+                gpui::div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(panel::title(strings::APK_COMPONENTS_TITLE, t))
+                    .child(meta),
+                gpui::div(),
+            )
+        };
+
+        match &self.manifest {
+            LoadState::Idle => None,
+            LoadState::Loading => Some(
+                panel::panel(t)
+                    .child(head(panel::meta("AndroidManifest.xml", t)))
+                    .child(
+                        gpui::div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.))
+                            .p(px(14.))
+                            .child(
+                                gpui::div()
+                                    .text_size(px(11.))
+                                    .font_family(t.mono.clone())
+                                    .text_color(t.text_weak)
+                                    .child(strings::READING_MANIFEST),
+                            )
+                            .child(table::skeleton(t, &[0.66, 0.9, 0.52])),
+                    )
+                    .into_any_element(),
+            ),
+            LoadState::Failed(error) => {
+                let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.retry(cx));
+                Some(
+                    panel::panel(t)
+                        .child(head(panel::meta("AndroidManifest.xml", t)))
+                        .child(
+                            gpui::div()
+                                .p(px(14.))
+                                .child(table::error(t, error.clone(), retry)),
+                        )
+                        .into_any_element(),
+                )
+            }
+            LoadState::Ready(manifest) => {
+                let header = table::head(t)
+                    .child(table::th(strings::COMPONENT_COL, None, false, true, t))
+                    .child(table::th(
+                        strings::COMPONENT_TYPE_COL,
+                        Some(96.),
+                        false,
+                        false,
+                        t,
+                    ))
+                    .child(table::th(
+                        strings::COMPONENT_EXPORTED_COL,
+                        Some(72.),
+                        false,
+                        false,
+                        t,
+                    ));
+
+                let body = if manifest.components.is_empty() {
+                    gpui::div()
+                        .px(px(12.))
+                        .child(table::hint(t, strings::NO_COMPONENTS))
+                } else {
+                    let mut body = gpui::div().flex().flex_col();
+                    for (index, component) in manifest.components.iter().enumerate() {
+                        body = body.child(component_row(index, component, t));
+                    }
+                    body
+                };
+
+                Some(
+                    panel::panel(t)
+                        .child(panel::head(
+                            t,
+                            gpui::div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(panel::title(strings::APK_COMPONENTS_TITLE, t))
+                                .child(panel::meta(manifest.package.clone(), t)),
+                            gpui::div(),
+                        ))
+                        .child(header)
+                        .child(body)
+                        .into_any_element(),
+                )
+            }
+        }
+    }
+
+    /// 声明权限：权限列始终来自 APK；授予状态列只在设备侧查询就绪时出现。
+    fn permissions_panel(
+        &self,
+        t: &theme::AppTokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let manifest = match &self.manifest {
+            LoadState::Idle => return None,
+            LoadState::Loading => {
+                return Some(
+                    panel::panel(t)
+                        .child(panel::head(
+                            t,
+                            gpui::div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(panel::title(strings::APK_PERMISSIONS_TITLE, t))
+                                .child(panel::meta("AndroidManifest.xml", t)),
+                            gpui::div(),
+                        ))
+                        .child(
+                            gpui::div()
+                                .p(px(14.))
+                                .child(table::skeleton(t, &[0.66, 0.9, 0.52])),
+                        )
+                        .into_any_element(),
+                );
+            }
+            LoadState::Failed(error) => {
+                let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.retry(cx));
+                return Some(
+                    panel::panel(t)
+                        .child(panel::head(
+                            t,
+                            gpui::div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(panel::title(strings::APK_PERMISSIONS_TITLE, t))
+                                .child(panel::meta("AndroidManifest.xml", t)),
+                            gpui::div(),
+                        ))
+                        .child(
+                            gpui::div()
+                                .p(px(14.))
+                                .child(table::error(t, error.clone(), retry)),
+                        )
+                        .into_any_element(),
+                );
+            }
+            LoadState::Ready(manifest) => manifest,
+        };
+
+        let total = manifest.permissions.len();
+        let granted = match &self.grants {
+            GrantState::Ready(granted) => Some(granted),
+            _ => None,
+        };
+        let (meta_text, meta_color) = match &self.grants {
+            GrantState::Ready(granted) => {
+                let count = manifest
+                    .permissions
+                    .iter()
+                    .filter(|permission| granted.get(*permission).copied().unwrap_or(false))
+                    .count();
+                (
+                    strings::PERMISSION_GRANTED_SUMMARY
+                        .replacen("{}", &count.to_string(), 1)
+                        .replacen("{}", &total.to_string(), 1),
+                    t.text_faint,
+                )
+            }
+            GrantState::NotInstalled => (strings::NOT_INSTALLED_ON_DEVICE.to_string(), t.warning),
+            GrantState::Failed(error) => (error.clone(), t.error),
+            GrantState::Idle | GrantState::Loading => (
+                strings::PERMISSION_COUNT.replace("{}", &total.to_string()),
+                t.text_faint,
+            ),
+        };
+
+        let mut header = table::head(t).child(table::th(strings::PERMISSION_COL, None, false, true, t));
+        if granted.is_some() {
+            header = header.child(table::th(
+                strings::PERMISSION_STATE_COL,
+                Some(120.),
+                false,
+                false,
+                t,
+            ));
+        }
+
+        let body = if manifest.permissions.is_empty() {
+            gpui::div()
+                .px(px(12.))
+                .child(table::hint(t, strings::NO_DECLARED_PERMISSIONS))
+        } else {
+            let mut body = gpui::div().flex().flex_col();
+            for (index, permission) in manifest.permissions.iter().enumerate() {
+                let mut row = table::row(t)
+                    .id(ElementId::from(format!("apk-perm-{index}")))
+                    .child(table::td(None, false, true, permission.clone(), t));
+                if let Some(granted) = granted {
+                    let is_granted = granted.get(permission).copied().unwrap_or(false);
+                    row = row.child(
+                        gpui::div()
+                            .w(px(120.))
+                            .flex_shrink_0()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .px(px(12.))
+                            .child(if is_granted {
+                                tag(
+                                    ElementId::from(format!("apk-perm-tag-{index}")),
+                                    strings::GRANTED,
+                                    t.success_bg,
+                                    t.success,
+                                    t,
+                                )
+                            } else {
+                                tag(
+                                    ElementId::from(format!("apk-perm-tag-{index}")),
+                                    strings::NOT_GRANTED,
+                                    t.control_bg,
+                                    t.text_dim,
+                                    t,
+                                )
+                            }),
+                    );
+                }
+                body = body.child(row.test_support());
+            }
+            body
+        };
+
+        Some(
+            panel::panel(t)
+                .child(panel::head(
+                    t,
+                    gpui::div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(panel::title(strings::APK_PERMISSIONS_TITLE, t))
+                        .child(panel_meta(meta_text, meta_color, t)),
+                    gpui::div(),
+                ))
+                .child(header)
+                .child(body)
+                .into_any_element(),
+        )
+    }
 }
 
 impl Render for ApkPage {
@@ -285,7 +678,9 @@ impl Render for ApkPage {
                     .min_h(px(0.))
                     .overflow_y_scroll()
                     .child(self.picker_panel(&t, cx))
-                    .children(self.signature_panel(&t, cx)),
+                    .children(self.signature_panel(&t, cx))
+                    .children(self.components_panel(&t, cx))
+                    .children(self.permissions_panel(&t, cx)),
             )
     }
 }
@@ -323,6 +718,120 @@ fn signature_row(
         .child(action)
 }
 
+/// 组件表一行：组件名（入口加琥珀 tag）+ 类型 tag + 导出「是/否」。
+fn component_row(index: usize, component: &ApkComponent, t: &theme::AppTokens) -> AnyElement {
+    let mut name = gpui::div()
+        .flex_1()
+        .min_w(px(0.))
+        .h_full()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px(px(12.))
+        .overflow_hidden()
+        .child(
+            gpui::div()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .text_size(px(11.))
+                .font_family(t.mono.clone())
+                .text_color(t.text_secondary)
+                .text_ellipsis()
+                .child(component.name.clone()),
+        );
+    if component.entry {
+        name = name.child(tag(
+            ElementId::from(format!("apk-comp-entry-{index}")),
+            strings::COMPONENT_ENTRY_TAG,
+            t.warning_bg,
+            t.primary,
+            t,
+        ));
+    }
+
+    let kind = gpui::div()
+        .w(px(96.))
+        .flex_shrink_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .px(px(12.))
+        .child(tag(
+            ElementId::from(format!("apk-comp-kind-{index}")),
+            component.kind.label(),
+            t.control_bg,
+            t.text_weak,
+            t,
+        ));
+
+    let exported = gpui::div()
+        .w(px(72.))
+        .flex_shrink_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .px(px(12.))
+        .text_size(px(11.))
+        .font_family(t.mono.clone())
+        .text_color(if component.exported {
+            t.text_secondary
+        } else {
+            t.text_dim
+        })
+        .child(if component.exported {
+            strings::EXPORTED_YES
+        } else {
+            strings::EXPORTED_NO
+        });
+
+    table::row(t)
+        .id(ElementId::from(format!("apk-comp-{index}")))
+        .child(name)
+        .child(kind)
+        .child(exported)
+        .test_support()
+        .into_any_element()
+}
+
+/// 小 tag：18px 高、10px 字，颜色由调用方给出（复用工具可用性弹窗的 tag 观感）。
+fn tag(
+    id: ElementId,
+    label: &'static str,
+    bg: Hsla,
+    color: Hsla,
+    t: &theme::AppTokens,
+) -> AnyElement {
+    gpui::div()
+        .id(id)
+        .aria_label(label)
+        .h(px(18.))
+        .px(px(6.))
+        .rounded(px(3.))
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .bg(bg)
+        .text_size(px(10.))
+        .font_family(t.sans.clone())
+        .text_color(color)
+        .child(label)
+        .test_support()
+        .into_any_element()
+}
+
+/// 权限面板头说明：颜色随授予状态变化（未安装警告色、查询失败错误色）。
+fn panel_meta(text: String, color: Hsla, t: &theme::AppTokens) -> AnyElement {
+    gpui::div()
+        .id("apk-perm-meta")
+        .aria_label(text.clone())
+        .text_size(px(10.))
+        .font_family(t.mono.clone())
+        .text_color(color)
+        .child(text)
+        .test_support()
+        .into_any_element()
+}
+
 /// 路径末段，用作签名面板头说明；无分隔符时原样返回。
 fn file_name(path: &str) -> String {
     path.rsplit(['\\', '/'])
@@ -339,12 +848,119 @@ fn probe(id: &'static str, element: impl IntoElement) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use super::file_name;
+    use super::{ApkPage, GrantState, file_name};
+    use crate::platform::{ApkComponent, ApkManifest, ComponentKind};
+    use crate::ui::state::LoadState;
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::{TestQueryExt, TestWindowExt};
+    use std::collections::HashMap;
 
     #[test]
     fn file_name_from_windows_and_posix_paths() {
         assert_eq!(file_name("E:\\FkaSamples\\demo.apk"), "demo.apk");
         assert_eq!(file_name("E:/FkaSamples/demo.apk"), "demo.apk");
         assert_eq!(file_name("demo.apk"), "demo.apk");
+    }
+
+    fn manifest() -> ApkManifest {
+        ApkManifest {
+            package: "com.example.demo".into(),
+            application: None,
+            components: vec![
+                ApkComponent {
+                    kind: ComponentKind::Activity,
+                    name: "com.example.demo.MainActivity".into(),
+                    exported: true,
+                    entry: true,
+                },
+                ApkComponent {
+                    kind: ComponentKind::Activity,
+                    name: "com.example.demo.SettingsActivity".into(),
+                    exported: false,
+                    entry: false,
+                },
+                ApkComponent {
+                    kind: ComponentKind::Service,
+                    name: "com.example.demo.SyncService".into(),
+                    exported: false,
+                    entry: false,
+                },
+            ],
+            permissions: vec![
+                "android.permission.INTERNET".into(),
+                "android.permission.CAMERA".into(),
+                "com.example.demo.permission.SYNC".into(),
+            ],
+        }
+    }
+
+    fn page(grants: GrantState) -> ApkPage {
+        ApkPage {
+            apk_path: Some("E:\\demo.apk".into()),
+            manifest: LoadState::Ready(manifest()),
+            grants,
+            ..Default::default()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn components_panel_lists_rows_and_entry_tag(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (_view, cx) = cx.add_window_view(|_, _| page(GrantState::Idle));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            for index in 0..3 {
+                assert!(
+                    window.try_find(format!("apk-comp-{index}")).is_some(),
+                    "missing component row {index}"
+                );
+            }
+            assert!(window.try_find("apk-comp-3").is_none());
+            assert_eq!(window.find_all_by_label("入口").len(), 1);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn permissions_panel_without_device_hides_state_column(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (_view, cx) = cx.add_window_view(|_, _| page(GrantState::Idle));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("apk-perm-meta").label(), Some("3 项"));
+            assert!(window.find_all_by_label("已授予").is_empty());
+            assert!(window.find_all_by_label("未授予").is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn permissions_panel_shows_not_installed(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (_view, cx) = cx.add_window_view(|_, _| page(GrantState::NotInstalled));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("apk-perm-meta").label(),
+                Some("未在该设备安装")
+            );
+            assert!(window.find_all_by_label("已授予").is_empty());
+            assert!(window.find_all_by_label("未授予").is_empty());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn permissions_panel_tags_follow_device_grants(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let granted = HashMap::from([
+            ("android.permission.INTERNET".to_string(), true),
+            ("android.permission.CAMERA".to_string(), false),
+        ]);
+        let (_view, cx) = cx.add_window_view(|_, _| page(GrantState::Ready(granted)));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("apk-perm-meta").label(), Some("已授予 1 / 3"));
+            assert_eq!(window.find_all_by_label("已授予").len(), 1);
+            // CAMERA 显式未授予 + SYNC 未出现在设备段，均按未授予。
+            assert_eq!(window.find_all_by_label("未授予").len(), 2);
+        });
     }
 }

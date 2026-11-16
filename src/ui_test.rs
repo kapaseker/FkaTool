@@ -30,6 +30,8 @@ enum Step {
     Type(&'static str),
     /// ui-test 专用：绕过文件对话框，直接让 APK 页读取指定路径。
     OpenApk(&'static str),
+    /// ui-test 专用：往 APK 页注入清单与授予状态展示数据（不读真实 APK）。
+    LoadApkFixture,
     /// ui-test 专用：直接进入仓库详情壳（名称, 路径）。
     OpenRepo(&'static str, &'static str),
     /// ui-test 专用：直接打开工具可用性弹窗。
@@ -66,6 +68,7 @@ const SCENARIOS: &[&Scenario] = &[
     &STARTUP_FULL,
     &APK,
     &APK_ERROR,
+    &APK_MANIFEST,
     &TOOLS,
     &TOOLS_HOVER,
     &TOOLS_DRAG,
@@ -82,6 +85,19 @@ const APK: Scenario = Scenario {
     name: "apk",
     steps: &[Step::Wait(800), Step::Click("rail-apk"), Step::Wait(400)],
     hold: Duration::from_secs(6),
+};
+
+/// APK 页组件与权限面板：注入展示数据，人工核对表格排版。
+const APK_MANIFEST: Scenario = Scenario {
+    name: "apk-manifest",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-apk"),
+        Step::Wait(300),
+        Step::LoadApkFixture,
+        Step::Wait(500),
+    ],
+    hold: Duration::from_secs(8),
 };
 
 /// 工具可用性弹窗：等探测完成后打开，留出截图时间。
@@ -323,6 +339,16 @@ pub fn run(
                         ));
                         let _ = this.update(cx, |shell, cx| {
                             shell.open_apk_path(path.to_string(), cx);
+                        });
+                    }
+                    Step::LoadApkFixture => {
+                        log(&format!(
+                            "{}/{} load apk fixture",
+                            index + 1,
+                            scenario.steps.len()
+                        ));
+                        let _ = this.update(cx, |shell, cx| {
+                            shell.open_apk_fixture(cx);
                         });
                     }
                     Step::OpenRepo(name, path) => {

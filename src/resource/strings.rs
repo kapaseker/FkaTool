@@ -167,6 +167,34 @@ pub const FILE_FILTER_APK: &str = "APK 文件";
 pub const READING_SIGNATURE: &str = "正在读取签名...";
 pub const APK_PATH_LABEL: &str = "APK 路径";
 pub const APK_FILTER_HINT: &str = "文件过滤：APK 文件";
+pub const APK_COMPONENTS_TITLE: &str = "组件与入口";
+pub const APK_PERMISSIONS_TITLE: &str = "声明权限";
+pub const APK_MANIFEST_META: &str = "AndroidManifest.xml · {}";
+pub const COMPONENT_COL: &str = "组件";
+pub const COMPONENT_TYPE_COL: &str = "类型";
+pub const COMPONENT_EXPORTED_COL: &str = "导出";
+pub const PERMISSION_COL: &str = "权限";
+pub const PERMISSION_STATE_COL: &str = "授予状态";
+pub const COMPONENT_ENTRY_TAG: &str = "入口";
+pub const EXPORTED_YES: &str = "是";
+pub const EXPORTED_NO: &str = "否";
+pub const GRANTED: &str = "已授予";
+pub const NOT_GRANTED: &str = "未授予";
+pub const NOT_INSTALLED_ON_DEVICE: &str = "未在该设备安装";
+pub const NO_COMPONENTS: &str = "未声明组件";
+pub const NO_DECLARED_PERMISSIONS: &str = "未声明权限";
+pub const READING_MANIFEST: &str = "正在解析 AndroidManifest...";
+pub const PERMISSION_GRANTED_SUMMARY: &str = "已授予 {} / {}";
+pub const PERMISSION_COUNT: &str = "{} 项";
+pub const NO_DEVICE_CONNECTED: &str = "未连接设备";
+
+// APK manifest / permission errors
+pub const ERR_AAPT2_NOT_FOUND: &str = "未找到 aapt2，请确认 Android build-tools 已加入 PATH";
+pub const ERR_RUN_AAPT2_FAILED: &str = "执行 aapt2 失败";
+pub const ERR_AAPT2_NON_ZERO: &str = "aapt2 返回失败：{}";
+pub const ERR_MANIFEST_UNPARSABLE: &str = "无法解析 AndroidManifest.xml";
+pub const ERR_RUN_DUMPSYS_FAILED: &str = "执行 dumpsys package 失败";
+pub const ERR_DUMPSYS_NON_ZERO: &str = "dumpsys package 返回失败：{}";
 
 // Repo page
 pub const REPO_LIST_TITLE: &str = "仓库列表";
