@@ -21,6 +21,8 @@ pub enum StartupText {
     FieldPath,
     DeleteIrreversible,
     ErrLaunchFailed,
+    ErrFieldsEmpty,
+    Launched,
     LauncherSaved,
     LauncherSaveFailed,
     LauncherDeleted,
@@ -43,6 +45,8 @@ impl StartupText {
         StartupText::FieldPath,
         StartupText::DeleteIrreversible,
         StartupText::ErrLaunchFailed,
+        StartupText::ErrFieldsEmpty,
+        StartupText::Launched,
         StartupText::LauncherSaved,
         StartupText::LauncherSaveFailed,
         StartupText::LauncherDeleted,
@@ -73,6 +77,8 @@ impl TextEntry for StartupText {
             StartupText::FieldPath => "路径",
             StartupText::DeleteIrreversible => "删除后不可恢复。",
             StartupText::ErrLaunchFailed => "启动失败：{error}",
+            StartupText::ErrFieldsEmpty => "名称与路径不能为空",
+            StartupText::Launched => "启动：{path}",
             StartupText::LauncherSaved => "已保存启动器：{name}",
             StartupText::LauncherSaveFailed => "保存启动器失败：{error}",
             StartupText::LauncherDeleted => "已删除启动器：{name}",
@@ -88,6 +94,7 @@ impl TextEntry for StartupText {
     fn params(self) -> &'static [&'static str] {
         match self {
             StartupText::LauncherSaved | StartupText::LauncherDeleted => &["name"],
+            StartupText::Launched => &["path"],
             StartupText::ErrLaunchFailed
             | StartupText::LauncherSaveFailed
             | StartupText::LauncherDeleteFailed => &["error"],
@@ -126,5 +133,15 @@ mod tests {
     #[cfg(target_os = "windows")]
     fn file_filter_hint_is_os_aware() {
         assert_eq!(StartupText::FileFilterHint.zh(), "文件过滤：可执行文件（*.exe）");
+    }
+
+    /// 保存校验错误与启动反馈逐字对齐原型（06-app.html 1514/1590）。
+    #[test]
+    fn validation_and_launch_texts_match_prototype() {
+        assert_eq!(StartupText::ErrFieldsEmpty.zh(), "名称与路径不能为空");
+        assert_eq!(
+            crate::resource::text::format(StartupText::Launched, &[("path", "C:\\notepad.exe")]),
+            "启动：C:\\notepad.exe"
+        );
     }
 }

@@ -51,3 +51,6 @@ pub const PAGE_PX: f32 = 18.;
 pub const ICON_SM: f32 = 11.;
 pub const ICON_MD: f32 = 12.;
 pub const ICON_LG: f32 = 16.;
+
+/// 签名行高（原型 `.sig-row`，design-spec §2.4 签名行 36）。
+pub const SIG_ROW_H: f32 = 36.;

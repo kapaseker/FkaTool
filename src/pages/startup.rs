@@ -127,7 +127,7 @@ impl StartupPage {
         cx.notify();
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = match &self.dialog {
             Some(DialogKind::Edit { id }) => *id,
             _ => return,
@@ -135,6 +135,8 @@ impl StartupPage {
         let name = self.name_input.read(cx).value().to_string();
         let path = self.path_input.read(cx).value().to_string();
         let Some((name, path)) = trimmed(&name, &path) else {
+            // 原型 06:1590：空字段点保存弹错误提示，弹窗保持打开。
+            toast::error(window, cx, text::text(StartupText::ErrFieldsEmpty));
             return;
         };
 
@@ -233,6 +235,7 @@ impl StartupPage {
     }
 
     fn launch(&mut self, path: String, cx: &mut Context<Self>) {
+        let toast_path = path.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
@@ -242,15 +245,18 @@ impl StartupPage {
                         .map_err(|e| e.to_string())
                 })
                 .await;
-            let Err(error) = result else {
-                return;
-            };
-            let _ = this.update_in(cx, |_, window, cx| {
-                toast::error(
+            let _ = this.update_in(cx, |_, window, cx| match result {
+                // 原型 06:1514：启动成功弹信息 toast。
+                Ok(()) => toast::info(
+                    window,
+                    cx,
+                    text::format(StartupText::Launched, &[("path", &toast_path)]),
+                ),
+                Err(error) => toast::error(
                     window,
                     cx,
                     text::format(StartupText::ErrLaunchFailed, &[("error", &error)]),
-                );
+                ),
             });
         })
         .detach();
@@ -507,20 +513,21 @@ impl StartupPage {
                                 t,
                                 pick,
                             )),
+                    )
+                    // 原型 `.hint`：10px sans，位于路径 field 内（gap 6）。
+                    .child(
+                        gpui::div()
+                            .text_size(px(metrics::TEXT_XS))
+                            .font_family(t.sans.clone())
+                            .text_color(t.text_faint)
+                            .child(text::text(StartupText::FileFilterHint)),
                     ),
-            )
-            .child(
-                gpui::div()
-                    .text_size(px(metrics::TEXT_XS))
-                    .font_family(t.mono.clone())
-                    .text_color(t.text_faint)
-                    .child(text::text(StartupText::FileFilterHint)),
             )
     }
 
     fn editor_footer(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
         let cancel = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_dialog(cx));
-        let save = cx.listener(|this, _: &ClickEvent, _window, cx| this.save(cx));
+        let save = cx.listener(|this, _: &ClickEvent, window, cx| this.save(window, cx));
 
         gpui::div()
             .flex()
@@ -570,7 +577,7 @@ impl StartupPage {
             )
             .child(
                 gpui::div()
-                    .text_size(px(metrics::TEXT_SM))
+                    .text_size(px(metrics::TEXT_XS))
                     .font_family(t.sans.clone())
                     .text_color(t.error)
                     .child(text::text(StartupText::DeleteIrreversible)),
@@ -684,6 +691,31 @@ mod tests {
 
     fn has(texts: &[String], want: &str) -> bool {
         texts.iter().any(|t| t == want)
+    }
+
+    /// 原型 06:1590：字段为空点保存 → 弹错误提示且弹窗不关（toast 内容离屏不可渲染，视觉验证走 ui-test）。
+    #[gpui_kit::test]
+    fn startup_empty_save_keeps_dialog_open(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let db = Arc::new(Db::in_memory().unwrap());
+        let (page, cx) = cx.add_window_view(|window, cx| StartupPage::new(db, window, cx));
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.launchers = LoadState::Ready(vec![launcher(1, "记事本", "C:\\notepad.exe")]);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("startup-add", cx);
+            window.render_frame(cx);
+            window.click("launcher-save", cx);
+            window.render_frame(cx);
+        });
+        cx.update(|_, cx| assert!(page.read(cx).dialog.is_some(), "空字段保存不应关闭弹窗"));
     }
 
     #[gpui_kit::test]

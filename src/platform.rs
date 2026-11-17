@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::resource::strings;
-use crate::resource::text::{self, RepoText};
+use crate::resource::text::{self, ApkText, RepoText};
 use anyhow::{Context, Result, anyhow, bail};
 use log::{debug, warn};
 use quick_xml::events::Event;
@@ -433,14 +433,15 @@ pub fn read_apk_manifest(apk_path: &Path) -> Result<ApkManifest> {
         .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
         .arg(apk_path)
         .output()
-        .context(strings::ERR_RUN_AAPT2_FAILED)?;
+        .context(text::text(ApkText::ErrRunAapt2Failed))?;
     if !output.status.success() {
-        let message = strings::ERR_AAPT2_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
-        bail!(message);
+        bail!(text::format(
+            ApkText::ErrAapt2NonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        ));
     }
     parse_manifest_xmltree(&String::from_utf8_lossy(&output.stdout))
-        .ok_or_else(|| anyhow!(strings::ERR_MANIFEST_UNPARSABLE))
+        .ok_or_else(|| anyhow!(text::text(ApkText::ErrManifestUnparsable)))
 }
 
 /// 优先用 PATH 上的 aapt2；缺失时回退到 apksigner 同目录（build-tools）。
@@ -458,7 +459,7 @@ pub fn aapt2_path() -> Result<PathBuf> {
             }
         }
     }
-    bail!(strings::ERR_AAPT2_NOT_FOUND)
+    bail!(text::text(ApkText::ErrAapt2NotFound))
 }
 
 fn find_tool_path(tool: &str) -> Option<PathBuf> {
@@ -657,11 +658,12 @@ pub fn fetch_package_permissions(serial: &str, package: &str) -> Result<PackageP
     let output = new_command("adb")
         .args(["-s", serial, "shell", "dumpsys", "package", package])
         .output()
-        .context(strings::ERR_RUN_DUMPSYS_FAILED)?;
+        .context(text::text(ApkText::ErrRunDumpsysFailed))?;
     if !output.status.success() {
-        let message = strings::ERR_DUMPSYS_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
-        bail!(message);
+        bail!(text::format(
+            ApkText::ErrDumpsysNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        ));
     }
     Ok(parse_package_permissions(&String::from_utf8_lossy(
         &output.stdout,
