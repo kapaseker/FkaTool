@@ -1,9 +1,9 @@
 //! 设备页文字资源（工单 03 迁入）：设备列 / 概览 / 属性 / 权限 / 磁盘 / 性能 / WiFi / 平台设备错误。
 //!
-//! 跨页共享条目（`SHA1/SHA256` 标签、`COPIED`、`ITEM_COUNT`、`CANCEL` 等）仍留
-//! `resource::strings`，由后续工单收编。
+//! 跨页共享条目（`SHA1/SHA256` 标签、`COPIED`、`ITEM_COUNT`、`CANCEL` 等）已收编至
+//! `resource::text::common::CommonText`。
 
-use super::{Lang, TextEntry};
+use super::TextEntry;
 
 /// 设备页文字 ID。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -408,11 +408,6 @@ impl TextEntry for DeviceText {
         }
     }
 
-    fn translated(self, _lang: Lang) -> Option<&'static str> {
-        // 当前仅中文；未来翻译接在这里，缺失自动回退 zh。
-        None
-    }
-
     fn params(self) -> &'static [&'static str] {
         match self {
             DeviceText::OnlineCount => &["count"],
@@ -442,25 +437,17 @@ impl TextEntry for DeviceText {
 #[cfg(test)]
 mod tests {
     use super::DeviceText;
-    use crate::resource::text::{Lang, TextEntry, placeholders, translate};
+    use crate::resource::text::{assert_falls_back_to_zh, assert_templates_match_params};
 
     /// 模板 `{name}` 占位符必须与声明的参数完全一致。
     #[test]
     fn templates_match_declared_params() {
-        for &id in DeviceText::ALL {
-            assert_eq!(
-                placeholders(id.zh()),
-                id.params().to_vec(),
-                "{id:?} 模板与参数不匹配"
-            );
-        }
+        assert_templates_match_params(DeviceText::ALL);
     }
 
     /// 语言回退：未翻译语言取中文默认值。
     #[test]
     fn untranslated_falls_back_to_zh() {
-        for &id in DeviceText::ALL {
-            assert_eq!(translate(id, Lang::En), id.zh(), "{id:?} 回退失败");
-        }
+        assert_falls_back_to_zh(DeviceText::ALL);
     }
 }

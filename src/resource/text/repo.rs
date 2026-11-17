@@ -1,11 +1,11 @@
 //! 仓库页（列表 + 详情 + 相关平台错误）文字资源（工单 06 迁入）。
 //!
 //! 共享条目（SAVE/CANCEL/EDIT/DELETE/EDIT_MODE/CONFIRM_DELETE/ITEM_COUNT/FIELD_NAME/FIELD_DIR）
-//! 仍引用 `resource::strings`。
+//! 已收编至 `resource::text::common::CommonText`。
 //! `GIT_STATUS_COMMAND` 等命令回显按实现实际执行的 `git status -s` 保留（原型标注
 //! `--porcelain -z` 与实际命令不符，提示须真实）。
 
-use super::{Lang, TextEntry};
+use super::TextEntry;
 
 /// 仓库页文字 ID。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -163,11 +163,6 @@ impl TextEntry for RepoText {
         }
     }
 
-    fn translated(self, _lang: Lang) -> Option<&'static str> {
-        // 当前仅中文；未来翻译接在这里，缺失自动回退 zh。
-        None
-    }
-
     fn params(self) -> &'static [&'static str] {
         match self {
             RepoText::RepoSaved | RepoText::RepoDeleted => &["name"],
@@ -188,26 +183,18 @@ impl TextEntry for RepoText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resource::text::{format, placeholders, translate};
+    use crate::resource::text::{assert_falls_back_to_zh, assert_templates_match_params, format};
 
     /// 模板 `{name}` 占位符必须与声明的参数完全一致（不匹配测试期报错）。
     #[test]
     fn templates_match_declared_params() {
-        for &id in RepoText::ALL {
-            assert_eq!(
-                placeholders(id.zh()),
-                id.params().to_vec(),
-                "{id:?} 模板与参数不匹配"
-            );
-        }
+        assert_templates_match_params(RepoText::ALL);
     }
 
     /// 语言回退：未翻译语言取中文默认值。
     #[test]
     fn untranslated_falls_back_to_zh() {
-        for &id in RepoText::ALL {
-            assert_eq!(translate(id, Lang::En), id.zh(), "{id:?} 回退失败");
-        }
+        assert_falls_back_to_zh(RepoText::ALL);
     }
 
     /// 带参模板渲染与迁移前的 `.replace` 结果逐字一致。

@@ -1,10 +1,10 @@
 //! APK 页文字资源（工单 05 迁入）。
 //!
-//! 跨页共享条目（SHA1/SHA256 标签、COPIED、TOOL_APKSIGNER 技术名）仍留
-//! `resource::strings`；`read_apk_fingerprint` 的 keytool 错误随设备页迁入
-//! `resource::text::device`。
+//! 跨页共享条目（SHA1/SHA256 标签、COPIED）已收编至 `resource::text::common::CommonText`，
+//! `TOOL_APKSIGNER` 等技术名仍留 `resource::strings`；`read_apk_fingerprint` 的 keytool
+//! 错误随设备页迁入 `resource::text::device`。
 
-use super::{Lang, TextEntry};
+use super::TextEntry;
 
 /// APK 页文字 ID。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,11 +119,6 @@ impl TextEntry for ApkText {
         }
     }
 
-    fn translated(self, _lang: Lang) -> Option<&'static str> {
-        // 当前仅中文；未来翻译接在这里，缺失自动回退 zh。
-        None
-    }
-
     fn params(self) -> &'static [&'static str] {
         match self {
             ApkText::GrantedSummary => &["granted", "total"],
@@ -137,25 +132,17 @@ impl TextEntry for ApkText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resource::text::{placeholders, translate};
+    use crate::resource::text::{assert_falls_back_to_zh, assert_templates_match_params};
 
     /// 模板 `{name}` 占位符必须与声明的参数完全一致（不匹配测试期报错）。
     #[test]
     fn templates_match_declared_params() {
-        for &id in ApkText::ALL {
-            assert_eq!(
-                placeholders(id.zh()),
-                id.params().to_vec(),
-                "{id:?} 模板与参数不匹配"
-            );
-        }
+        assert_templates_match_params(ApkText::ALL);
     }
 
     /// 语言回退：未翻译语言取中文默认值。
     #[test]
     fn untranslated_falls_back_to_zh() {
-        for &id in ApkText::ALL {
-            assert_eq!(translate(id, Lang::En), id.zh(), "{id:?} 回退失败");
-        }
+        assert_falls_back_to_zh(ApkText::ALL);
     }
 }

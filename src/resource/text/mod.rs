@@ -2,8 +2,8 @@
 //!
 //! 组织方式（后续工单照此迁移）：
 //! - 每个页面/领域在 `resource/text/<domain>.rs` 定义自己的枚举（变体即类型化 ID），
-//!   实现 [`TextEntry`]；共享条目（SAVE/CANCEL 等通用词）暂留 `resource::strings`，
-//!   由各页面迁移工单逐步收编。
+//!   实现 [`TextEntry`]；跨页共享通用词收在 [`common::CommonText`]，
+//!   `resource::strings` 只留不参与翻译的可执行文件标识。
 //! - 获取入口：[`text`]（当前语言）、[`translate`]（指定语言，缺翻译回退中文）、
 //!   [`format`]（具名参数模板，占位符 `{name}`）。
 //! - 模板中除占位符外不要出现字面 `{` `}`；参数不匹配在测试（debug）下断言失败。
@@ -124,6 +124,40 @@ pub fn placeholders(template: &str) -> Vec<&str> {
         rest = &rest[open + close + 1..];
     }
     names
+}
+
+/// 领域遍历单测共享助手：模板 `{name}` 占位符必须与声明的参数完全一致。
+#[cfg(test)]
+pub(crate) fn assert_templates_match_params<E: TextEntry + std::fmt::Debug>(all: &[E]) {
+    for &id in all {
+        assert_eq!(
+            placeholders(id.zh()),
+            id.params().to_vec(),
+            "{id:?} 模板与参数不匹配"
+        );
+    }
+}
+
+/// 领域遍历单测共享助手：未翻译语言取中文默认值。
+#[cfg(test)]
+pub(crate) fn assert_falls_back_to_zh<E: TextEntry + std::fmt::Debug>(all: &[E]) {
+    for &id in all {
+        assert_eq!(translate(id, Lang::En), id.zh(), "{id:?} 回退失败");
+    }
+}
+
+/// 上一帧渲染出的全部文本（按钮标签经 `test_text` 记录），用于文字资源贯通断言。
+#[cfg(test)]
+pub(crate) fn rendered_texts(window: &gpui_kit::gpui::Window) -> Vec<String> {
+    gpui_kit::base::test_support::texts(window)
+        .into_iter()
+        .map(|entry| entry.text().to_string())
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) fn has(texts: &[String], want: &str) -> bool {
+    texts.iter().any(|t| t == want)
 }
 
 #[cfg(test)]
