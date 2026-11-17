@@ -5,13 +5,14 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, ClickEvent, Context, Div, ElementId, Entity, InteractiveElement, IntoElement,
-    ParentElement, Render, Stateful, StatefulInteractiveElement, Styled, Task, Window, px,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, px,
 };
 
 use crate::platform::{self, DevicePermission, DeviceProp};
+use crate::resource::text::{self, DeviceText};
 use crate::resource::{icons::Icon, strings};
 use crate::ui::state::LoadState;
-use crate::ui::{input, panel, select, table, theme};
+use crate::ui::{input, metrics, panel, select, table, theme};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SubTab {
@@ -19,13 +20,14 @@ enum SubTab {
     Permissions,
 }
 
-const LEVELS: [&str; 5] = [
-    strings::PROTECTION_ALL,
-    "normal",
-    "dangerous",
-    "signature",
-    "privileged",
-];
+/// protectionLevel 过滤项：0 = 全部（DeviceText::ProtectionAll），其余为字面量。
+const LEVEL_NAMES: [&str; 4] = ["normal", "dangerous", "signature", "privileged"];
+
+fn levels() -> Vec<SharedString> {
+    let mut options = vec![SharedString::from(text::text(DeviceText::ProtectionAll))];
+    options.extend(LEVEL_NAMES.iter().map(|name| SharedString::from(*name)));
+    options
+}
 
 /// 属性 Tab：属性 / 权限双视图 + 双搜索 + protectionLevel 过滤。
 pub struct PropsTab {
@@ -45,10 +47,12 @@ pub struct PropsTab {
 
 impl PropsTab {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let props_search = cx.new(|cx| input::state(window, cx, strings::PROP_SEARCH_PLACEHOLDER));
+        let props_search =
+            cx.new(|cx| input::state(window, cx, text::text(DeviceText::PropSearchPlaceholder)));
         input::style(&props_search, cx);
-        let permissions_search =
-            cx.new(|cx| input::state(window, cx, strings::PERMISSION_SEARCH_PLACEHOLDER));
+        let permissions_search = cx.new(|cx| {
+            input::state(window, cx, text::text(DeviceText::PermissionSearchPlaceholder))
+        });
         input::style(&permissions_search, cx);
 
         cx.subscribe(&props_search, |this, _input, event: &InputEvent, cx| {
@@ -138,13 +142,33 @@ impl PropsTab {
         }));
     }
 
+    /// 原型 `.tabs` 子页签条：与主 Tab 条同款 30px 样式，放在面板头部之上。
+    fn sub_tabs(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        let mut bar = gpui::div()
+            .flex()
+            .items_center()
+            .h(px(metrics::TAB_H))
+            .px(px(12.))
+            .gap(px(2.))
+            .bg(t.table_head_bg)
+            .border_b_1()
+            .border_color(t.border);
+        bar = bar.child(self.sub_button(SubTab::Props, text::text(DeviceText::TabProps), t, cx));
+        bar.child(self.sub_button(
+            SubTab::Permissions,
+            text::text(DeviceText::TabPermissions),
+            t,
+            cx,
+        ))
+    }
+
     fn sub_button(
         &self,
         sub: SubTab,
         label: &'static str,
         t: &theme::AppTokens,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         let active = self.sub == sub;
         let on_click = cx.listener(move |this, _: &ClickEvent, _window, cx| {
             if this.sub == sub {
@@ -159,45 +183,54 @@ impl PropsTab {
                 SubTab::Props => "sub-props",
                 SubTab::Permissions => "sub-permissions",
             }))
-            .h(px(24.))
-            .px(px(10.))
+            .relative()
+            .h_full()
+            .px(px(12.))
             .flex()
             .items_center()
-            .rounded(px(3.))
             .cursor_pointer()
-            .when(active, |d| d.bg(t.selected))
-            .when(!active, |d| d.hover(|s| s.bg(t.hover)))
+            .text_size(px(metrics::TEXT_MD))
+            .font_family(t.sans.clone())
+            .text_color(if active { t.primary } else { t.text_weak })
+            .when(!active, |d| d.hover(|s| s.text_color(t.text_secondary)))
             .on_click(on_click)
-            .child(
-                gpui::div()
-                    .text_size(px(11.))
-                    .font_family(t.sans.clone())
-                    .text_color(if active { t.text } else { t.text_weak })
-                    .child(label),
-            )
+            .child(label)
+            .when(active, |d| {
+                d.child(
+                    gpui::div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(-1.))
+                        .h(px(2.))
+                        .bg(t.primary),
+                )
+            })
+            .into_any_element()
     }
 
+    /// 原型 panel-head：左侧搜索（权限视图再带保护级别过滤），右侧计数。
     fn panel_head(&self, t: &theme::AppTokens, count: usize, cx: &mut Context<Self>) -> Div {
         let search = match self.sub {
             SubTab::Props => &self.props_search,
             SubTab::Permissions => &self.permissions_search,
         };
 
-        let mut right = gpui::div().flex().items_center().gap(px(8.));
-        right = right.child(
-            gpui::div()
-                .text_size(px(10.))
-                .font_family(t.mono.clone())
-                .text_color(t.text_faint)
-                .child(strings::ITEM_COUNT.replace("{}", &count.to_string())),
-        );
-        right = right.child(gpui::div().w(px(200.)).child(input::field(
+        let mut left = gpui::div().flex().items_center().gap(px(8.));
+        left = left.child(gpui::div().w(px(260.)).child(input::field(
             "props-search",
             search,
             Some(Icon::Search),
             t,
         )));
         if self.sub == SubTab::Permissions {
+            left = left.child(
+                gpui::div()
+                    .text_size(px(11.))
+                    .font_family(t.sans.clone())
+                    .text_color(t.text_weak)
+                    .child(text::text(DeviceText::FilterProtectionLevel)),
+            );
             let weak = cx.entity().downgrade();
             let pick: select::Picker = Rc::new(move |index, _window, cx| {
                 let _ = weak.update(cx, |this, cx| {
@@ -210,12 +243,13 @@ impl PropsTab {
                 this.level_open = !this.level_open;
                 cx.notify();
             });
-            right = right.child(select::dropdown(
+            let options = levels();
+            left = left.child(select::dropdown(
                 "level-dropdown",
-                LEVELS[self.level],
+                options[self.level].clone(),
                 self.level_open,
                 self.level,
-                LEVELS.to_vec(),
+                options,
                 132.,
                 t,
                 toggle,
@@ -225,13 +259,11 @@ impl PropsTab {
 
         panel::head(
             t,
-            gpui::div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .child(self.sub_button(SubTab::Props, strings::TAB_PROPS, t, cx))
-                .child(self.sub_button(SubTab::Permissions, strings::TAB_PERMISSIONS, t, cx)),
-            right,
+            left,
+            gpui::div().child(panel::meta(
+                strings::ITEM_COUNT.replace("{}", &count.to_string()),
+                t,
+            )),
         )
     }
 
@@ -251,7 +283,9 @@ impl PropsTab {
                     .filter(|prop| prop.key.to_lowercase().contains(&self.props_query))
                     .collect();
                 if matched.is_empty() {
-                    rows.push(table::hint(t, strings::NO_MATCHING_PROPS).into_any_element());
+                    rows.push(
+                        table::hint(t, text::text(DeviceText::NoMatchingProps)).into_any_element(),
+                    );
                 }
                 for prop in matched {
                     rows.push(
@@ -277,7 +311,7 @@ impl PropsTab {
                 rows.push(table::error(t, error.clone(), retry).into_any_element());
             }
             LoadState::Ready(permissions) => {
-                let level = LEVELS[self.level];
+                let level = self.level;
                 let matched: Vec<&DevicePermission> = permissions
                     .iter()
                     .filter(|permission| {
@@ -287,16 +321,19 @@ impl PropsTab {
                             .contains(&self.permissions_query)
                     })
                     .filter(|permission| {
-                        level == strings::PROTECTION_ALL
+                        level == 0
                             || permission
                                 .protection_level
                                 .as_deref()
-                                .map(|value| value.contains(level))
+                                .map(|value| value.contains(LEVEL_NAMES[level - 1]))
                                 .unwrap_or(false)
                     })
                     .collect();
                 if matched.is_empty() {
-                    rows.push(table::hint(t, strings::NO_MATCHING_PERMISSIONS).into_any_element());
+                    rows.push(
+                        table::hint(t, text::text(DeviceText::NoMatchingPermissions))
+                            .into_any_element(),
+                    );
                 }
                 for permission in matched {
                     rows.push(
@@ -325,7 +362,7 @@ impl Render for PropsTab {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
         if self.serial.is_none() {
-            return panel::centered(&t, strings::SELECT_DEVICE_FIRST).into_any_element();
+            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
         }
 
         let count = match self.sub {
@@ -343,7 +380,7 @@ impl Render for PropsTab {
                 .permissions
                 .ready()
                 .map(|permissions| {
-                    let level = LEVELS[self.level];
+                    let level = self.level;
                     permissions
                         .iter()
                         .filter(|permission| {
@@ -351,11 +388,11 @@ impl Render for PropsTab {
                                 .name
                                 .to_lowercase()
                                 .contains(&self.permissions_query)
-                                && (level == strings::PROTECTION_ALL
+                                && (level == 0
                                     || permission
                                         .protection_level
                                         .as_deref()
-                                        .map(|value| value.contains(level))
+                                        .map(|value| value.contains(LEVEL_NAMES[level - 1]))
                                         .unwrap_or(false))
                         })
                         .count()
@@ -368,22 +405,24 @@ impl Render for PropsTab {
             SubTab::Permissions => self.permission_rows(&t, cx),
         };
         let key_head = match self.sub {
-            SubTab::Props => strings::PROP_KEY_LABEL,
-            SubTab::Permissions => strings::PERMISSION_NAME_LABEL,
+            SubTab::Props => text::text(DeviceText::PropKeyLabel),
+            SubTab::Permissions => text::text(DeviceText::PermissionNameLabel),
         };
         let value_head = match self.sub {
-            SubTab::Props => strings::PROP_VALUE_LABEL,
-            SubTab::Permissions => strings::PERMISSION_PROTECTION_LEVEL,
+            SubTab::Props => text::text(DeviceText::PropValueLabel),
+            SubTab::Permissions => text::text(DeviceText::PermissionProtectionLevel),
         };
 
         gpui::div()
             .h_full()
             .w_full()
-            .p(px(18.))
-            .py(px(14.))
+            .pt(px(metrics::PAGE_PT))
+            .px(px(metrics::PAGE_PX))
+            .pb(px(metrics::PAGE_PX))
             .child(
                 panel::panel(&t)
                     .h_full()
+                    .child(self.sub_tabs(&t, cx))
                     .child(self.panel_head(&t, count, cx))
                     .child(
                         table::head(&t)

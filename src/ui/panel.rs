@@ -1,7 +1,7 @@
 use gpui_kit::gpui::{self, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, px};
 
 use super::metrics::{
-    GAP, GAP_XL, PANEL_HEADER_H, PAD, RADIUS, TEXT_MD, TEXT_SM, TEXT_XS,
+    GAP, PANEL_HEADER_H, PAD, RADIUS, TABLE_ROW_H, TEXT_MD, TEXT_SM, TEXT_XS,
 };
 use super::theme::AppTokens;
 
@@ -65,20 +65,23 @@ pub fn meta(text: impl Into<SharedString>, t: &AppTokens) -> Div {
         .child(text.into())
 }
 
-/// 键值行：左侧标签 11px 弱色，右侧值 12px。
+/// 键值行（原型 `.kv`）：28px 行高、分隔线，左标签 230px 等宽弱色，右值 mono?11:12。
 pub fn kv(label: &'static str, value: impl Into<SharedString>, t: &AppTokens, mono: bool) -> Div {
     gpui::div()
         .flex()
-        .items_start()
-        .gap(px(GAP_XL))
-        .py(px(5.))
+        .items_center()
+        .h(px(TABLE_ROW_H))
+        .px(px(PAD))
+        .border_b_1()
+        .border_color(t.border_row)
         .child(
             gpui::div()
-                .w(px(112.))
+                .w(px(230.))
                 .flex_shrink_0()
                 .text_size(px(TEXT_SM))
-                .font_family(t.sans.clone())
-                .text_color(t.text_faint)
+                .font_family(t.mono.clone())
+                .text_color(t.text_weak)
+                .text_ellipsis()
                 .child(label),
         )
         .child(

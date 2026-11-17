@@ -2,17 +2,19 @@ use std::sync::Arc;
 
 use gpui_kit::AppContext;
 use gpui_kit::base::input::{InputEvent, InputState};
-use gpui_kit::base::{Button, DialogChangeReason};
+use gpui_kit::TestSupportExt;
+use gpui_kit::base::{Button, DialogChangeReason, TestTextExt};
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
-    self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement, IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement,
-    Styled, Task, Window, px, relative,
+    self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Task, Window, px, relative,
 };
 
 use super::super::ui::state::LoadState;
 use crate::db::Db;
 use crate::platform::{self, DeviceInfo, DeviceState};
+use crate::resource::text::{self, CommonText, DeviceText};
 use crate::resource::{icons::Icon, strings};
 use crate::ui::{button, dialog, input, list_row, metrics, panel, table, theme, toast};
 
@@ -37,10 +39,10 @@ pub enum Tab {
 impl Tab {
     fn label(self) -> &'static str {
         match self {
-            Tab::Overview => strings::TAB_OVERVIEW,
-            Tab::Props => strings::TAB_PROPS,
-            Tab::Disk => strings::TAB_DISK,
-            Tab::Perf => strings::TAB_RUNTIME,
+            Tab::Overview => text::text(DeviceText::TabOverview),
+            Tab::Props => text::text(DeviceText::TabProps),
+            Tab::Disk => text::text(DeviceText::TabDisk),
+            Tab::Perf => text::text(DeviceText::TabPerf),
         }
     }
 
@@ -79,7 +81,7 @@ pub struct DevicePage {
 
 impl DevicePage {
     pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| input::state(window, cx, strings::DEVICE_SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| input::state(window, cx, text::text(DeviceText::SearchPlaceholder)));
         input::style(&search, cx);
         cx.subscribe(&search, |this, _input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -89,7 +91,9 @@ impl DevicePage {
         })
         .detach();
 
-        let wifi_input = cx.new(|cx| input::state(window, cx, strings::WIFI_IP_PLACEHOLDER));
+        let wifi_input = cx.new(|cx| {
+            input::state(window, cx, text::text(DeviceText::WifiIpPlaceholder))
+        });
         input::style(&wifi_input, cx);
         let perf = cx.new(|cx| PerfTab::new(db.clone(), window, cx));
 
@@ -267,7 +271,7 @@ impl DevicePage {
             .flex_col()
             .bg(t.device_column_bg)
             .border_r_1()
-            .border_color(t.border)
+            .border_color(t.border_strong)
             .child(self.device_column_head(t, cx))
             .child(self.device_list(t, cx))
             .child(self.device_column_foot(t, cx))
@@ -301,8 +305,7 @@ impl DevicePage {
             .flex_1()
             .min_h(px(0.))
             .overflow_y_scroll()
-            .px(px(8.))
-            .py(px(6.))
+            .px(px(6.))
             .flex()
             .flex_col()
             .gap(px(2.));
@@ -331,7 +334,31 @@ impl DevicePage {
                     })
                     .collect();
                 if rows.is_empty() {
-                    list = list.child(table::hint(t, strings::NO_MATCHING_DEVICES));
+                    if devices.is_empty() && query.is_empty() {
+                        // 原型 .ph 空态：未检测到设备 + 重新加载按钮。
+                        let reload =
+                            cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.refresh_devices(cx)
+                            });
+                        let mut empty = gpui::div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(metrics::GAP));
+                        empty = empty.child(table::hint(
+                            t,
+                            text::text(DeviceText::NoConnectedDevice),
+                        ));
+                        empty = empty.child(button::tiny(
+                            "device-reload",
+                            text::text(DeviceText::ReloadDevices),
+                            t,
+                            reload,
+                        ));
+                        list = list.child(empty);
+                    } else {
+                        list = list.child(table::hint(t, text::text(DeviceText::NoMatchingDevices)));
+                    }
                 }
                 for device in rows {
                     list = list.child(self.device_row(device, t, cx));
@@ -348,11 +375,32 @@ impl DevicePage {
         t: &theme::AppTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (status, color) = match device.state {
-            DeviceState::Online => (strings::DEVICE_STATUS_ONLINE, t.success),
-            DeviceState::Offline => (strings::DEVICE_STATUS_OFFLINE, t.text_dim),
-            DeviceState::Unauthorized => (strings::DEVICE_STATUS_UNAUTHORIZED, t.warning),
-            DeviceState::Other => (strings::DEVICE_STATUS_OFFLINE, t.text_dim),
+        // 原型 .device 状态 chip：在线 success_bg/success，其余 border_row/text_dim。
+        let (status, dot_color, chip_bg, chip_fg) = match device.state {
+            DeviceState::Online => (
+                text::text(DeviceText::StatusOnline),
+                t.success,
+                t.success_bg,
+                t.success,
+            ),
+            DeviceState::Offline => (
+                text::text(DeviceText::StatusOffline),
+                t.text_dim,
+                t.border_row,
+                t.text_dim,
+            ),
+            DeviceState::Unauthorized => (
+                text::text(DeviceText::StatusUnauthorized),
+                t.warning,
+                t.border_row,
+                t.text_dim,
+            ),
+            DeviceState::Other => (
+                text::text(DeviceText::StatusOffline),
+                t.text_dim,
+                t.border_row,
+                t.text_dim,
+            ),
         };
         let disabled = device.state != DeviceState::Online;
         let selected = self.selected.as_deref() == Some(device.serial.as_str());
@@ -366,43 +414,55 @@ impl DevicePage {
             this.select_device(serial.clone(), cx)
         });
 
+        // 原型行高 60：list_row::row 上下内边距各 7px，内容取 60-14。
         let content = gpui::div()
             .flex()
             .flex_col()
-            .gap(px(3.))
+            .justify_center()
+            .gap(px(metrics::GAP_XS))
             .min_w(px(0.))
             .flex_1()
-            .child(
-                gpui::div()
-                    .text_size(px(12.))
-                    .font_family(t.sans.clone())
-                    .text_color(t.text)
-                    .text_ellipsis()
-                    .child(name),
-            )
+            .h(px(metrics::DEVICE_ROW_H - 14.))
             .child(
                 gpui::div()
                     .flex()
                     .items_center()
-                    .gap(px(5.))
-                    .child(list_row::dot(color, 5.))
-                    .child(
-                        gpui::div()
-                            .text_size(px(10.))
-                            .font_family(t.mono.clone())
-                            .text_color(color)
-                            .child(status),
-                    )
+                    .gap(px(metrics::GAP_SM))
+                    .min_w(px(0.))
+                    .child(list_row::dot(dot_color, 5.))
                     .child(
                         gpui::div()
                             .flex_1()
                             .min_w(px(0.))
-                            .text_size(px(10.))
-                            .font_family(t.mono.clone())
-                            .text_color(t.text_dim)
+                            .text_size(px(metrics::TEXT_MD))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_family(t.sans.clone())
+                            .text_color(t.text)
                             .text_ellipsis()
-                            .child(device.serial.clone()),
+                            .child(name),
+                    )
+                    .child(
+                        gpui::div()
+                            .flex_shrink_0()
+                            .h(px(19.))
+                            .px(px(7.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(metrics::RADIUS_SM))
+                            .text_size(px(metrics::TEXT_XS))
+                            .font_family(t.sans.clone())
+                            .text_color(chip_fg)
+                            .bg(chip_bg)
+                            .child(SharedString::from(status).test_text(status)),
                     ),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(metrics::TEXT_XS))
+                    .font_family(t.mono.clone())
+                    .text_color(t.text_faint)
+                    .text_ellipsis()
+                    .child(device.serial.clone()),
             );
 
         list_row::row(
@@ -445,7 +505,7 @@ impl DevicePage {
             .hover(|s| s.border_color(t.primary).text_color(t.primary))
             .on_click(open)
             .child(button::svg_icon(Icon::Wifi, 13., t.text_weak))
-            .child(strings::WIFI_ADB_TITLE);
+            .child(text::text(DeviceText::WifiTitle));
         // 原型 .dev-status：分割线在按钮与状态行之间，26px 高、左右 12px、10px text_dim。
         let status = gpui::div()
             .h(px(26.))
@@ -458,9 +518,12 @@ impl DevicePage {
             .font_family(t.sans.clone())
             .text_color(t.text_dim)
             .child(if self.devices.is_loading() {
-                strings::LOADING_DEVICES.to_string()
+                text::text(DeviceText::LoadingDevices).to_string()
             } else {
-                strings::DEVICE_ONLINE_COUNT.replace("{}", &self.online_count().to_string())
+                text::format(
+                    DeviceText::OnlineCount,
+                    &[("count", &self.online_count().to_string())],
+                )
             });
         gpui::div().flex().flex_col().child(foot).child(status)
     }
@@ -487,12 +550,14 @@ impl DevicePage {
     }
 
     fn tabs_bar(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        // 原型 .tabs：30px 条、底色 table_head_bg、1px 下边线，tab 间距 2px。
         let mut bar = gpui::div()
             .flex()
             .items_center()
             .h(px(metrics::TAB_H))
-            .px(px(18.))
-            .gap(px(4.))
+            .px(px(12.))
+            .gap(px(2.))
+            .bg(t.table_head_bg)
             .border_b_1()
             .border_color(t.border);
 
@@ -516,40 +581,37 @@ impl DevicePage {
         bar.child(gpui::div().flex_1()).child(actions)
     }
 
-    fn tab_button(&self, tab: Tab, t: &theme::AppTokens, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn tab_button(&self, tab: Tab, t: &theme::AppTokens, cx: &mut Context<Self>) -> AnyElement {
+        // 原型 .tab：30px 满高、左右 12px、12px 字；active 主色 + 2px 下划线压住条边线。
         let active = self.tab == tab;
         let on_click = cx.listener(move |this, _: &ClickEvent, _window, cx| this.set_tab(tab, cx));
         gpui::div()
             .id(ElementId::from(tab.id()))
             .relative()
-            .h(px(26.))
-            .px(px(10.))
+            .h_full()
+            .px(px(12.))
             .flex()
             .items_center()
-            .rounded(px(4.))
             .cursor_pointer()
-            .when(active, |d| d.bg(t.selected))
-            .when(!active, |d| d.hover(|s| s.bg(t.hover)))
+            .text_size(px(metrics::TEXT_MD))
+            .font_family(t.sans.clone())
+            .text_color(if active { t.primary } else { t.text_weak })
+            .when(!active, |d| d.hover(|s| s.text_color(t.text_secondary)))
             .on_click(on_click)
-            .child(
-                gpui::div()
-                    .text_size(px(12.))
-                    .font_family(t.sans.clone())
-                    .text_color(if active { t.text } else { t.text_weak })
-                    .child(tab.label()),
-            )
+            .child(SharedString::from(tab.label()).test_text(tab.label()))
             .when(active, |d| {
                 d.child(
                     gpui::div()
                         .absolute()
-                        .left(px(10.))
-                        .right(px(10.))
-                        .bottom(px(-7.))
+                        .left_0()
+                        .right_0()
+                        .bottom(px(-1.))
                         .h(px(2.))
-                        .rounded(px(1.))
                         .bg(t.primary),
                 )
             })
+            .test_support()
+            .into_any_element()
     }
 
     fn tab_refresh(
@@ -595,10 +657,20 @@ impl DevicePage {
         };
 
         row = row
-            .child(button::tiny("device-home", "HOME", t, home))
-            .child(button::tiny("device-back", "BACK", t, back))
-            .child(button::tiny("device-settings", "系统设置", t, settings))
-            .child(button::tiny("device-developer", "开发者选项", t, developer));
+            .child(button::tiny("device-home", text::text(DeviceText::HomeKey), t, home))
+            .child(button::tiny("device-back", text::text(DeviceText::BackKey), t, back))
+            .child(button::tiny(
+                "device-settings",
+                text::text(DeviceText::OpenSystemSettings),
+                t,
+                settings,
+            ))
+            .child(button::tiny(
+                "device-developer",
+                text::text(DeviceText::OpenDeveloperOptions),
+                t,
+                developer,
+            ));
         row.into_any_element()
     }
 
@@ -648,7 +720,7 @@ impl DevicePage {
         Some(
             dialog::modal(
                 cx,
-                strings::WIFI_ADB_TITLE,
+                text::text(DeviceText::WifiTitle),
                 body,
                 footer,
                 t,
@@ -670,7 +742,7 @@ impl DevicePage {
                 .clone()
                 .unwrap_or_else(|| format!("adb connect {}", input_value.trim()));
             return wifi_placeholder(t)
-                .child(strings::CONNECTING)
+                .child(text::text(DeviceText::Connecting))
                 .child(wifi_placeholder_detail(t, t.text_dim).child(command));
         }
 
@@ -683,9 +755,14 @@ impl DevicePage {
             });
             return wifi_placeholder(t)
                 .child(button::svg_icon(Icon::Alert, 22., t.error))
-                .child(strings::ERR_ADB_CONNECT_FAILED)
+                .child(text::text(DeviceText::ErrAdbConnectFailed))
                 .child(wifi_placeholder_detail(t, t.text_faint).child(error))
-                .child(button::tiny("wifi-retry", "重试", t, back));
+                .child(button::tiny(
+                    "wifi-retry",
+                    text::text(CommonText::Retry),
+                    t,
+                    back,
+                ));
         }
 
         // 原型正常态：设备 IP（输入框与「连接」同行）+ 历史 IP 描边条目。
@@ -697,7 +774,7 @@ impl DevicePage {
         };
         let mut body = gpui::div().flex().flex_col().gap(px(12.));
         body = body
-            .child(field_label(strings::WIFI_IP_LABEL, t))
+            .child(field_label(text::text(DeviceText::WifiIpLabel), t))
             .child(
                 gpui::div()
                     .flex()
@@ -709,16 +786,25 @@ impl DevicePage {
                             .min_w(px(0.))
                             .child(input::field("wifi-ip", &self.wifi_input, None, t)),
                     )
-                    .child(button::secondary("wifi-connect", strings::CONNECT, t, connect)),
+                    .child(button::secondary(
+                        "wifi-connect",
+                        text::text(DeviceText::Connect),
+                        t,
+                        connect,
+                    )),
             )
-            .child(field_label(strings::WIFI_HISTORY_TITLE, t));
+            .child(field_label(
+                text::text(DeviceText::WifiHistoryTitle),
+                t,
+            ));
         if self.wifi_history.is_empty() {
+            let empty_text = text::text(DeviceText::WifiHistoryEmpty);
             body = body.child(
                 gpui::div()
                     .text_size(px(11.))
                     .font_family(t.sans.clone())
                     .text_color(t.text_dim)
-                    .child("暂无历史 IP"),
+                    .child(SharedString::from(empty_text).test_text(empty_text)),
             );
         } else {
             let mut hist = gpui::div().flex().flex_col().gap(px(4.));
@@ -769,7 +855,7 @@ impl DevicePage {
         }
         if ip.trim().is_empty() {
             // 原型：空 IP 仅 toast 提示，停留在表单态。
-            toast::error(window, cx, strings::ERR_WIFI_IP_EMPTY);
+            toast::error(window, cx, text::text(DeviceText::ErrWifiIpEmpty));
             return;
         }
 
@@ -793,7 +879,11 @@ impl DevicePage {
                     Ok(address) => {
                         this.wifi_open = false;
                         this.wifi_output = None;
-                        toast::success(window, cx, strings::WIFI_CONNECTED.replace("{}", &address));
+                        toast::success(
+                            window,
+                            cx,
+                            text::format(DeviceText::WifiConnected, &[("address", &address)]),
+                        );
                         this.refresh_devices(cx);
                     }
                     Err(error) => {
@@ -809,12 +899,12 @@ impl DevicePage {
 }
 
 /// 原型 .field label：10px text_weak。
-fn field_label(text: &'static str, t: &theme::AppTokens) -> Div {
+fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {
     gpui::div()
         .text_size(px(10.))
         .font_family(t.sans.clone())
         .text_color(t.text_weak)
-        .child(text)
+        .child(SharedString::from(label).test_text(label))
 }
 
 /// 原型 .ph：居中竖排占位列，11px text_weak。
@@ -884,7 +974,8 @@ impl Render for DevicePage {
             }
             LoadState::Ready(_) => match self.main_area(&t, cx) {
                 Some(area) => area.into_any_element(),
-                None => panel::centered(&t, strings::SELECT_DEVICE_FIRST).into_any_element(),
+                None => panel::centered(&t, text::text(DeviceText::SelectDeviceFirst))
+                    .into_any_element(),
             },
         };
 
@@ -908,10 +999,16 @@ impl Render for DevicePage {
 
 #[cfg(test)]
 mod tests {
-    use super::DevicePage;
+    use super::{DevicePage, strings};
     use crate::db::Db;
-    use crate::platform::{DeviceInfo, DeviceState};
+    use crate::platform::{DeviceInfo, DeviceState, DiskInfo};
+    use crate::resource::text::{self, DeviceText};
+    use gpui_kit::AppContext;
     use gpui_kit::TestAppContext;
+    use gpui_kit::base::test_support;
+    use gpui_kit::gpui::{
+        AnyWindowHandle, App, Bounds, Entity, Point, Size, Window, WindowBounds, WindowOptions, px,
+    };
     use gpui_kit::test::TestWindowExt;
     use std::sync::Arc;
 
@@ -921,6 +1018,65 @@ mod tests {
             state: DeviceState::Online,
             model: None,
         }
+    }
+
+    fn offline_device(serial: &str) -> DeviceInfo {
+        DeviceInfo {
+            serial: serial.into(),
+            state: DeviceState::Offline,
+            model: None,
+        }
+    }
+
+    fn rendered_texts(window: &Window) -> Vec<String> {
+        test_support::texts(window)
+            .into_iter()
+            .map(|entry| entry.text().to_string())
+            .collect()
+    }
+
+    fn has(texts: &[String], want: &str) -> bool {
+        texts.iter().any(|text| text == want)
+    }
+
+    /// 带 Root 插件层的测试窗口：toast / dialog 需要 `window.root::<Root>()`。
+    fn open_page(cx: &mut TestAppContext, db: Arc<Db>) -> (AnyWindowHandle, Entity<DevicePage>) {
+        cx.update(|cx| {
+            let (window, page) = gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: Point::default(),
+                        size: Size {
+                            width: px(1200.),
+                            height: px(800.),
+                        },
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| cx.new(|cx| DevicePage::new(db.clone(), window, cx)),
+            )
+            .expect("open test window");
+            (window, page)
+        })
+    }
+
+    fn drive<R>(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        f: impl FnOnce(&mut Window, &mut App) -> R,
+    ) -> R {
+        cx.update_window(window, |_, window, cx| f(window, cx))
+            .expect("update test window")
+    }
+
+    fn setup(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<DevicePage>) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let db = Arc::new(Db::in_memory().unwrap());
+        open_page(cx, db)
     }
 
     #[gpui_kit::test]
@@ -954,5 +1110,171 @@ mod tests {
             });
         });
         cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), None));
+    }
+
+    #[gpui_kit::test]
+    fn main_tabs_use_device_text_labels(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
+            });
+        });
+        let texts = drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            window.click("device-emulator-5554", cx);
+            window.render_frame(cx);
+            rendered_texts(window)
+        });
+        for want in [
+            text::text(DeviceText::TabOverview),
+            text::text(DeviceText::TabProps),
+            text::text(DeviceText::TabDisk),
+            text::text(DeviceText::TabPerf),
+        ] {
+            assert!(has(&texts, want), "缺少 Tab 文字 {want:?}：{texts:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn device_rows_and_empty_states_use_device_text(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        // 在线 + 离线设备：状态 chip 文字来自 DeviceText。
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(
+                    0,
+                    Ok(vec![device("emulator-5554"), offline_device("1A2B3C4D")]),
+                    cx,
+                );
+            });
+        });
+        let texts = drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            rendered_texts(window)
+        });
+        assert!(
+            has(&texts, text::text(DeviceText::StatusOnline)),
+            "缺少在线 chip：{texts:?}"
+        );
+        assert!(
+            has(&texts, text::text(DeviceText::StatusOffline)),
+            "缺少离线 chip：{texts:?}"
+        );
+
+        // 无设备且无过滤词：空态区分文案 + 重新加载按钮。
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| page.apply_devices(0, Ok(vec![]), cx));
+        });
+        let (texts, reload) = drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            (
+                rendered_texts(window),
+                window.try_find("device-reload").is_some(),
+            )
+        });
+        assert!(
+            has(&texts, text::text(DeviceText::NoConnectedDevice)),
+            "缺少无设备空态：{texts:?}"
+        );
+        assert!(reload, "无设备空态应带重新加载按钮");
+
+        // 有设备但过滤词无匹配：另一条空态文案。
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.query = "zzz".to_string();
+                page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
+            });
+        });
+        let texts = drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            rendered_texts(window)
+        });
+        assert!(
+            has(&texts, text::text(DeviceText::NoMatchingDevices)),
+            "缺少无匹配空态：{texts:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn wifi_dialog_texts_come_from_device_text(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
+            });
+        });
+        let texts = drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            window.click("device-wifi", cx);
+            window.render_frame(cx);
+            window.click("wifi-connect", cx); // 空 IP → toast 报错
+            window.render_frame(cx);
+            rendered_texts(window)
+        });
+        for want in [
+            text::text(DeviceText::WifiTitle),
+            text::text(DeviceText::WifiIpLabel),
+            text::text(DeviceText::WifiHistoryTitle),
+            text::text(DeviceText::WifiHistoryEmpty),
+            strings::CANCEL,
+            text::text(DeviceText::Connect),
+            text::text(DeviceText::ErrWifiIpEmpty),
+        ] {
+            assert!(has(&texts, want), "缺少 WiFi 弹窗文字 {want:?}：{texts:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn disk_table_headers_use_device_text(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
+            });
+        });
+        drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            window.click("device-emulator-5554", cx);
+            window.render_frame(cx);
+            window.click("tab-disk", cx);
+        });
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.disk.update(cx, |tab, cx| {
+                    tab.set_ready_for_test(vec![DiskInfo {
+                        filesystem: "/dev/block/dm-0".to_string(),
+                        size: "116G".to_string(),
+                        used: "92G".to_string(),
+                        available: "24G".to_string(),
+                        use_percent: "80%".to_string(),
+                        mounted_on: "/data".to_string(),
+                    }]);
+                    cx.notify();
+                });
+            });
+        });
+        let texts = drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            rendered_texts(window)
+        });
+        for want in [
+            text::text(DeviceText::DiskFilesystem),
+            text::text(DeviceText::DiskSize),
+            text::text(DeviceText::DiskUsed),
+            text::text(DeviceText::DiskAvailable),
+            text::text(DeviceText::DiskUsePercent),
+            text::text(DeviceText::DiskMountedOn),
+        ] {
+            assert!(has(&texts, want), "缺少磁盘表头 {want:?}：{texts:?}");
+        }
+    }
+
+    #[test]
+    fn refresh_interval_label_formats_seconds() {
+        assert_eq!(
+            text::format(DeviceText::SecondsFmt, &[("secs", "1")]),
+            "1 秒"
+        );
     }
 }

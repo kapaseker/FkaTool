@@ -5,9 +5,10 @@ use gpui_kit::gpui::{
 };
 
 use crate::platform::{self, DiskInfo};
-use crate::resource::{icons::Icon, strings};
+use crate::resource::text::{self, DeviceText};
+use crate::resource::icons::Icon;
 use crate::ui::state::LoadState;
-use crate::ui::{button, panel, progress, table, theme};
+use crate::ui::{button, metrics, panel, progress, table, theme};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SortKey {
@@ -22,12 +23,12 @@ enum SortKey {
 impl SortKey {
     fn label(self) -> &'static str {
         match self {
-            SortKey::Filesystem => "文件系统",
-            SortKey::Size => "总容量",
-            SortKey::Used => "已用",
-            SortKey::Available => "可用",
-            SortKey::Percent => "使用率",
-            SortKey::MountedOn => "挂载点",
+            SortKey::Filesystem => text::text(DeviceText::DiskFilesystem),
+            SortKey::Size => text::text(DeviceText::DiskSize),
+            SortKey::Used => text::text(DeviceText::DiskUsed),
+            SortKey::Available => text::text(DeviceText::DiskAvailable),
+            SortKey::Percent => text::text(DeviceText::DiskUsePercent),
+            SortKey::MountedOn => text::text(DeviceText::DiskMountedOn),
         }
     }
 
@@ -69,6 +70,12 @@ pub struct DiskTab {
 }
 
 impl DiskTab {
+    #[cfg(test)]
+    pub(super) fn set_ready_for_test(&mut self, disks: Vec<DiskInfo>) {
+        self.serial = Some("test-device".to_string());
+        self.disks = LoadState::Ready(disks);
+    }
+
     pub fn new() -> Self {
         Self {
             serial: None,
@@ -190,7 +197,7 @@ impl Render for DiskTab {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
         if self.serial.is_none() {
-            return panel::centered(&t, strings::SELECT_DEVICE_FIRST).into_any_element();
+            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
         }
 
         let reload = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
@@ -234,7 +241,9 @@ impl Render for DiskTab {
             }
             LoadState::Ready(disks) => {
                 if disks.is_empty() {
-                    body.push(table::hint(&t, strings::NO_DISK_INFO).into_any_element());
+                    body.push(
+                        table::hint(&t, text::text(DeviceText::NoDisk)).into_any_element(),
+                    );
                 }
                 for disk in self.sorted(disks) {
                     let percent = parse_percent(&disk.use_percent);
@@ -307,8 +316,9 @@ impl Render for DiskTab {
         gpui::div()
             .h_full()
             .w_full()
-            .p(px(18.))
-            .py(px(14.))
+            .pt(px(metrics::PAGE_PT))
+            .px(px(metrics::PAGE_PX))
+            .pb(px(metrics::PAGE_PX))
             .child(
                 panel::panel(&t)
                     .h_full()
@@ -318,8 +328,8 @@ impl Render for DiskTab {
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .child(panel::title(strings::DISK_INFO_TITLE, &t))
-                            .child(panel::meta(strings::DISK_META, &t)),
+                            .child(panel::title(text::text(DeviceText::DiskInfoTitle), &t))
+                            .child(panel::meta(text::text(DeviceText::DiskMeta), &t)),
                         button::icon_button("disk-refresh", Icon::Refresh, &t, reload),
                     ))
                     .child(head)

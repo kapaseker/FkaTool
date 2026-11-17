@@ -1,14 +1,14 @@
 use gpui_kit::AppContext;
-use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, px,
 };
 
 use crate::platform::{self, DeviceProp, SignatureInfo};
+use crate::resource::text::{self, DeviceText};
 use crate::resource::{icons::Icon, strings};
 use crate::ui::state::LoadState;
-use crate::ui::{button, panel, table, theme, toast};
+use crate::ui::{button, metrics, panel, table, theme, toast};
 
 /// 概览 Tab：设备信息（getprop 节选）+ 系统签名。
 pub struct OverviewTab {
@@ -113,8 +113,8 @@ impl OverviewTab {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(panel::title(strings::DEVICE_INFO_TITLE, t))
-                .child(panel::meta(strings::DEVICE_INFO_META, t)),
+                .child(panel::title(text::text(DeviceText::DeviceInfoTitle), t))
+                .child(panel::meta(text::text(DeviceText::DeviceInfoMeta), t)),
             gpui::div(),
         );
 
@@ -134,30 +134,31 @@ impl OverviewTab {
                     .as_deref()
                     .map(|serial| {
                         if serial.contains(':') {
-                            strings::TRANSPORT_WIFI
+                            text::text(DeviceText::TransportWifi)
                         } else {
-                            strings::TRANSPORT_USB
+                            text::text(DeviceText::TransportUsb)
                         }
                     })
                     .unwrap_or("-");
-                let mut rows = gpui::div().flex().flex_col().p(px(14.));
-                for (label, value) in [
-                    ("model", self.value("ro.product.model")),
-                    ("serialno", self.value("ro.serialno")),
-                    ("release", self.value("ro.build.version.release")),
-                    ("abi", self.value("ro.product.cpu.abi")),
-                    ("build.type", self.value("ro.build.type")),
-                    ("fingerprint", self.value("ro.build.fingerprint")),
+                // 原型 .kv 行直接铺满面板体（行自带 12px 左右内边距）。
+                let mut rows = gpui::div().flex().flex_col();
+                for (label, value, mono) in [
+                    ("model", self.value("ro.product.model"), false),
+                    ("serialno", self.value("ro.serialno"), true),
+                    ("release", self.value("ro.build.version.release"), false),
+                    ("abi", self.value("ro.product.cpu.abi"), false),
+                    ("build.type", self.value("ro.build.type"), false),
+                    ("fingerprint", self.value("ro.build.fingerprint"), true),
                 ] {
                     rows = rows.child(panel::kv(
                         label,
                         value.unwrap_or_else(|| "-".to_string()),
                         t,
-                        true,
+                        mono,
                     ));
                 }
                 rows = rows.child(panel::kv(
-                    strings::DEVICE_INFO_TRANSPORT,
+                    text::text(DeviceText::TransportLabel),
                     transport.to_string(),
                     t,
                     false,
@@ -175,9 +176,9 @@ impl OverviewTab {
         let action = button::tiny_primary(
             "signature-fetch",
             if self.signature.ready().is_some() {
-                "重新获取"
+                text::text(DeviceText::RefetchSignature)
             } else {
-                "获取设备签名"
+                text::text(DeviceText::GetSignature)
             },
             t,
             fetch,
@@ -189,20 +190,20 @@ impl OverviewTab {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(panel::title(strings::SYSTEM_SIGNATURE_TITLE, t))
-                .when(fetching, |d| {
-                    d.child(panel::meta(strings::REFRESHING_SIGNATURE, t))
-                }),
+                .child(panel::title(text::text(DeviceText::SignatureTitle), t))
+                .child(panel::meta(
+                    if fetching {
+                        text::text(DeviceText::RefreshingSignature)
+                    } else {
+                        text::text(DeviceText::SignatureMeta)
+                    },
+                    t,
+                )),
             action,
         );
 
         let body: Div = match &self.signature {
-            LoadState::Idle => gpui::div()
-                .p(px(14.))
-                .text_size(px(11.))
-                .font_family(t.sans.clone())
-                .text_color(t.text_faint)
-                .child(strings::SIGNATURE_EMPTY_HINT),
+            LoadState::Idle => panel::empty(t, text::text(DeviceText::SignatureEmptyHint)),
             LoadState::Loading => gpui::div()
                 .p(px(14.))
                 .child(table::skeleton(t, &[0.8, 0.6, 0.6])),
@@ -225,9 +226,10 @@ impl OverviewTab {
                     button::icon_small(ElementId::from(id), Icon::Copy, t.text_weak, t, listener)
                 };
 
-                let mut rows = gpui::div().flex().flex_col().gap(px(8.)).p(px(14.));
+                // 原型 .sig-row 直接铺满面板体（行自带 12px 左右内边距）。
+                let mut rows = gpui::div().flex().flex_col();
                 rows = rows.child(signature_row(
-                    strings::PULL_PATH_LABEL,
+                    text::text(DeviceText::PullPathLabel),
                     info.pulled_apk_path.display().to_string(),
                     t,
                     None,
@@ -258,17 +260,22 @@ fn signature_row(
     t: &theme::AppTokens,
     action: Option<AnyElement>,
 ) -> Div {
+    // 原型 .sig-row：36px 行高、12px 内边距、分隔线；标签 64px 10px 弱色。
     gpui::div()
         .flex()
         .items_center()
+        .h(px(36.))
+        .px(px(12.))
         .gap(px(10.))
+        .border_b_1()
+        .border_color(t.border_row)
         .child(
             gpui::div()
-                .w(px(84.))
+                .w(px(64.))
                 .flex_shrink_0()
                 .text_size(px(10.))
                 .font_family(t.mono.clone())
-                .text_color(t.text_faint)
+                .text_color(t.text_weak)
                 .child(label),
         )
         .child(
@@ -278,6 +285,7 @@ fn signature_row(
                 .text_size(px(11.))
                 .font_family(t.mono.clone())
                 .text_color(t.text_secondary)
+                .text_ellipsis()
                 .child(value),
         )
         .children(action)
@@ -287,7 +295,7 @@ impl Render for OverviewTab {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
         if self.serial.is_none() {
-            return panel::centered(&t, strings::SELECT_DEVICE_FIRST).into_any_element();
+            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
         }
         gpui::div()
             .flex_1()
@@ -300,8 +308,9 @@ impl Render for OverviewTab {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .px(px(18.))
-                    .py(px(14.))
+                    .pt(px(metrics::PAGE_PT))
+                    .px(px(metrics::PAGE_PX))
+                    .pb(px(metrics::PAGE_PX))
                     .child(self.info_panel(&t, cx))
                     .child(self.signature_panel(&t, cx)),
             )

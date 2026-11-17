@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::resource::strings;
+use crate::resource::text::{self, DeviceText};
 use anyhow::{Context, Result, anyhow, bail};
 use log::{debug, warn};
 use quick_xml::events::Event;
@@ -80,10 +81,12 @@ pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
     let output = new_command("adb")
         .args(["devices", "-l"])
         .output()
-        .context(strings::ERR_RUN_ADB_DEVICES_FAILED)?;
+        .context(text::text(DeviceText::ErrRunAdbDevicesFailed))?;
     if !output.status.success() {
-        let message = strings::ERR_ADB_DEVICES_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        let message = text::format(
+            DeviceText::ErrAdbDevicesNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        );
         bail!(message);
     }
 
@@ -132,10 +135,12 @@ pub fn open_system_settings(serial: &str) -> Result<()> {
             "com.android.settings/.Settings",
         ])
         .output()
-        .context(strings::ERR_OPEN_SYSTEM_SETTINGS_FAILED)?;
+        .context(text::text(DeviceText::ErrOpenSettingsFailed))?;
     if !output.status.success() {
-        let message = strings::ERR_OPEN_SYSTEM_SETTINGS_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        let message = text::format(
+            DeviceText::ErrOpenSettingsNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        );
         bail!(message);
     }
     Ok(())
@@ -153,10 +158,12 @@ pub fn open_developer_options(serial: &str) -> Result<()> {
             "android.settings.APPLICATION_DEVELOPMENT_SETTINGS",
         ])
         .output()
-        .context(strings::ERR_OPEN_DEVELOPER_OPTIONS_FAILED)?;
+        .context(text::text(DeviceText::ErrOpenDeveloperFailed))?;
     if !output.status.success() {
-        let message = strings::ERR_OPEN_DEVELOPER_OPTIONS_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        let message = text::format(
+            DeviceText::ErrOpenDeveloperNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        );
         bail!(message);
     }
     Ok(())
@@ -181,10 +188,12 @@ pub fn list_device_props(serial: &str) -> Result<Vec<DeviceProp>> {
     let output = new_command("adb")
         .args(["-s", serial, "shell", "getprop"])
         .output()
-        .context(strings::ERR_RUN_ADB_GETPROP_FAILED)?;
+        .context(text::text(DeviceText::ErrRunGetpropFailed))?;
     if !output.status.success() {
-        let message = strings::ERR_ADB_GETPROP_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        let message = text::format(
+            DeviceText::ErrGetpropNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        );
         bail!(message);
     }
 
@@ -214,10 +223,12 @@ pub fn list_device_permissions(serial: &str) -> Result<Vec<DevicePermission>> {
     let output = new_command("adb")
         .args(["-s", serial, "shell", "pm", "list", "permissions", "-f"])
         .output()
-        .context(strings::ERR_RUN_ADB_PERMISSIONS_FAILED)?;
+        .context(text::text(DeviceText::ErrRunPermissionsFailed))?;
     if !output.status.success() {
-        let message = strings::ERR_ADB_PERMISSIONS_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        let message = text::format(
+            DeviceText::ErrPermissionsNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        );
         bail!(message);
     }
 
@@ -285,10 +296,13 @@ pub fn fetch_framework_signature(serial: &str) -> Result<SignatureInfo> {
 }
 
 fn pull_framework_res(serial: &str) -> Result<PathBuf> {
-    let cwd = std::env::current_dir().context(strings::ERR_READ_CURRENT_DIR_FAILED)?;
+    let cwd = std::env::current_dir().context(text::text(DeviceText::ErrReadCurrentDirFailed))?;
     let device_dir = cwd.join("temp").join(sanitize_device_dir_name(serial));
     std::fs::create_dir_all(&device_dir).with_context(|| {
-        strings::ERR_CREATE_DIR_FAILED.replace("{}", &device_dir.display().to_string())
+        text::format(
+            DeviceText::ErrCreateDirFailed,
+            &[("path", &device_dir.display().to_string())],
+        )
     })?;
 
     let target_path = device_dir.join("framework-res.apk");
@@ -301,12 +315,18 @@ fn pull_framework_res(serial: &str) -> Result<PathBuf> {
             target_path.to_string_lossy().as_ref(),
         ])
         .output()
-        .with_context(|| strings::ERR_PULL_FRAMEWORK_FAILED.replace("{serial}", serial))?;
+        .with_context(|| {
+            text::format(DeviceText::ErrPullFrameworkFailed, &[("serial", serial)])
+        })?;
 
     if !output.status.success() {
-        let message = strings::ERR_PULL_FRAMEWORK_NON_ZERO
-            .replacen("{}", serial, 1)
-            .replacen("{}", String::from_utf8_lossy(&output.stderr).trim(), 1);
+        let message = text::format(
+            DeviceText::ErrPullFrameworkNonZero,
+            &[
+                ("serial", serial),
+                ("error", String::from_utf8_lossy(&output.stderr).trim()),
+            ],
+        );
         bail!(message);
     }
 
@@ -342,16 +362,18 @@ fn read_apk_fingerprint(apk_path: &Path) -> Result<(String, String)> {
             apk_path.to_string_lossy().as_ref(),
         ])
         .output()
-        .context(strings::ERR_RUN_KEYTOOL_FAILED)?;
+        .context(text::text(DeviceText::ErrRunKeytoolFailed))?;
 
     if !keytool_output.status.success() {
-        let message = strings::ERR_READ_SIGNATURE_FAILED
-            .replace("{}", String::from_utf8_lossy(&keytool_output.stderr).trim());
+        let message = text::format(
+            DeviceText::ErrReadSignatureFailed,
+            &[("error", String::from_utf8_lossy(&keytool_output.stderr).trim())],
+        );
         bail!(message);
     }
 
     let stdout = String::from_utf8_lossy(&keytool_output.stdout);
-    parse_sha1_sha256(&stdout).ok_or_else(|| anyhow!(strings::ERR_PARSE_SHA_FAILED))
+    parse_sha1_sha256(&stdout).ok_or_else(|| anyhow!(text::text(DeviceText::ErrParseShaFailed)))
 }
 
 fn parse_sha1_sha256(text: &str) -> Option<(String, String)> {
@@ -729,7 +751,7 @@ pub fn connect_adb_wifi(ip: &str) -> Result<String> {
     let output = new_command("adb")
         .args(["connect", &addr])
         .output()
-        .context("执行 adb connect 失败")?;
+        .context(text::text(DeviceText::ErrAdbConnectExec))?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if stdout.contains("connected to") {
         Ok(addr)
@@ -744,10 +766,12 @@ pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
     let output = new_command("adb")
         .args(["-s", serial, "shell", "df", "-h"])
         .output()
-        .context(strings::ERR_RUN_DF_FAILED)?;
+        .context(text::text(DeviceText::ErrRunDfFailed))?;
     if !output.status.success() {
-        let message =
-            strings::ERR_DF_NON_ZERO.replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        let message = text::format(
+            DeviceText::ErrDfNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        );
         bail!(message);
     }
 
@@ -803,11 +827,11 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
     let output = new_command("adb")
         .args(["-s", serial, "shell", "top", "-b", "-n", "1"])
         .output()
-        .context(strings::ERR_RUN_TOP_FAILED)?;
+        .context(text::text(DeviceText::ErrRunTopFailed))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         warn!("top stderr: {}", stderr);
-        let message = strings::ERR_TOP_NON_ZERO.replace("{}", &stderr);
+        let message = text::format(DeviceText::ErrTopNonZero, &[("error", &stderr)]);
         bail!(message);
     }
 
@@ -979,10 +1003,12 @@ pub fn fetch_package_list(serial: &str) -> Result<HashSet<String>> {
     let output = new_command("adb")
         .args(["-s", serial, "shell", "pm", "list", "packages"])
         .output()
-        .context(strings::ERR_RUN_PM_LIST_FAILED)?;
+        .context(text::text(DeviceText::ErrRunPmListFailed))?;
     if !output.status.success() {
-        let message = strings::ERR_PM_LIST_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        let message = text::format(
+            DeviceText::ErrPmListNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        );
         bail!(message);
     }
 
@@ -1002,10 +1028,12 @@ pub fn kill_process(serial: &str, package_name: &str) -> Result<()> {
     let output = new_command("adb")
         .args(["-s", serial, "shell", "am", "force-stop", package_name])
         .output()
-        .context(strings::ERR_RUN_AM_FORCE_STOP_FAILED)?;
+        .context(text::text(DeviceText::ErrRunForceStopFailed))?;
     if !output.status.success() {
-        let message = strings::ERR_AM_FORCE_STOP_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
+        let message = text::format(
+            DeviceText::ErrForceStopNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        );
         bail!(message);
     }
     Ok(())

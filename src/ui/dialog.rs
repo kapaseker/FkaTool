@@ -1,4 +1,4 @@
-use gpui_kit::base::{Dialog, DialogChangeReason, DialogPopup};
+use gpui_kit::base::{Dialog, DialogChangeReason, DialogPopup, TestTextExt};
 use gpui_kit::gpui::{
     self, App, ClickEvent, FocusHandle, FontWeight, IntoElement, ParentElement, SharedString,
     Styled, Window, hsla, px,
@@ -53,7 +53,7 @@ pub fn modal(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .font_family(t.sans.clone())
                                 .text_color(t.text)
-                                .child(title),
+                                .child(title.clone().test_text(title)),
                         )
                         .child(super::button::icon_button(
                             "dialog-close",

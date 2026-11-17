@@ -1,11 +1,7 @@
 // General
 // 外壳/共享组件文案（APP_TITLE/REFRESH/CLOSE/NAV_*/TOOLS_*/INSTALLED 等）
-// 已迁入 `resource::text::{shell, common}`；以下为仍被页面引用的跨页共享条目。
-pub const GET_DEVICE_SIGNATURE: &str = "获取设备签名";
-pub const OPEN_SYSTEM_SETTINGS: &str = "打开系统设置";
-pub const OPEN_DEVELOPER_OPTIONS: &str = "打开开发者选项";
-pub const SEND_HOME_KEY: &str = "HOME";
-pub const SEND_BACK_KEY: &str = "BACK";
+// 已迁入 `resource::text::{shell, common}`；设备页文案已迁入 `resource::text::device`。
+// 以下为仍被页面引用的跨页共享条目。
 pub const SAVE: &str = "保存";
 pub const CANCEL: &str = "取消";
 pub const EDIT: &str = "编辑";
@@ -17,122 +13,15 @@ pub const TOOL_KEYTOOL: &str = "keytool";
 pub const TOOL_APKSIGNER: &str = "apksigner";
 pub const TOOL_AAPT2: &str = "aapt2";
 
-// WiFi ADB
-pub const WIFI_ADB_TITLE: &str = "WiFi ADB 连接";
-pub const WIFI_IP_LABEL: &str = "设备 IP";
-pub const WIFI_IP_PLACEHOLDER: &str = "请输入设备 IP 地址";
-pub const CONNECT: &str = "连接";
-pub const CONNECTING: &str = "正在连接...";
-pub const ERR_WIFI_IP_EMPTY: &str = "IP 地址不能为空";
-pub const ERR_ADB_CONNECT_FAILED: &str = "ADB 连接失败";
-pub const TOOLTIP_WIFI_ADB: &str = "WiFi ADB 连接";
-
-// Device page tooltips
-pub const TOOLTIP_RUNTIME_INFO: &str = "运行时信息";
-pub const TOOLTIP_DISK_INFO: &str = "磁盘信息";
-pub const TOOLTIP_DEVICE_PROPS: &str = "设备属性";
-pub const TOOLTIP_REFRESH: &str = "刷新";
-
-// Device page
-pub const DEVICE_LABEL: &str = "设备";
-pub const DEVICE_PLACEHOLDER: &str = "请选择设备";
-pub const RELOAD_DEVICES: &str = "重新加载设备";
-pub const LOADING_DEVICES: &str = "正在加载设备列表...";
-pub const NO_CONNECTED_DEVICE: &str = "未检测到在线设备（adb devices）";
-pub const SELECT_DEVICE_FIRST: &str = "请先选择设备";
-pub const REFRESHING_SIGNATURE: &str = "正在获取系统签名...";
-pub const SYSTEM_SIGNATURE_TITLE: &str = "系统签名（framework-res）";
-pub const PULL_PATH_LABEL: &str = "拉取路径";
+// 跨页共享：概览/APK 签名行、复制反馈、条目计数。
 pub const SHA1_LABEL: &str = "SHA1";
 pub const SHA256_LABEL: &str = "SHA256";
+pub const COPIED: &str = "已复制";
+pub const ITEM_COUNT: &str = "{} 项";
 
 // Startup page 专属文案已迁入 `resource::text::startup`；以下为跨页共享条目。
 pub const FIELD_NAME: &str = "名称";
 pub const FIELD_DIR: &str = "目录";
-
-// Platform errors
-pub const ERR_RUN_ADB_DEVICES_FAILED: &str = "执行 `adb devices` 失败";
-pub const ERR_ADB_DEVICES_NON_ZERO: &str = "`adb devices` 返回失败：{}";
-pub const ERR_READ_CURRENT_DIR_FAILED: &str = "读取当前运行目录失败";
-pub const ERR_CREATE_DIR_FAILED: &str = "创建目录失败：{}";
-pub const ERR_PULL_FRAMEWORK_FAILED: &str = "拉取 framework-res.apk 失败（设备：{serial}）";
-pub const ERR_PULL_FRAMEWORK_NON_ZERO: &str = "拉取 framework-res.apk 失败（设备：{}）：{}";
-pub const ERR_RUN_KEYTOOL_FAILED: &str = "执行 keytool 失败，请确认 JDK 已安装且 `keytool` 可用";
-pub const ERR_READ_SIGNATURE_FAILED: &str = "读取签名失败：{}";
-pub const ERR_PARSE_SHA_FAILED: &str = "解析 SHA1/SHA256 失败";
-
-// Disk page
-pub const DISK_INFO_TITLE: &str = "磁盘信息";
-pub const DISK_FILESYSTEM: &str = "文件系统";
-pub const DISK_SIZE: &str = "总容量";
-pub const DISK_USED: &str = "已用";
-pub const DISK_AVAILABLE: &str = "可用";
-pub const DISK_USE_PERCENT: &str = "使用率";
-pub const DISK_MOUNTED_ON: &str = "挂载点";
-pub const LOADING_DISK_INFO: &str = "正在获取磁盘信息...";
-pub const NO_DISK_INFO: &str = "未获取到磁盘信息";
-pub const ERR_RUN_DF_FAILED: &str = "执行 `df -h` 失败";
-pub const ERR_DF_NON_ZERO: &str = "`df -h` 返回失败：{}";
-
-// Device props
-pub const DEVICE_PROPS_TITLE: &str = "设备属性（getprop）";
-pub const PROP_SEARCH_PLACEHOLDER: &str = "搜索属性名...";
-pub const LOADING_PROPS: &str = "正在加载设备属性...";
-pub const NO_PROPS: &str = "未获取到设备属性";
-pub const NO_MATCHING_PROPS: &str = "没有匹配的属性";
-pub const ERR_RUN_ADB_GETPROP_FAILED: &str = "执行 `adb getprop` 失败";
-pub const ERR_ADB_GETPROP_NON_ZERO: &str = "`adb getprop` 返回失败：{}";
-
-// Device permissions
-pub const TAB_PROPS: &str = "属性";
-pub const TAB_PERMISSIONS: &str = "权限";
-pub const PROP_KEY_LABEL: &str = "属性名";
-pub const PROP_VALUE_LABEL: &str = "值";
-pub const PERMISSION_NAME_LABEL: &str = "权限";
-pub const PERMISSION_SEARCH_PLACEHOLDER: &str = "搜索权限名...";
-pub const LOADING_PERMISSIONS: &str = "正在加载设备权限...";
-pub const NO_PERMISSIONS: &str = "未获取到设备权限";
-pub const NO_MATCHING_PERMISSIONS: &str = "没有匹配的权限";
-pub const PERMISSION_PROTECTION_LEVEL: &str = "protectionLevel";
-pub const FILTER_PROTECTION_LEVEL: &str = "保护级别过滤：";
-pub const ERR_RUN_ADB_PERMISSIONS_FAILED: &str = "执行 `pm list permissions` 失败";
-pub const ERR_ADB_PERMISSIONS_NON_ZERO: &str = "`pm list permissions` 返回失败：{}";
-pub const ERR_OPEN_SYSTEM_SETTINGS_FAILED: &str = "打开系统设置失败";
-pub const ERR_OPEN_SYSTEM_SETTINGS_NON_ZERO: &str = "打开系统设置失败：{}";
-pub const ERR_OPEN_DEVELOPER_OPTIONS_FAILED: &str = "打开开发者选项失败";
-pub const ERR_OPEN_DEVELOPER_OPTIONS_NON_ZERO: &str = "打开开发者选项失败：{}";
-
-// Runtime page
-pub const RUNTIME_INFO_TITLE: &str = "运行时信息";
-pub const LOADING_RUNTIME_INFO: &str = "正在获取运行时信息...";
-pub const NO_RUNTIME_INFO: &str = "未获取到运行时信息";
-pub const CPU_USAGE_TITLE: &str = "CPU 使用率";
-pub const MEM_USAGE_TITLE: &str = "内存使用率";
-pub const CPU_USER_LABEL: &str = "用户";
-pub const CPU_SYSTEM_LABEL: &str = "系统";
-pub const CPU_IDLE_LABEL: &str = "空闲";
-pub const MEM_USED_LABEL: &str = "已用";
-pub const MEM_TOTAL_LABEL: &str = "总计";
-pub const MEM_FREE_LABEL: &str = "空闲";
-pub const ERR_RUN_TOP_FAILED: &str = "执行 `top` 失败";
-pub const ERR_TOP_NON_ZERO: &str = "`top` 返回失败：{}";
-pub const REFRESH_INTERVAL: &str = "刷新间隔";
-pub const PROCESS_LIST_TITLE: &str = "进程列表";
-pub const PROCESS_TABLE_HEADER_PID: &str = "PID";
-pub const PROCESS_TABLE_HEADER_USER: &str = "USER";
-pub const PROCESS_TABLE_HEADER_CPU: &str = "CPU%";
-pub const PROCESS_TABLE_HEADER_MEM: &str = "MEM%";
-pub const PROCESS_TABLE_HEADER_TIME: &str = "TIME";
-pub const PROCESS_TABLE_HEADER_ARGS: &str = "ARGS";
-pub const PROCESS_SEARCH_PLACEHOLDER: &str = "搜索 PID 或命令...";
-pub const TOOLTIP_CLEAR_INPUT: &str = "清除输入";
-pub const ERR_RUN_PM_LIST_FAILED: &str = "执行 `pm list packages` 失败";
-pub const ERR_PM_LIST_NON_ZERO: &str = "`pm list packages` 返回失败：{}";
-pub const ERR_RUN_AM_FORCE_STOP_FAILED: &str = "执行 `am force-stop` 失败";
-pub const ERR_AM_FORCE_STOP_NON_ZERO: &str = "`am force-stop` 返回失败：{}";
-pub const KILL_PROCESS_SUCCESS: &str = "已停止进程：{}";
-pub const TOOLTIP_KILL_PROCESS: &str = "停止进程";
-pub const KILL_PROCESS_FAILED: &str = "停止进程失败：{}";
 
 // APK page
 pub const APK_FILE_PLACEHOLDER: &str = "请选择 APK 文件";
@@ -224,35 +113,3 @@ pub const ERR_GIT_STATUS_NON_ZERO: &str = "`git status` 返回失败：{}";
 
 // Shell (S0)：外壳文案已迁入 `resource::text::shell`；「仓库」一词仍被仓库页面包屑引用，暂留。
 pub const NAV_REPO: &str = "仓库";
-
-// Device page (S1)
-pub const TAB_OVERVIEW: &str = "概览";
-pub const TAB_DISK: &str = "磁盘";
-pub const TAB_RUNTIME: &str = "性能";
-pub const DEVICE_SEARCH_PLACEHOLDER: &str = "搜索序列号或型号...";
-pub const DEVICE_ONLINE_COUNT: &str = "{} 台设备在线";
-pub const DEVICE_STATUS_ONLINE: &str = "在线";
-pub const DEVICE_STATUS_OFFLINE: &str = "离线";
-pub const DEVICE_STATUS_UNAUTHORIZED: &str = "未授权";
-pub const NO_MATCHING_DEVICES: &str = "没有匹配的设备";
-pub const DEVICE_INFO_TITLE: &str = "设备信息";
-pub const DEVICE_INFO_META: &str = "adb shell getprop · 节选";
-pub const DEVICE_INFO_TRANSPORT: &str = "传输方式";
-pub const TRANSPORT_USB: &str = "USB";
-pub const TRANSPORT_WIFI: &str = "WiFi (adb tcp)";
-pub const SIGNATURE_EMPTY_HINT: &str = "未获取系统签名，点击右上角按钮拉取 framework-res 证书";
-pub const COPY: &str = "复制";
-pub const COPIED: &str = "已复制";
-pub const ITEM_COUNT: &str = "{} 项";
-pub const PROTECTION_ALL: &str = "全部";
-pub const PACKAGES_LOADING: &str = "正在加载包列表...";
-pub const NO_MATCHING_PROCESS: &str = "没有匹配的进程";
-pub const KILL_CONFIRM_TITLE: &str = "结束进程";
-pub const KILL_CONFIRM_MESSAGE: &str = "确定要结束该进程吗？";
-pub const KILL_CONFIRM_RISK: &str = "强制结束进程可能导致系统异常。";
-pub const KILL_CONFIRM_ACTION: &str = "确认结束";
-pub const WIFI_HISTORY_TITLE: &str = "历史 IP";
-pub const WIFI_CONNECTED: &str = "已连接：{}";
-pub const CPU_TOTAL: &str = "总使用率";
-pub const SECONDS: &str = "{} 秒";
-pub const DISK_META: &str = "df -h · 点击表头排序";

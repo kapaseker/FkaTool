@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui_kit::base::{Root, RootPlugin};
+use gpui_kit::base::{Root, RootPlugin, TestTextExt};
 use gpui_kit::gpui::{
     self, App, Context, IntoElement, ParentElement, Render, SharedString, Styled, Window, px,
 };
@@ -86,7 +86,7 @@ fn toast_row(message: &Message, t: &AppTokens) -> gpui::Div {
                 .text_size(px(TEXT_SM))
                 .font_family(t.sans.clone())
                 .text_color(t.text_secondary)
-                .child(message.text.clone()),
+                .child(message.text.clone().test_text(message.text.clone())),
         )
         .child(
             gpui::div()

@@ -20,7 +20,7 @@ pub fn dropdown(
     label: impl Into<SharedString>,
     open: bool,
     selected: usize,
-    options: Vec<&'static str>,
+    options: Vec<SharedString>,
     width: f32,
     t: &AppTokens,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -97,7 +97,7 @@ pub fn dropdown(
                         } else {
                             t.text_secondary
                         })
-                        .child(*option),
+                        .child(option.clone()),
                 ),
         );
     }

@@ -7,18 +7,25 @@ use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::base::{DialogChangeReason, v_virtual_list};
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, IntoElement,
-    ParentElement, Pixels, Render, Size, Styled, Task, Window, px, size,
+    ParentElement, Pixels, Render, SharedString, Size, Styled, Task, Window, px, size,
 };
 
 use crate::db::Db;
 use crate::platform::{self, ProcessInfo, RuntimeInfo};
+use crate::resource::text::{self, DeviceText};
 use crate::resource::{icons::Icon, strings};
 use crate::ui::state::LoadState;
 use crate::ui::theme::{self, AppTokens};
 use crate::ui::{button, dialog, input, list_row, metrics, panel, progress, select, table, toast};
 
 const INTERVALS: [u64; 3] = [1, 2, 5];
-const INTERVAL_LABELS: [&str; 3] = ["1 秒", "2 秒", "5 秒"];
+
+fn interval_labels() -> Vec<SharedString> {
+    INTERVALS
+        .iter()
+        .map(|secs| SharedString::from(text::format(DeviceText::SecondsFmt, &[("secs", &secs.to_string())])))
+        .collect()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SortKey {
@@ -40,11 +47,11 @@ impl SortKey {
 
     fn label(self) -> &'static str {
         match self {
-            SortKey::Pid => strings::PROCESS_TABLE_HEADER_PID,
-            SortKey::User => strings::PROCESS_TABLE_HEADER_USER,
-            SortKey::Cpu => strings::PROCESS_TABLE_HEADER_CPU,
-            SortKey::Mem => strings::PROCESS_TABLE_HEADER_MEM,
-            SortKey::Time => strings::PROCESS_TABLE_HEADER_TIME,
+            SortKey::Pid => text::text(DeviceText::ProcPid),
+            SortKey::User => text::text(DeviceText::ProcUser),
+            SortKey::Cpu => text::text(DeviceText::ProcCpu),
+            SortKey::Mem => text::text(DeviceText::ProcMem),
+            SortKey::Time => text::text(DeviceText::ProcTime),
         }
     }
 
@@ -108,7 +115,8 @@ pub struct PerfTab {
 
 impl PerfTab {
     pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| input::state(window, cx, strings::PROCESS_SEARCH_PLACEHOLDER));
+        let search =
+            cx.new(|cx| input::state(window, cx, text::text(DeviceText::ProcSearchPlaceholder)));
         input::style(&search, cx);
         cx.subscribe(&search, |this, _input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -404,7 +412,7 @@ impl PerfTab {
             .child(
                 metric_card(t)
                     .child(metric_top(
-                        strings::CPU_USAGE_TITLE,
+                        text::text(DeviceText::CpuUsageTitle),
                         format!("{:.0}%", cpu_total),
                         t,
                         t.primary,
@@ -419,17 +427,21 @@ impl PerfTab {
                             .items_center()
                             .gap(px(12.))
                             .child(legend(
-                                &format!("{} {:.0}%", strings::CPU_USER_LABEL, cpu_user),
+                                &format!("{} {:.0}%", text::text(DeviceText::CpuUser), cpu_user),
                                 t.primary,
                                 t,
                             ))
                             .child(legend(
-                                &format!("{} {:.0}%", strings::CPU_SYSTEM_LABEL, cpu_system),
+                                &format!(
+                                    "{} {:.0}%",
+                                    text::text(DeviceText::CpuSystem),
+                                    cpu_system
+                                ),
                                 t.info,
                                 t,
                             ))
                             .child(legend(
-                                &format!("{} {:.0}%", strings::CPU_IDLE_LABEL, cpu_idle),
+                                &format!("{} {:.0}%", text::text(DeviceText::CpuIdle), cpu_idle),
                                 t.text_faint,
                                 t,
                             )),
@@ -438,7 +450,7 @@ impl PerfTab {
             .child(
                 metric_card(t)
                     .child(metric_top(
-                        strings::MEM_USAGE_TITLE,
+                        text::text(DeviceText::MemUsageTitle),
                         format!(
                             "{} / {}",
                             format_kb(info.mem_used_kb),
@@ -454,14 +466,18 @@ impl PerfTab {
                             .items_center()
                             .gap(px(12.))
                             .child(legend(
-                                &format!("{} {:.0}%", strings::MEM_USED_LABEL, mem_ratio * 100.),
+                                &format!(
+                                    "{} {:.0}%",
+                                    text::text(DeviceText::MemUsed),
+                                    mem_ratio * 100.
+                                ),
                                 t.info,
                                 t,
                             ))
                             .child(legend(
                                 &format!(
                                     "{} {}",
-                                    strings::MEM_TOTAL_LABEL,
+                                    text::text(DeviceText::MemTotal),
                                     format_kb(info.mem_total_kb)
                                 ),
                                 t.text_faint,
@@ -470,7 +486,7 @@ impl PerfTab {
                             .child(legend(
                                 &format!(
                                     "{} {}",
-                                    strings::MEM_FREE_LABEL,
+                                    text::text(DeviceText::MemFree),
                                     format_kb(info.mem_free_kb)
                                 ),
                                 t.text_faint,
@@ -509,6 +525,7 @@ impl PerfTab {
             .position(|secs| *secs == self.interval)
             .unwrap_or(0);
 
+        let options = interval_labels();
         let right = gpui::div()
             .flex()
             .items_center()
@@ -518,14 +535,14 @@ impl PerfTab {
                     .text_size(px(11.))
                     .font_family(t.sans.clone())
                     .text_color(t.text_weak)
-                    .child(strings::REFRESH_INTERVAL),
+                    .child(text::text(DeviceText::RefreshInterval)),
             )
             .child(select::dropdown(
                 "proc-interval",
-                INTERVAL_LABELS[selected],
+                options[selected].clone(),
                 self.interval_open,
                 selected,
-                INTERVAL_LABELS.to_vec(),
+                options,
                 84.,
                 t,
                 toggle,
@@ -543,7 +560,7 @@ impl PerfTab {
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(panel::title(strings::PROCESS_LIST_TITLE, t))
+            .child(panel::title(text::text(DeviceText::ProcessListTitle), t))
             .child(search);
 
         let mut head = table::head(t);
@@ -566,20 +583,14 @@ impl PerfTab {
                 listener,
             ));
         }
-        head = head.child(table::th(
-            strings::PROCESS_TABLE_HEADER_ARGS,
-            None,
-            false,
-            true,
-            t,
-        ));
+        head = head.child(table::th(text::text(DeviceText::ProcArgs), None, false, true, t));
         head = head.child(table::th("", Some(44.), false, false, t));
 
         let hint = if self.filtered.is_empty() {
             let text = if self.processes.is_empty() {
-                strings::NO_RUNTIME_INFO
+                text::text(DeviceText::NoRuntimeInfo)
             } else {
-                strings::NO_MATCHING_PROCESS
+                text::text(DeviceText::NoMatchingProcess)
             };
             Some(table::hint(t, text))
         } else {
@@ -634,7 +645,7 @@ impl PerfTab {
                             .text_size(px(11.))
                             .font_family(t.sans.clone())
                             .text_color(t.text_weak)
-                            .child(strings::PACKAGES_LOADING),
+                            .child(text::text(DeviceText::PackagesLoading)),
                     ),
             );
         }
@@ -656,7 +667,7 @@ impl PerfTab {
             .child(button::secondary("kill-cancel", strings::CANCEL, t, cancel))
             .child(button::primary(
                 "kill-confirm",
-                strings::KILL_CONFIRM_ACTION,
+                text::text(DeviceText::KillConfirmAction),
                 t,
                 confirm,
             ));
@@ -677,21 +688,24 @@ impl PerfTab {
                     .text_size(px(11.))
                     .font_family(t.mono.clone())
                     .text_color(t.text_faint)
-                    .child(format!("PID {} · {}", target.pid, target.user)),
+                    .child(text::format(
+                        DeviceText::KillSummary,
+                        &[("pid", &target.pid), ("user", &target.user)],
+                    )),
             )
             .child(
                 gpui::div()
                     .text_size(px(11.))
                     .font_family(t.sans.clone())
                     .text_color(t.text_secondary)
-                    .child(strings::KILL_CONFIRM_MESSAGE),
+                    .child(text::text(DeviceText::KillConfirmMessage)),
             )
             .child(
                 gpui::div()
                     .text_size(px(11.))
                     .font_family(t.sans.clone())
                     .text_color(t.warning)
-                    .child(strings::KILL_CONFIRM_RISK),
+                    .child(text::text(DeviceText::KillConfirmRisk)),
             );
 
         let close = cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -712,7 +726,7 @@ impl PerfTab {
         Some(
             dialog::modal(
                 cx,
-                strings::KILL_CONFIRM_TITLE,
+                text::text(DeviceText::KillConfirmTitle),
                 body,
                 Some(footer),
                 t,
@@ -744,12 +758,12 @@ impl PerfTab {
                 Ok(()) => toast::success(
                     window,
                     cx,
-                    strings::KILL_PROCESS_SUCCESS.replace("{}", &target.args),
+                    text::format(DeviceText::KillSuccess, &[("name", &target.args)]),
                 ),
                 Err(error) => toast::error(
                     window,
                     cx,
-                    strings::KILL_PROCESS_FAILED.replace("{}", &error),
+                    text::format(DeviceText::KillFailed, &[("error", &error)]),
                 ),
             });
         })
@@ -850,7 +864,7 @@ impl Render for PerfTab {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
         if self.serial.is_none() {
-            return panel::centered(&t, strings::SELECT_DEVICE_FIRST).into_any_element();
+            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
         }
 
         let content: AnyElement = match &self.info {
@@ -858,8 +872,9 @@ impl Render for PerfTab {
                 .flex()
                 .flex_col()
                 .gap(px(12.))
-                .p(px(18.))
-                .py(px(14.))
+                .pt(px(metrics::PAGE_PT))
+                .px(px(metrics::PAGE_PX))
+                .pb(px(metrics::PAGE_PX))
                 .child(
                     gpui::div()
                         .flex()
@@ -881,8 +896,8 @@ impl Render for PerfTab {
                         .min_h(px(0.))
                         .child(panel::head(
                             &t,
-                            panel::title(strings::PROCESS_LIST_TITLE, &t),
-                            panel::meta(strings::LOADING_RUNTIME_INFO, &t),
+                            panel::title(text::text(DeviceText::ProcessListTitle), &t),
+                            panel::meta(text::text(DeviceText::LoadingRuntimeInfo), &t),
                         ))
                         .child(
                             gpui::div()
@@ -894,8 +909,9 @@ impl Render for PerfTab {
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
                 gpui::div()
-                    .p(px(18.))
-                    .py(px(14.))
+                    .pt(px(metrics::PAGE_PT))
+                    .px(px(metrics::PAGE_PX))
+                    .pb(px(metrics::PAGE_PX))
                     .child(panel::panel(&t).p(px(18.)).child(table::error(
                         &t,
                         error.clone(),
@@ -912,8 +928,9 @@ impl Render for PerfTab {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .p(px(18.))
-                    .py(px(14.))
+                    .pt(px(metrics::PAGE_PT))
+                    .px(px(metrics::PAGE_PX))
+                    .pb(px(metrics::PAGE_PX))
                     .child(metrics)
                     .child(panel)
                     .into_any_element()

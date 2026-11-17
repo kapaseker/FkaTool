@@ -1,3 +1,4 @@
+use gpui_kit::base::TestTextExt;
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement,
@@ -88,7 +89,7 @@ fn th_inner(
         .text_size(px(TEXT_XS))
         .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
         .text_color(color)
-        .child(label)
+        .child(SharedString::from(label).test_text(label))
 }
 
 /// 表格行：28px、行分隔线、hover 底色。
@@ -132,13 +133,14 @@ pub fn td(
 
 /// 表内提示（空态 / 无匹配 / 加载中）。
 pub fn hint(t: &AppTokens, text: impl Into<SharedString>) -> Div {
+    let text: SharedString = text.into();
     gpui::div()
         .py(px(22.))
         .w_full()
         .text_size(px(TEXT_SM))
         .font_family(t.sans.clone())
         .text_color(t.text_faint)
-        .child(text.into())
+        .child(text.clone().test_text(text))
 }
 
 /// 表内错误态：失败命令文案 + 重试按钮。

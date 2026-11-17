@@ -79,7 +79,29 @@ const SCENARIOS: &[&Scenario] = &[
     &REPO_DIALOG,
     &REPO_DETAIL,
     &REPO_DETAIL_GIT,
+    &DEVICE,
+    &DEVICE_WIFI,
 ];
+
+/// 设备页脚本：切到设备页停留（真实 adb devices），截图核对设备列/Tab 条/空态。
+const DEVICE: Scenario = Scenario {
+    name: "device",
+    steps: &[Step::Wait(800), Step::Click("rail-device"), Step::Wait(2500)],
+    hold: Duration::from_secs(6),
+};
+
+/// 设备页 WiFi ADB 弹窗：打开弹窗停留，截图核对弹窗文案。
+const DEVICE_WIFI: Scenario = Scenario {
+    name: "device-wifi",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-device"),
+        Step::Wait(1200),
+        Step::Click("device-wifi"),
+        Step::Wait(500),
+    ],
+    hold: Duration::from_secs(6),
+};
 
 /// APK 页脚本：切到 APK 页停留（选择文件对话框无法脚本化），留出截图时间。
 const APK: Scenario = Scenario {
