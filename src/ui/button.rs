@@ -22,6 +22,8 @@ pub fn primary(
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
+    // test_text 在 test-support 关闭时为空操作，开启时让离屏测试可查按钮标签文字。
+    let label: SharedString = label.into();
     Button::new(id)
         .h(px(CONTROL_H))
         .px(px(12.))
@@ -34,7 +36,7 @@ pub fn primary(
         .cursor_pointer()
         .hover(|s| s.bg(t.primary_hover))
         .on_click(on_click)
-        .child(label.into())
+        .child(label.clone().test_text(label))
 }
 
 /// 自绘次级按钮：`#171c21` 底 + 控件描边。
@@ -44,7 +46,8 @@ pub fn secondary(
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    secondary_base(id, t, on_click).child(label.into())
+    let label: SharedString = label.into();
+    secondary_base(id, t, on_click).child(label.clone().test_text(label))
 }
 
 /// 带前置 16px 图标的次级按钮（原型「刷新」）。
@@ -55,6 +58,7 @@ pub fn secondary_icon(
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
+    let label: SharedString = label.into();
     secondary_base(id, t, on_click)
         .flex()
         .items_center()
@@ -66,7 +70,7 @@ pub fn secondary_icon(
                 .size(px(16.))
                 .text_color(t.text_secondary),
         )
-        .child(label.into())
+        .child(label.clone().test_text(label))
 }
 
 fn secondary_base(
@@ -196,6 +200,7 @@ pub fn danger(
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
+    let label: SharedString = label.into();
     Button::new(id)
         .h(px(CONTROL_H))
         .px(px(12.))
@@ -208,7 +213,7 @@ pub fn danger(
         .cursor_pointer()
         .hover(|s| s.bg(t.error_bg).border_color(t.error.alpha(0.4)))
         .on_click(on_click)
-        .child(label.into())
+        .child(label.clone().test_text(label))
 }
 
 /// 24px 危险小按钮（列表行删除），原型 `.btn.tiny.danger`。

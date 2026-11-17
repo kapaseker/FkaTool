@@ -17,3 +17,21 @@ pub const PAD: f32 = 12.;
 pub const PAD_X: f32 = 14.;
 pub const RADIUS: f32 = 4.;
 pub const RAIL_RADIUS: f32 = 6.;
+
+/// 字号阶梯（原型 design-spec §2.3：面板题/正文 12、辅助 11、标签 10）。
+pub const TEXT_MD: f32 = 12.;
+pub const TEXT_SM: f32 = 11.;
+pub const TEXT_XS: f32 = 10.;
+
+/// 间距阶梯（原型 design-spec §2.4：4/6/8/10/12/14/18；GAP/PAD/PAD_X 沿用旧名）。
+pub const GAP_XS: f32 = 4.;
+pub const GAP_SM: f32 = 6.;
+pub const GAP_LG: f32 = 10.;
+pub const GAP_XL: f32 = 12.;
+pub const PAGE_PT: f32 = 14.;
+pub const PAGE_PX: f32 = 18.;
+
+/// 图标尺寸（按钮内嵌 11/12，主操作按钮 16）。
+pub const ICON_SM: f32 = 11.;
+pub const ICON_MD: f32 = 12.;
+pub const ICON_LG: f32 = 16.;

@@ -36,6 +36,42 @@ pub enum Icon {
 }
 
 impl Icon {
+    /// 全部变体，供图片缺失检查单测遍历。
+    pub const ALL: &[Icon] = &[
+        Icon::Add,
+        Icon::Alert,
+        Icon::App,
+        Icon::Back,
+        Icon::CaretLeft,
+        Icon::CaretRight,
+        Icon::CaretDown,
+        Icon::CaretUp,
+        Icon::Clear,
+        Icon::Close,
+        Icon::Copy,
+        Icon::Cpu,
+        Icon::Disk,
+        Icon::Edit,
+        Icon::Folder,
+        Icon::Forward,
+        Icon::Git,
+        Icon::Permissions,
+        Icon::Play,
+        Icon::Phone,
+        Icon::Props,
+        Icon::Refresh,
+        Icon::Rocket,
+        Icon::Search,
+        Icon::Setting,
+        Icon::Shield,
+        Icon::SortDown,
+        Icon::SortUp,
+        Icon::Stop,
+        Icon::Terminal,
+        Icon::Trash,
+        Icon::Wifi,
+    ];
+
     pub const fn path(self) -> &'static str {
         match self {
             Icon::Add => "icon_add.svg",
@@ -71,5 +107,24 @@ impl Icon {
             Icon::Trash => "icon_trash.svg",
             Icon::Wifi => "icon_wifi.svg",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Icon;
+    use std::path::Path;
+
+    /// 图片缺失检查：每个 `Icon::path` 必须存在于 `assets/image`，测试期发现。
+    #[test]
+    fn every_icon_file_exists() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("image");
+        let missing: Vec<_> = Icon::ALL
+            .iter()
+            .map(|icon| (icon, dir.join(icon.path())))
+            .filter(|(_, path)| !path.is_file())
+            .map(|(icon, path)| format!("{icon:?} -> {}", path.display()))
+            .collect();
+        assert!(missing.is_empty(), "assets/image 缺少图标文件：\n{}", missing.join("\n"));
     }
 }

@@ -52,30 +52,9 @@ pub const PULL_PATH_LABEL: &str = "拉取路径";
 pub const SHA1_LABEL: &str = "SHA1";
 pub const SHA256_LABEL: &str = "SHA256";
 
-// Startup page
-pub const ADD_LAUNCHER: &str = "添加启动器";
-pub const EDIT_LAUNCHER: &str = "编辑启动器";
-pub const LAUNCHER_NAME_PLACEHOLDER: &str = "请输入启动器名称";
-pub const LAUNCHER_PATH_PLACEHOLDER: &str = "请选择或输入可执行文件路径";
-pub const SELECT_FILE: &str = "选择文件";
-pub const LAUNCH: &str = "启动";
-pub const FILE_FILTER_EXECUTABLE: &str = "可执行文件";
-
-// Startup page (S2)
-pub const LAUNCHER_LIST_TITLE: &str = "启动器列表";
-pub const NO_LAUNCHERS: &str = "暂无启动器";
-pub const LOADING_LAUNCHERS: &str = "正在加载启动器...";
+// Startup page 专属文案已迁入 `resource::text::startup`；以下为跨页共享条目。
 pub const FIELD_NAME: &str = "名称";
-pub const FIELD_PATH: &str = "路径";
 pub const FIELD_DIR: &str = "目录";
-pub const DELETE_IRREVERSIBLE: &str = "删除后不可恢复。";
-pub const FILE_FILTER_HINT: &str = "文件过滤：可执行文件（*.exe）";
-pub const ERR_LOAD_LAUNCHERS: &str = "加载启动器失败：{}";
-pub const ERR_LAUNCH_FAILED: &str = "启动失败：{}";
-pub const LAUNCHER_SAVED: &str = "已保存启动器：{}";
-pub const LAUNCHER_SAVE_FAILED: &str = "保存启动器失败：{}";
-pub const LAUNCHER_DELETED: &str = "已删除启动器：{}";
-pub const LAUNCHER_DELETE_FAILED: &str = "删除启动器失败：{}";
 
 // Platform errors
 pub const ERR_RUN_ADB_DEVICES_FAILED: &str = "执行 `adb devices` 失败";

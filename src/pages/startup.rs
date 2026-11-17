@@ -14,8 +14,12 @@ use crate::db::{Db, Launcher};
 use crate::platform;
 use crate::resource::icons::Icon;
 use crate::resource::strings;
+use crate::resource::text::{self, StartupText};
 use crate::ui::state::LoadState;
 use crate::ui::{button, dialog, input, metrics, panel, switch, table, theme, toast};
+
+/// 启动页名称列固定宽（原型 `.lrow strong` w150）。
+const NAME_COL_W: f32 = 150.;
 
 #[derive(Clone)]
 enum DialogKind {
@@ -43,9 +47,13 @@ pub struct StartupPage {
 
 impl StartupPage {
     pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name_input = cx.new(|cx| input::state(window, cx, strings::LAUNCHER_NAME_PLACEHOLDER));
+        let name_input = cx.new(|cx| {
+            input::state(window, cx, text::text(StartupText::NamePlaceholder))
+        });
         input::style(&name_input, cx);
-        let path_input = cx.new(|cx| input::state(window, cx, strings::LAUNCHER_PATH_PLACEHOLDER));
+        let path_input = cx.new(|cx| {
+            input::state(window, cx, text::text(StartupText::PathPlaceholder))
+        });
         input::style(&path_input, cx);
 
         Self {
@@ -150,13 +158,13 @@ impl StartupPage {
                         toast::success(
                             window,
                             cx,
-                            strings::LAUNCHER_SAVED.replace("{}", &saved_name),
+                            text::format(StartupText::LauncherSaved, &[("name", &saved_name)]),
                         );
                     }
                     Err(error) => toast::error(
                         window,
                         cx,
-                        strings::LAUNCHER_SAVE_FAILED.replace("{}", &error),
+                        text::format(StartupText::LauncherSaveFailed, &[("error", &error)]),
                     ),
                 }
                 cx.notify();
@@ -183,12 +191,16 @@ impl StartupPage {
                     Ok(()) => {
                         this.dialog = None;
                         this.reload(cx);
-                        toast::success(window, cx, strings::LAUNCHER_DELETED.replace("{}", &name));
+                        toast::success(
+                            window,
+                            cx,
+                            text::format(StartupText::LauncherDeleted, &[("name", &name)]),
+                        );
                     }
                     Err(error) => toast::error(
                         window,
                         cx,
-                        strings::LAUNCHER_DELETE_FAILED.replace("{}", &error),
+                        text::format(StartupText::LauncherDeleteFailed, &[("error", &error)]),
                     ),
                 }
                 cx.notify();
@@ -202,8 +214,8 @@ impl StartupPage {
             let picked = cx
                 .background_spawn(async {
                     rfd::FileDialog::new()
-                        .set_title(strings::SELECT_FILE)
-                        .add_filter(strings::FILE_FILTER_EXECUTABLE, &["exe"])
+                        .set_title(text::text(StartupText::SelectFile))
+                        .add_filter(text::text(StartupText::FileFilterExecutable), &["exe"])
                         .pick_file()
                         .map(|path| path.to_string_lossy().to_string())
                 })
@@ -234,7 +246,11 @@ impl StartupPage {
                 return;
             };
             let _ = this.update_in(cx, |_, window, cx| {
-                toast::error(window, cx, strings::ERR_LAUNCH_FAILED.replace("{}", &error));
+                toast::error(
+                    window,
+                    cx,
+                    text::format(StartupText::ErrLaunchFailed, &[("error", &error)]),
+                );
             });
         })
         .detach();
@@ -253,15 +269,15 @@ impl StartupPage {
             gpui::div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .child(panel::title(strings::LAUNCHER_LIST_TITLE, t))
+                .gap(px(metrics::GAP_SM))
+                .child(panel::title(text::text(StartupText::ListTitle), t))
                 .children(count.map(|count| {
                     panel::meta(strings::ITEM_COUNT.replace("{}", &count.to_string()), t)
                 })),
             gpui::div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(metrics::GAP_LG))
                 .child(switch::switch(
                     "startup-edit-toggle",
                     self.edit_mode,
@@ -276,13 +292,13 @@ impl StartupPage {
                     "startup-add",
                     button::primary(
                         "startup-add-button",
-                        strings::ADD_LAUNCHER,
+                        text::text(StartupText::AddLauncher),
                         t,
                         cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.open_editor(None, window, cx)
                         }),
                     )
-                    .child(button::svg_icon(Icon::Add, 12., t.primary_fg)),
+                    .child(button::svg_icon(Icon::Add, metrics::ICON_LG, t.primary_fg)),
                 )),
         )
     }
@@ -298,14 +314,14 @@ impl StartupPage {
 
         match &self.launchers {
             LoadState::Idle | LoadState::Loading => {
-                list.p(px(14.)).child(table::skeleton(t, &[0.3, 0.8, 0.5]))
+                list.p(px(metrics::PAD_X)).child(table::skeleton(t, &[0.3, 0.8, 0.5]))
             }
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
-                list.p(px(14.)).child(table::error(t, error.clone(), retry))
+                list.p(px(metrics::PAD_X)).child(table::error(t, error.clone(), retry))
             }
             LoadState::Ready(launchers) if launchers.is_empty() => {
-                list.child(panel::empty(t, strings::NO_LAUNCHERS))
+                list.child(panel::empty(t, text::text(StartupText::NoLaunchers)))
             }
             LoadState::Ready(launchers) => list.children(
                 launchers
@@ -322,7 +338,7 @@ impl StartupPage {
         launcher: Launcher,
         t: &theme::AppTokens,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let launch_path = launcher.path.clone();
         let launch = cx.listener(move |this, _: &ClickEvent, _window, cx| {
             this.launch(launch_path.clone(), cx)
@@ -331,16 +347,16 @@ impl StartupPage {
         let mut actions = gpui::div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(metrics::GAP_SM))
             .flex_shrink_0()
             .child(
                 button::tiny(
                     format!("launcher-launch-{index}"),
-                    strings::LAUNCH,
+                    text::text(StartupText::Launch),
                     t,
                     launch,
                 )
-                .child(button::svg_icon(Icon::Play, 11., t.text_secondary)),
+                .child(button::svg_icon(Icon::Play, metrics::ICON_SM, t.text_secondary)),
             );
 
         if self.edit_mode {
@@ -358,7 +374,7 @@ impl StartupPage {
             actions = actions
                 .child(
                     button::tiny(format!("launcher-edit-{index}"), strings::EDIT, t, edit)
-                        .child(button::svg_icon(Icon::Edit, 11., t.text_secondary)),
+                        .child(button::svg_icon(Icon::Edit, metrics::ICON_SM, t.text_secondary)),
                 )
                 .child(
                     button::tiny_danger(
@@ -367,26 +383,29 @@ impl StartupPage {
                         t,
                         delete,
                     )
-                    .child(button::svg_icon(Icon::Trash, 11., t.error)),
+                    .child(button::svg_icon(Icon::Trash, metrics::ICON_SM, t.error)),
                 );
         }
 
         gpui::div()
+            .id(format!("launcher-row-{index}"))
             .flex()
             .items_center()
             .w_full()
             .h(px(metrics::LIST_ROW_H))
-            .px(px(12.))
-            .gap(px(10.))
+            .px(px(metrics::PAD))
+            .gap(px(metrics::GAP_LG))
             .border_b_1()
             .border_color(t.border_row)
             .hover(|s| s.bg(t.hover))
+            .test_support()
             .child(
                 gpui::div()
-                    .w(px(150.))
+                    .w(px(NAME_COL_W))
                     .flex_shrink_0()
                     .overflow_hidden()
-                    .text_size(px(12.))
+                    .text_size(px(metrics::TEXT_MD))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .font_family(t.sans.clone())
                     .text_color(t.text)
                     .text_ellipsis()
@@ -397,13 +416,14 @@ impl StartupPage {
                     .flex_1()
                     .min_w(px(0.))
                     .overflow_hidden()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.mono.clone())
                     .text_color(t.text_faint)
                     .text_ellipsis()
                     .child(launcher.path),
             )
             .child(actions)
+            .into_any_element()
     }
 
     fn dialog(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -412,9 +432,9 @@ impl StartupPage {
         let (title, body, footer) = match kind {
             DialogKind::Edit { .. } => {
                 let title = if matches!(kind, DialogKind::Edit { id: Some(_) }) {
-                    strings::EDIT_LAUNCHER
+                    text::text(StartupText::EditLauncher)
                 } else {
-                    strings::ADD_LAUNCHER
+                    text::text(StartupText::AddLauncher)
                 };
                 (title, self.editor_body(t, cx), self.editor_footer(t, cx))
             }
@@ -455,12 +475,12 @@ impl StartupPage {
         gpui::div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(metrics::GAP_XL))
             .child(
                 gpui::div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(px(metrics::GAP_SM))
                     .child(field_label(strings::FIELD_NAME, t))
                     .child(input::field("launcher-name", &self.name_input, None, t)),
             )
@@ -468,13 +488,13 @@ impl StartupPage {
                 gpui::div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
-                    .child(field_label(strings::FIELD_PATH, t))
+                    .gap(px(metrics::GAP_SM))
+                    .child(field_label(text::text(StartupText::FieldPath), t))
                     .child(
                         gpui::div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(metrics::GAP))
                             .child(gpui::div().flex_1().min_w(px(0.)).child(input::field(
                                 "launcher-path",
                                 &self.path_input,
@@ -483,7 +503,7 @@ impl StartupPage {
                             )))
                             .child(button::secondary(
                                 "launcher-pick",
-                                strings::SELECT_FILE,
+                                text::text(StartupText::SelectFile),
                                 t,
                                 pick,
                             )),
@@ -491,10 +511,10 @@ impl StartupPage {
             )
             .child(
                 gpui::div()
-                    .text_size(px(10.))
+                    .text_size(px(metrics::TEXT_XS))
                     .font_family(t.mono.clone())
                     .text_color(t.text_faint)
-                    .child(strings::FILE_FILTER_HINT),
+                    .child(text::text(StartupText::FileFilterHint)),
             )
     }
 
@@ -504,7 +524,7 @@ impl StartupPage {
 
         gpui::div()
             .flex()
-            .gap(px(8.))
+            .gap(px(metrics::GAP))
             .child(probe(
                 "launcher-cancel",
                 button::secondary("launcher-cancel-button", strings::CANCEL, t, cancel),
@@ -516,25 +536,33 @@ impl StartupPage {
     }
 
     fn delete_body(&self, launcher: &Launcher, t: &theme::AppTokens) -> Div {
+        // 原型 `.del-item`：描边 + 输入框底色 + 圆角 4 + 内边距 10/12，gap 4。
         gpui::div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(metrics::GAP_XL))
             .child(
                 gpui::div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(px(metrics::GAP_XS))
+                    .rounded(px(metrics::RADIUS))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.input_bg)
+                    .py(px(metrics::GAP_LG))
+                    .px(px(metrics::PAD))
                     .child(
                         gpui::div()
-                            .text_size(px(12.))
+                            .text_size(px(metrics::TEXT_MD))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .font_family(t.sans.clone())
                             .text_color(t.text)
                             .child(launcher.name.clone()),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(11.))
+                            .text_size(px(metrics::TEXT_SM))
                             .font_family(t.mono.clone())
                             .text_color(t.text_faint)
                             .child(launcher.path.clone()),
@@ -542,10 +570,10 @@ impl StartupPage {
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.sans.clone())
                     .text_color(t.error)
-                    .child(strings::DELETE_IRREVERSIBLE),
+                    .child(text::text(StartupText::DeleteIrreversible)),
             )
     }
 
@@ -555,7 +583,7 @@ impl StartupPage {
 
         gpui::div()
             .flex()
-            .gap(px(8.))
+            .gap(px(metrics::GAP))
             .child(probe(
                 "launcher-cancel",
                 button::secondary("launcher-cancel-button", strings::CANCEL, t, cancel),
@@ -580,10 +608,10 @@ impl Render for StartupPage {
             .flex()
             .flex_col()
             .size_full()
-            .pt(px(14.))
-            .px(px(18.))
-            .pb(px(18.))
-            .gap(px(12.))
+            .pt(px(metrics::PAGE_PT))
+            .px(px(metrics::PAGE_PX))
+            .pb(px(metrics::PAGE_PX))
+            .gap(px(metrics::GAP_XL))
             .child(
                 panel::panel(&t)
                     .flex_1()
@@ -612,16 +640,21 @@ fn probe(id: &'static str, element: impl IntoElement) -> impl IntoElement {
 }
 
 fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {
+    // 原型 `.field label`：10px sans `#8b949e`（letter-spacing .08em 因 gpui 无字距 API 未实现）。
     gpui::div()
-        .text_size(px(10.))
-        .font_family(t.mono.clone())
-        .text_color(t.text_faint)
+        .text_size(px(metrics::TEXT_XS))
+        .font_family(t.sans.clone())
+        .text_color(t.text_weak)
         .child(label)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::trimmed;
+    use super::*;
+    use gpui_kit::TestAppContext;
+    use gpui_kit::base::test_support;
+    use gpui_kit::test::TestWindowExt;
+    use std::sync::Arc;
 
     #[test]
     fn launcher_fields_are_trimmed_and_required() {
@@ -631,5 +664,116 @@ mod tests {
         );
         assert_eq!(trimmed("   ", "C:\\wx.exe"), None);
         assert_eq!(trimmed("微信", "  "), None);
+    }
+
+    fn launcher(id: i64, name: &str, path: &str) -> Launcher {
+        Launcher {
+            id,
+            name: name.into(),
+            path: path.into(),
+        }
+    }
+
+    /// 上一帧渲染出的全部文本（按钮标签经 `test_text` 记录），用于文字资源贯通断言。
+    fn rendered_texts(window: &gpui::Window) -> Vec<String> {
+        test_support::texts(window)
+            .into_iter()
+            .map(|entry| entry.text().to_string())
+            .collect()
+    }
+
+    fn has(texts: &[String], want: &str) -> bool {
+        texts.iter().any(|t| t == want)
+    }
+
+    #[gpui_kit::test]
+    fn startup_page_text_resources_and_states(cx: &mut TestAppContext) {
+        // 离屏上下文不走 `application()`，需手动初始化 gpui 基础全局（焦点陷阱等）。
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let db = Arc::new(Db::in_memory().unwrap());
+        let (page, cx) = cx.add_window_view(|window, cx| StartupPage::new(db, window, cx));
+
+        // 就绪态：行注册、按钮标签来自文字资源；非编辑模式不显示编辑/删除（原型 `.edit-only`）。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.launchers = LoadState::Ready(vec![
+                    launcher(1, "记事本", "C:\\notepad.exe"),
+                    launcher(2, "微信", "C:\\wx.exe"),
+                ]);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let texts = rendered_texts(window);
+            assert!(has(&texts, text::text(StartupText::AddLauncher)), "{texts:?}");
+            assert!(has(&texts, text::text(StartupText::Launch)), "{texts:?}");
+            assert!(!has(&texts, strings::EDIT));
+            assert!(!has(&texts, strings::DELETE));
+            assert!(window.try_find("launcher-row-0").is_some());
+            assert!(window.try_find("launcher-row-1").is_some());
+
+            // 编辑模式开关 → 编辑/删除出现。
+            window.click("startup-edit-toggle", cx);
+            window.render_frame(cx);
+            let texts = rendered_texts(window);
+            assert!(has(&texts, strings::EDIT));
+            assert!(has(&texts, strings::DELETE));
+        });
+        cx.update(|_, cx| assert!(page.read(cx).edit_mode));
+
+        // 添加弹窗：标签来自文字资源；输入框已注册。
+        cx.update(|window, cx| {
+            window.click("startup-add", cx);
+            window.render_frame(cx);
+        });
+        cx.update(|window, _cx| {
+            let texts = rendered_texts(window);
+            assert!(has(&texts, strings::SAVE), "{texts:?}");
+            assert!(has(&texts, strings::CANCEL));
+            assert!(has(&texts, text::text(StartupText::SelectFile)));
+            assert!(window.try_find("launcher-name").is_some());
+            assert!(window.try_find("launcher-path").is_some());
+        });
+
+        // 取消关闭弹窗。
+        cx.update(|window, cx| window.click("launcher-cancel", cx));
+        cx.update(|_, cx| assert!(page.read(cx).dialog.is_none()));
+
+        // 删除确认弹窗：确认按钮标签来自共享条目。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.dialog = Some(DialogKind::Delete {
+                    launcher: launcher(1, "记事本", "C:\\notepad.exe"),
+                });
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let texts = rendered_texts(window);
+            assert!(has(&texts, strings::CONFIRM_DELETE), "{texts:?}");
+        });
+
+        // 空态：行消失（`texts` 每帧重置，启动按钮不再出现）。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.dialog = None;
+                page.launchers = LoadState::Ready(vec![]);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            // 文本注册表跨帧累积，只验证元素注册表：行已消失。
+            assert!(window.try_find("launcher-row-0").is_none(), "空态下行仍存在");
+            assert!(window.try_find("launcher-row-1").is_none());
+        });
     }
 }
