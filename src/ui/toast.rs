@@ -12,6 +12,8 @@ use super::theme::{AppTokens, app};
 enum ToastKind {
     Success,
     Error,
+    /// design-spec §4 状态四色之「进行中/信息」（原型 `.toast.info`）。
+    Info,
 }
 
 struct Message {
@@ -66,6 +68,7 @@ fn toast_row(message: &Message, t: &AppTokens) -> gpui::Div {
     let accent = match message.kind {
         ToastKind::Success => t.success,
         ToastKind::Error => t.error,
+        ToastKind::Info => t.info,
     };
 
     gpui::div()
@@ -96,6 +99,7 @@ fn toast_row(message: &Message, t: &AppTokens) -> gpui::Div {
                 .child(match message.kind {
                     ToastKind::Success => "OK",
                     ToastKind::Error => "ERR",
+                    ToastKind::Info => "INFO",
                 }),
         )
 }
@@ -112,7 +116,15 @@ pub fn error(window: &mut Window, cx: &mut App, text: impl Into<SharedString>) {
     emit(window, cx, ToastKind::Error, text.into());
 }
 
+pub fn info(window: &mut Window, cx: &mut App, text: impl Into<SharedString>) {
+    emit(window, cx, ToastKind::Info, text.into());
+}
+
 fn emit(window: &mut Window, cx: &mut App, kind: ToastKind, text: SharedString) {
+    // 未挂 Root 的窗口（如离屏测试窗口）没有 toast 宿主，跳过而非 panic。
+    if window.root::<Root>().flatten().is_none() {
+        return;
+    }
     Root::update(window, cx, |root, _window, cx| {
         if let Some(host) = root.plugin::<ToastHost>() {
             host.update(cx, |host, cx| host.push(kind, text, cx));

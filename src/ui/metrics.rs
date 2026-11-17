@@ -15,6 +15,16 @@ pub const DEVICE_ROW_H: f32 = 60.;
 pub const PANEL_HEADER_H: f32 = 38.;
 pub const PAGE_HEADER_H: f32 = 76.;
 pub const PROGRESS_H: f32 = 4.;
+/// 仓库详情右栏宽（原型 `.inspector` 288，与 DEVICE_COL_W 同类结构宽）。
+pub const INSPECTOR_W: f32 = 288.;
+/// 仓库详情右栏头高（原型 `.insp-head` 42）。
+pub const INSP_HEAD_H: f32 = 42.;
+/// 徽标高（原型 `.chip` 19）。
+pub const CHIP_H: f32 = 19.;
+/// 徽标圆点直径（原型 `.chip .dot` 6）。
+pub const CHIP_DOT: f32 = 6.;
+/// 空态图标（原型 `.ph .ic` 22）。
+pub const EMPTY_ICON: f32 = 22.;
 pub const GAP: f32 = 8.;
 pub const PAD: f32 = 12.;
 pub const PAD_X: f32 = 14.;
@@ -23,7 +33,8 @@ pub const RADIUS_SM: f32 = 3.;
 pub const RADIUS_XS: f32 = 2.;
 pub const RAIL_RADIUS: f32 = 6.;
 
-/// 字号阶梯（原型 design-spec §2.3：面板题/正文 12、辅助 11、标签 10）。
+/// 字号阶梯（原型 design-spec §2.3：面板题/正文 12、辅助 11、标签 10；页面标题 19）。
+pub const TEXT_XL: f32 = 19.;
 pub const TEXT_MD: f32 = 12.;
 pub const TEXT_SM: f32 = 11.;
 pub const TEXT_XS: f32 = 10.;
@@ -40,3 +51,6 @@ pub const PAGE_PX: f32 = 18.;
 pub const ICON_SM: f32 = 11.;
 pub const ICON_MD: f32 = 12.;
 pub const ICON_LG: f32 = 16.;
+
+/// 签名行高（原型 `.sig-row`，design-spec §2.4 签名行 36）。
+pub const SIG_ROW_H: f32 = 36.;

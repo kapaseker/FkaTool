@@ -4,8 +4,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::resource::strings;
-use crate::resource::text::{self, DeviceText};
+use crate::resource::text::{self, ApkText, DeviceText, RepoText};
 use anyhow::{Context, Result, anyhow, bail};
 use log::{debug, warn};
 use quick_xml::events::Event;
@@ -454,14 +453,15 @@ pub fn read_apk_manifest(apk_path: &Path) -> Result<ApkManifest> {
         .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
         .arg(apk_path)
         .output()
-        .context(strings::ERR_RUN_AAPT2_FAILED)?;
+        .context(text::text(ApkText::ErrRunAapt2Failed))?;
     if !output.status.success() {
-        let message = strings::ERR_AAPT2_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
-        bail!(message);
+        bail!(text::format(
+            ApkText::ErrAapt2NonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        ));
     }
     parse_manifest_xmltree(&String::from_utf8_lossy(&output.stdout))
-        .ok_or_else(|| anyhow!(strings::ERR_MANIFEST_UNPARSABLE))
+        .ok_or_else(|| anyhow!(text::text(ApkText::ErrManifestUnparsable)))
 }
 
 /// 优先用 PATH 上的 aapt2；缺失时回退到 apksigner 同目录（build-tools）。
@@ -479,7 +479,7 @@ pub fn aapt2_path() -> Result<PathBuf> {
             }
         }
     }
-    bail!(strings::ERR_AAPT2_NOT_FOUND)
+    bail!(text::text(ApkText::ErrAapt2NotFound))
 }
 
 fn find_tool_path(tool: &str) -> Option<PathBuf> {
@@ -678,11 +678,12 @@ pub fn fetch_package_permissions(serial: &str, package: &str) -> Result<PackageP
     let output = new_command("adb")
         .args(["-s", serial, "shell", "dumpsys", "package", package])
         .output()
-        .context(strings::ERR_RUN_DUMPSYS_FAILED)?;
+        .context(text::text(ApkText::ErrRunDumpsysFailed))?;
     if !output.status.success() {
-        let message = strings::ERR_DUMPSYS_NON_ZERO
-            .replace("{}", String::from_utf8_lossy(&output.stderr).trim());
-        bail!(message);
+        bail!(text::format(
+            ApkText::ErrDumpsysNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        ));
     }
     Ok(parse_package_permissions(&String::from_utf8_lossy(
         &output.stdout,
@@ -1077,7 +1078,7 @@ impl GitStatusCode {
 pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
     let manifest_path = Path::new(repo_path).join(".repo/manifests/default.xml");
     if !manifest_path.exists() {
-        bail!(strings::NO_MANIFEST_FILE);
+        bail!("{}", text::text(RepoText::NoManifestFile));
     }
 
     let content = std::fs::read_to_string(&manifest_path)
@@ -1151,7 +1152,7 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
                 let line = content[..offset].bytes().filter(|b| *b == b'\n').count() + 1;
                 bail!(
                     "{}：{}",
-                    strings::ERR_MANIFEST_LINE.replace("{}", &line.to_string()),
+                    text::format(RepoText::ErrManifestLine, &[("line", &line.to_string())]),
                     error
                 )
             }
@@ -1243,12 +1244,14 @@ pub fn fetch_single_project_status_lines(
         .current_dir(&project_dir)
         .args(["status", "-s"])
         .output()
-        .context(strings::ERR_RUN_GIT_STATUS)?;
+        .context(text::text(RepoText::ErrRunGitStatus))?;
     if !output.status.success() {
         bail!(
             "{}",
-            strings::ERR_GIT_STATUS_NON_ZERO
-                .replace("{}", String::from_utf8_lossy(&output.stderr).trim())
+            text::format(
+                RepoText::ErrGitStatusNonZero,
+                &[("error", &String::from_utf8_lossy(&output.stderr).trim().to_string())],
+            )
         );
     }
 

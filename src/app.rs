@@ -36,8 +36,7 @@ impl Page {
             Page::Device => text::text(ShellText::NavDevice),
             Page::Startup => text::text(ShellText::NavStartup),
             Page::Apk => text::text(ShellText::NavApk),
-            // 「仓库」一词还被仓库页面包屑引用，暂留 strings（工单 06 收编）。
-            Page::Repo => strings::NAV_REPO,
+            Page::Repo => text::text(ShellText::NavRepo),
         }
     }
 
@@ -734,11 +733,9 @@ mod tests {
     #[test]
     fn shell_labels_come_from_text_resources() {
         assert_eq!(
-            [Page::Device, Page::Startup, Page::Apk].map(Page::label),
-            ["设备", "启动", "APK"]
+            [Page::Device, Page::Startup, Page::Apk, Page::Repo].map(Page::label),
+            ["设备", "启动", "APK", "仓库"]
         );
-        // 「仓库」仍由 strings 提供（工单 06 收编），值不变。
-        assert_eq!(Page::Repo.label(), "仓库");
 
         let status = |version: Option<&str>| {
             ToolStatus {

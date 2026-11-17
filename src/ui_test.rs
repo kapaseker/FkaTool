@@ -65,6 +65,7 @@ const SMOKE: Scenario = Scenario {
 const SCENARIOS: &[&Scenario] = &[
     &SMOKE,
     &STARTUP,
+    &STARTUP_TOASTS,
     &STARTUP_FULL,
     &APK,
     &APK_ERROR,
@@ -232,6 +233,42 @@ const STARTUP_FULL: Scenario = Scenario {
     hold: Duration::from_secs(3),
 };
 
+/// 启动页 toast 脚本：空保存错误 toast → 新增成功 toast → 启动信息 toast → 删除清理。
+/// toast 存续 5s，配合外部定时抓图核对三种状态色（design-spec §4）。
+const STARTUP_TOASTS: Scenario = Scenario {
+    name: "startup-toasts",
+    steps: &[
+        Step::Wait(900),
+        Step::Click("rail-startup"),
+        Step::Wait(300),
+        Step::Click("startup-add"),
+        Step::Wait(300),
+        Step::Click("launcher-save"),
+        Step::Wait(1500),
+        Step::Click("launcher-cancel"),
+        Step::Wait(200),
+        Step::Click("startup-add"),
+        Step::Wait(200),
+        Step::Click("launcher-name"),
+        Step::Type("记事本"),
+        Step::Wait(100),
+        Step::Click("launcher-path"),
+        Step::Type("C:\\Windows\\System32\\notepad.exe"),
+        Step::Wait(100),
+        Step::Click("launcher-save"),
+        Step::Wait(1200),
+        Step::Click("launcher-launch-0"),
+        Step::Wait(1200),
+        Step::Click("startup-edit-toggle"),
+        Step::Wait(300),
+        Step::Click("launcher-delete-0"),
+        Step::Wait(300),
+        Step::Click("launcher-confirm"),
+        Step::Wait(600),
+    ],
+    hold: Duration::from_secs(3),
+};
+
 /// 启动页脚本：切页 → 开编辑模式 → 开添加弹窗 → 取消。
 const STARTUP: Scenario = Scenario {
     name: "startup",
@@ -305,7 +342,7 @@ const REPO_DETAIL_GIT: Scenario = Scenario {
         Step::Wait(300),
         Step::OpenRepo(
             "demo-repo",
-            "E:\\Workspace\\Code\\Rust\\FkaTool\\.scratch\\gpui-migration\\fixtures\\demo-repo",
+            "C:\\Users\\PC\\.cache\\fka-resource-notes\\fixtures\\demo-repo",
         ),
         Step::Wait(1500),
         Step::Click("project-1"),
