@@ -1081,8 +1081,12 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
         bail!("{}", text::text(RepoText::NoManifestFile));
     }
 
-    let content = std::fs::read_to_string(&manifest_path)
-        .with_context(|| format!("读取 {} 失败", manifest_path.display()))?;
+    let content = std::fs::read_to_string(&manifest_path).with_context(|| {
+        text::format(
+            RepoText::ErrManifestRead,
+            &[("path", &manifest_path.display().to_string())],
+        )
+    })?;
 
     let mut reader = Reader::from_str(&content);
     reader.config_mut().trim_text(true);

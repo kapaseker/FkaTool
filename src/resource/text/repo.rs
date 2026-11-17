@@ -39,6 +39,7 @@ pub enum RepoText {
     LoadingManifest,
     LoadingBranches,
     ErrManifestParse,
+    ErrManifestRead,
     ErrManifestLine,
     BranchLocal,
     BranchRemoteActual,
@@ -84,6 +85,7 @@ impl RepoText {
         RepoText::LoadingManifest,
         RepoText::LoadingBranches,
         RepoText::ErrManifestParse,
+        RepoText::ErrManifestRead,
         RepoText::ErrManifestLine,
         RepoText::BranchLocal,
         RepoText::BranchRemoteActual,
@@ -145,6 +147,7 @@ impl TextEntry for RepoText {
             RepoText::LoadingManifest => "正在解析 Manifest...",
             RepoText::LoadingBranches => "正在扫描分支信息...",
             RepoText::ErrManifestParse => "解析 Manifest 失败：{error}",
+            RepoText::ErrManifestRead => "读取 {path} 失败",
             RepoText::ErrManifestLine => "default.xml 第 {line} 行",
             RepoText::BranchLocal => "L",
             RepoText::BranchRemoteActual => "R",
@@ -173,6 +176,7 @@ impl TextEntry for RepoText {
             | RepoText::ErrOpenDirFailed
             | RepoText::ErrManifestParse
             | RepoText::ErrGitStatusNonZero => &["error"],
+            RepoText::ErrManifestRead => &["path"],
             RepoText::ManifestMeta => &["count"],
             RepoText::ScanProgress => &["done", "total"],
             RepoText::ErrManifestLine => &["line"],
