@@ -10,10 +10,12 @@
 //! - OS 差异文字在 `zh()` 定义处用 `cfg!` 选择，调用方使用同一 ID。
 //! - 新增语言：给 [`Lang`] 加变体，在领域枚举上实现 `translated`；未覆盖条目自动回退中文。
 
+pub mod apk;
 pub mod common;
 pub mod shell;
 pub mod startup;
 
+pub use apk::ApkText;
 pub use common::CommonText;
 pub use shell::ShellText;
 pub use startup::StartupText;
