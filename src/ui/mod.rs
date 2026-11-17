@@ -6,6 +6,7 @@ pub mod metrics;
 pub mod panel;
 pub mod progress;
 pub mod rail;
+pub mod scrollbar;
 pub mod select;
 pub mod state;
 pub mod status_bar;
