@@ -1,7 +1,8 @@
 //! APK 页文字资源（工单 05 迁入）。
 //!
-//! 跨页共享条目（SHA1/SHA256 标签、COPIED、TOOL_APKSIGNER 技术名）与
-//! `read_apk_fingerprint` 内设备页共用的 keytool 错误仍留 `resource::strings`。
+//! 跨页共享条目（SHA1/SHA256 标签、COPIED、TOOL_APKSIGNER 技术名）仍留
+//! `resource::strings`；`read_apk_fingerprint` 的 keytool 错误随设备页迁入
+//! `resource::text::device`。
 
 use super::{Lang, TextEntry};
 

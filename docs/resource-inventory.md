@@ -55,6 +55,7 @@
 
 - `Icon` 枚举 32 个变体 → `assets/image/` 相对路径，为图标唯一来源；`build.rs` `generated_images` 内嵌，缺失文件编译期失败。
 - 单测 `every_icon_file_exists` 遍历 `Icon::ALL` 校验文件存在（图片缺失在测试期发现）。
+- 单测 `assets_match_covers_icons_and_image_dir`（`resource/assets.rs`）：`Assets` match 分支、`Icon` 枚举与 `assets/image` 目录三者互相覆盖；`app/icon_app.png` / `icon_app_night.png` 为预留深浅应用图标分支（当前无调用点）。
 
 ## 6. 维护规则（新增资源照此办理）
 
@@ -68,7 +69,7 @@
 
 ## 7. 验证记录（工单 07）
 
-- **逻辑**：`cargo test -p fka_tool` 全量 **59 passed / 0 failed**（含各域模板↔参数一致性、En 回退、逐字渲染对比、OS 分隔符、图标存在性、主题浅色映射等）。
+- **逻辑**：`cargo test -p fka_tool` 全量 **60 passed / 0 failed**（含各域模板↔参数一致性、En 回退、逐字渲染对比、OS 分隔符、图标存在性、Assets 三者互相覆盖、主题浅色映射等）。
 - **离屏**：各页 `#[gpui_kit::test]` 用例覆盖元素注册、按钮标签来自资源、弹窗开关、空态切换（startup/device/apk/repo 四页 + 外壳接线）。
 - **跨页面核对**：逐文件检查 `src/pages/`、`src/ui/`、`app.rs`、`platform.rs` 的中文串字面量——生产代码仅 `platform.rs:1085` 一处遗漏（见 §1），已修复迁入 `RepoText`；其余命中均在 `#[cfg(test)]` 模块或 `ui_test.rs` 测试基建内。
 - **真实窗口截图**（`cargo run --features ui-test -- --ui-test <场景>` + CopyFromScreen，图存 `C:\Users\PC\.cache\fka-resource-notes\t07-shots\`）：

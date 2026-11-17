@@ -12,6 +12,9 @@ impl AssetSource for Assets {
         let bytes: Option<&'static [u8]> = match path {
             "app/icon_fkatool.png" => Some(image::APP_ICON_FKATOOL),
             "app/icon_fkatool_small.png" => Some(image::APP_ICON_FKATOOL_SMALL),
+            // 预留的应用图标深浅两版（当前无调用点，见 docs/resource-inventory.md §3）。
+            "app/icon_app.png" => Some(image::APP_ICON_APP),
+            "app/icon_app_night.png" => Some(image::APP_ICON_APP_NIGHT),
             "icon_add.svg" => Some(image::ICON_ADD),
             "icon_alert.svg" => Some(image::ICON_ALERT),
             "icon_app.svg" => Some(image::ICON_APP),
@@ -51,5 +54,58 @@ impl AssetSource for Assets {
 
     fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
         Ok(Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Assets;
+    use crate::resource::icons::Icon;
+    use gpui_kit::gpui::AssetSource;
+    use std::path::Path;
+
+    /// 资源清单一致性（工单 07）：`Assets` 的 match 分支、`Icon` 枚举与
+    /// `assets/image` 目录三者必须互相覆盖——新加图标文件忘接分支、
+    /// 或分支引用不存在的文件，都在 `cargo test` 期失败。
+    #[test]
+    fn assets_match_covers_icons_and_image_dir() {
+        for icon in Icon::ALL {
+            let loaded = Assets.load(icon.path()).unwrap();
+            assert!(
+                matches!(loaded, Some(b) if !b.is_empty()),
+                "Assets 缺少图标分支或内容为空：{icon:?} -> {}",
+                icon.path()
+            );
+        }
+        for app_icon in ["app/icon_fkatool.png", "app/icon_fkatool_small.png"] {
+            assert!(
+                Assets.load(app_icon).unwrap().is_some(),
+                "Assets 缺少应用图标分支：{app_icon}"
+            );
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("image");
+        let mut stack = vec![dir.clone()];
+        let mut files = Vec::new();
+        while let Some(d) = stack.pop() {
+            for entry in std::fs::read_dir(&d).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    files.push(
+                        path.strip_prefix(&dir)
+                            .unwrap()
+                            .to_string_lossy()
+                            .replace('\\', "/"),
+                    );
+                }
+            }
+        }
+        for rel in &files {
+            assert!(
+                Assets.load(rel).unwrap().is_some(),
+                "assets/image 存在文件但 Assets 无对应分支：{rel}"
+            );
+        }
     }
 }
