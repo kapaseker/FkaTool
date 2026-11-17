@@ -13,8 +13,7 @@ use gpui_kit::gpui::{
 use crate::db::{Db, Launcher};
 use crate::platform;
 use crate::resource::icons::Icon;
-use crate::resource::strings;
-use crate::resource::text::{self, StartupText};
+use crate::resource::text::{self, CommonText, StartupText};
 use crate::ui::state::LoadState;
 use crate::ui::{button, dialog, input, metrics, panel, switch, table, theme, toast};
 
@@ -278,7 +277,10 @@ impl StartupPage {
                 .gap(px(metrics::GAP_SM))
                 .child(panel::title(text::text(StartupText::ListTitle), t))
                 .children(count.map(|count| {
-                    panel::meta(strings::ITEM_COUNT.replace("{}", &count.to_string()), t)
+                    panel::meta(
+                        text::format(CommonText::ItemCount, &[("count", &count.to_string())]),
+                        t,
+                    )
                 })),
             gpui::div()
                 .flex()
@@ -287,7 +289,7 @@ impl StartupPage {
                 .child(switch::switch(
                     "startup-edit-toggle",
                     self.edit_mode,
-                    strings::EDIT_MODE,
+                    text::text(CommonText::EditMode),
                     t,
                     cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.edit_mode = !this.edit_mode;
@@ -379,13 +381,18 @@ impl StartupPage {
             });
             actions = actions
                 .child(
-                    button::tiny(format!("launcher-edit-{index}"), strings::EDIT, t, edit)
+                    button::tiny(
+                        format!("launcher-edit-{index}"),
+                        text::text(CommonText::Edit),
+                        t,
+                        edit,
+                    )
                         .child(button::svg_icon(Icon::Edit, metrics::ICON_SM, t.text_secondary)),
                 )
                 .child(
                     button::tiny_danger(
                         format!("launcher-delete-{index}"),
-                        strings::DELETE,
+                        text::text(CommonText::Delete),
                         t,
                         delete,
                     )
@@ -445,7 +452,7 @@ impl StartupPage {
                 (title, self.editor_body(t, cx), self.editor_footer(t, cx))
             }
             DialogKind::Delete { launcher } => (
-                strings::DELETE,
+                text::text(CommonText::Delete),
                 self.delete_body(launcher, t),
                 self.delete_footer(t, cx),
             ),
@@ -487,7 +494,7 @@ impl StartupPage {
                     .flex()
                     .flex_col()
                     .gap(px(metrics::GAP_SM))
-                    .child(field_label(strings::FIELD_NAME, t))
+                    .child(field_label(text::text(CommonText::FieldName), t))
                     .child(input::field("launcher-name", &self.name_input, None, t)),
             )
             .child(
@@ -534,11 +541,11 @@ impl StartupPage {
             .gap(px(metrics::GAP))
             .child(probe(
                 "launcher-cancel",
-                button::secondary("launcher-cancel-button", strings::CANCEL, t, cancel),
+                button::secondary("launcher-cancel-button", text::text(CommonText::Cancel), t, cancel),
             ))
             .child(probe(
                 "launcher-save",
-                button::primary("launcher-save-button", strings::SAVE, t, save),
+                button::primary("launcher-save-button", text::text(CommonText::Save), t, save),
             ))
     }
 
@@ -593,13 +600,13 @@ impl StartupPage {
             .gap(px(metrics::GAP))
             .child(probe(
                 "launcher-cancel",
-                button::secondary("launcher-cancel-button", strings::CANCEL, t, cancel),
+                button::secondary("launcher-cancel-button", text::text(CommonText::Cancel), t, cancel),
             ))
             .child(probe(
                 "launcher-confirm",
                 button::danger(
                     "launcher-confirm-button",
-                    strings::CONFIRM_DELETE,
+                    text::text(CommonText::ConfirmDelete),
                     t,
                     confirm,
                 ),
@@ -658,8 +665,8 @@ fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::resource::text::{has, rendered_texts};
     use gpui_kit::TestAppContext;
-    use gpui_kit::base::test_support;
     use gpui_kit::test::TestWindowExt;
     use std::sync::Arc;
 
@@ -679,18 +686,6 @@ mod tests {
             name: name.into(),
             path: path.into(),
         }
-    }
-
-    /// 上一帧渲染出的全部文本（按钮标签经 `test_text` 记录），用于文字资源贯通断言。
-    fn rendered_texts(window: &gpui::Window) -> Vec<String> {
-        test_support::texts(window)
-            .into_iter()
-            .map(|entry| entry.text().to_string())
-            .collect()
-    }
-
-    fn has(texts: &[String], want: &str) -> bool {
-        texts.iter().any(|t| t == want)
     }
 
     /// 原型 06:1590：字段为空点保存 → 弹错误提示且弹窗不关（toast 内容离屏不可渲染，视觉验证走 ui-test）。
@@ -744,8 +739,8 @@ mod tests {
             let texts = rendered_texts(window);
             assert!(has(&texts, text::text(StartupText::AddLauncher)), "{texts:?}");
             assert!(has(&texts, text::text(StartupText::Launch)), "{texts:?}");
-            assert!(!has(&texts, strings::EDIT));
-            assert!(!has(&texts, strings::DELETE));
+            assert!(!has(&texts, text::text(CommonText::Edit)));
+            assert!(!has(&texts, text::text(CommonText::Delete)));
             assert!(window.try_find("launcher-row-0").is_some());
             assert!(window.try_find("launcher-row-1").is_some());
 
@@ -753,8 +748,8 @@ mod tests {
             window.click("startup-edit-toggle", cx);
             window.render_frame(cx);
             let texts = rendered_texts(window);
-            assert!(has(&texts, strings::EDIT));
-            assert!(has(&texts, strings::DELETE));
+            assert!(has(&texts, text::text(CommonText::Edit)));
+            assert!(has(&texts, text::text(CommonText::Delete)));
         });
         cx.update(|_, cx| assert!(page.read(cx).edit_mode));
 
@@ -765,8 +760,8 @@ mod tests {
         });
         cx.update(|window, _cx| {
             let texts = rendered_texts(window);
-            assert!(has(&texts, strings::SAVE), "{texts:?}");
-            assert!(has(&texts, strings::CANCEL));
+            assert!(has(&texts, text::text(CommonText::Save)), "{texts:?}");
+            assert!(has(&texts, text::text(CommonText::Cancel)));
             assert!(has(&texts, text::text(StartupText::SelectFile)));
             assert!(window.try_find("launcher-name").is_some());
             assert!(window.try_find("launcher-path").is_some());
@@ -789,7 +784,7 @@ mod tests {
             window.render_frame(cx);
             window.render_frame(cx);
             let texts = rendered_texts(window);
-            assert!(has(&texts, strings::CONFIRM_DELETE), "{texts:?}");
+            assert!(has(&texts, text::text(CommonText::ConfirmDelete)), "{texts:?}");
         });
 
         // 空态：行消失（`texts` 每帧重置，启动按钮不再出现）。

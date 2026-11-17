@@ -5,8 +5,8 @@ use gpui_kit::gpui::{
 };
 
 use crate::platform::{self, DeviceProp, SignatureInfo};
-use crate::resource::text::{self, DeviceText};
-use crate::resource::{icons::Icon, strings};
+use crate::resource::icons::Icon;
+use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
 use crate::ui::{button, metrics, panel, table, theme, toast};
 
@@ -221,7 +221,7 @@ impl OverviewTab {
                                    cx: &mut Context<Self>| {
                     let listener = cx.listener(move |_this, _: &ClickEvent, window, cx| {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()));
-                        toast::success(window, cx, strings::COPIED);
+                        toast::success(window, cx, text::text(CommonText::Copied));
                     });
                     button::icon_small(ElementId::from(id), Icon::Copy, t.text_weak, t, listener)
                 };
@@ -235,13 +235,13 @@ impl OverviewTab {
                     None,
                 ));
                 rows = rows.child(signature_row(
-                    strings::SHA1_LABEL,
+                    text::text(CommonText::Sha1Label),
                     info.sha1.clone(),
                     t,
                     Some(copy_button("copy-sha1", info.sha1.clone(), t, cx).into_any_element()),
                 ));
                 rows = rows.child(signature_row(
-                    strings::SHA256_LABEL,
+                    text::text(CommonText::Sha256Label),
                     info.sha256.clone(),
                     t,
                     Some(copy_button("copy-sha256", info.sha256.clone(), t, cx).into_any_element()),

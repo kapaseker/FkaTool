@@ -14,7 +14,7 @@ use crate::platform;
 use crate::platform::{ApkComponent, ApkManifest, PackagePermissionStatus};
 use crate::resource::icons::Icon;
 use crate::resource::strings;
-use crate::resource::text::{self, ApkText};
+use crate::resource::text::{self, ApkText, CommonText};
 use crate::ui::state::LoadState;
 use crate::ui::{button, metrics, panel, scrollbar, table, theme, toast};
 
@@ -381,7 +381,7 @@ impl ApkPage {
                             cx: &mut Context<Self>| {
                     let listener = cx.listener(move |_this, _: &ClickEvent, window, cx| {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()));
-                        toast::success(window, cx, strings::COPIED);
+                        toast::success(window, cx, text::text(CommonText::Copied));
                     });
                     button::icon_small(ElementId::from(id), Icon::Copy, t.text_weak, t, listener)
                 };
@@ -394,13 +394,13 @@ impl ApkPage {
                     copy("apk-copy-path", path, t, cx).into_any_element(),
                     false,
                 )).child(signature_row(
-                    strings::SHA1_LABEL,
+                    text::text(CommonText::Sha1Label),
                     sha1.clone(),
                     t,
                     copy("apk-copy-sha1", sha1.clone(), t, cx).into_any_element(),
                     false,
                 )).child(signature_row(
-                    strings::SHA256_LABEL,
+                    text::text(CommonText::Sha256Label),
                     sha256.clone(),
                     t,
                     copy("apk-copy-sha256", sha256.clone(), t, cx).into_any_element(),

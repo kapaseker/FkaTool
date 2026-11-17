@@ -9,8 +9,8 @@ use gpui_kit::gpui::{
 };
 
 use crate::platform::{self, DevicePermission, DeviceProp};
-use crate::resource::text::{self, DeviceText};
-use crate::resource::{icons::Icon, strings};
+use crate::resource::icons::Icon;
+use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
 use crate::ui::{input, metrics, panel, select, table, theme};
 
@@ -261,7 +261,7 @@ impl PropsTab {
             t,
             left,
             gpui::div().child(panel::meta(
-                strings::ITEM_COUNT.replace("{}", &count.to_string()),
+                text::format(CommonText::ItemCount, &[("count", &count.to_string())]),
                 t,
             )),
         )

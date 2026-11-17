@@ -12,8 +12,8 @@ use gpui_kit::gpui::{
 
 use crate::db::Db;
 use crate::platform::{self, ProcessInfo, RuntimeInfo};
-use crate::resource::text::{self, DeviceText};
-use crate::resource::{icons::Icon, strings};
+use crate::resource::icons::Icon;
+use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
 use crate::ui::theme::{self, AppTokens};
 use crate::ui::{button, dialog, input, list_row, metrics, panel, progress, select, table, toast};
@@ -553,7 +553,10 @@ impl PerfTab {
                     .text_size(px(10.))
                     .font_family(t.mono.clone())
                     .text_color(t.text_faint)
-                    .child(strings::ITEM_COUNT.replace("{}", &count.to_string())),
+                    .child(text::format(
+                        CommonText::ItemCount,
+                        &[("count", &count.to_string())],
+                    )),
             );
 
         let left = gpui::div()
@@ -664,7 +667,7 @@ impl PerfTab {
         let footer = gpui::div()
             .flex()
             .gap(px(8.))
-            .child(button::secondary("kill-cancel", strings::CANCEL, t, cancel))
+            .child(button::secondary("kill-cancel", text::text(CommonText::Cancel), t, cancel))
             .child(button::primary(
                 "kill-confirm",
                 text::text(DeviceText::KillConfirmAction),

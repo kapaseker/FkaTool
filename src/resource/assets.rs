@@ -12,7 +12,7 @@ impl AssetSource for Assets {
         let bytes: Option<&'static [u8]> = match path {
             "app/icon_fkatool.png" => Some(image::APP_ICON_FKATOOL),
             "app/icon_fkatool_small.png" => Some(image::APP_ICON_FKATOOL_SMALL),
-            // 预留的应用图标深浅两版（当前无调用点，见 docs/resource-inventory.md §3）。
+            // 预留的应用图标深浅两版（当前无调用点，见 docs/resource-inventory.md §5）。
             "app/icon_app.png" => Some(image::APP_ICON_APP),
             "app/icon_app_night.png" => Some(image::APP_ICON_APP_NIGHT),
             "icon_add.svg" => Some(image::ICON_ADD),

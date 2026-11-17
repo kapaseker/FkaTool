@@ -14,8 +14,8 @@ use gpui_kit::gpui::{
 use super::super::ui::state::LoadState;
 use crate::db::Db;
 use crate::platform::{self, DeviceInfo, DeviceState};
+use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
-use crate::resource::{icons::Icon, strings};
 use crate::ui::{button, dialog, input, list_row, metrics, panel, table, theme, toast};
 
 mod disk;
@@ -444,8 +444,8 @@ impl DevicePage {
                     .child(
                         gpui::div()
                             .flex_shrink_0()
-                            .h(px(19.))
-                            .px(px(7.))
+                            .h(px(metrics::CHIP_H))
+                            .px(px(metrics::CHIP_PX))
                             .flex()
                             .items_center()
                             .rounded(px(metrics::RADIUS_SM))
@@ -555,7 +555,7 @@ impl DevicePage {
             .flex()
             .items_center()
             .h(px(metrics::TAB_H))
-            .px(px(12.))
+            .px(px(metrics::PAD))
             .gap(px(2.))
             .bg(t.table_head_bg)
             .border_b_1()
@@ -589,7 +589,7 @@ impl DevicePage {
             .id(ElementId::from(tab.id()))
             .relative()
             .h_full()
-            .px(px(12.))
+            .px(px(metrics::PAD))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -693,7 +693,7 @@ impl DevicePage {
         } else {
             Some(button::secondary(
                 "wifi-cancel",
-                strings::CANCEL,
+                text::text(CommonText::Cancel),
                 t,
                 cancel,
             ))
@@ -999,13 +999,12 @@ impl Render for DevicePage {
 
 #[cfg(test)]
 mod tests {
-    use super::{DevicePage, strings};
+    use super::DevicePage;
     use crate::db::Db;
     use crate::platform::{DeviceInfo, DeviceState, DiskInfo};
-    use crate::resource::text::{self, DeviceText};
+    use crate::resource::text::{self, CommonText, DeviceText, has, rendered_texts};
     use gpui_kit::AppContext;
     use gpui_kit::TestAppContext;
-    use gpui_kit::base::test_support;
     use gpui_kit::gpui::{
         AnyWindowHandle, App, Bounds, Entity, Point, Size, Window, WindowBounds, WindowOptions, px,
     };
@@ -1026,17 +1025,6 @@ mod tests {
             state: DeviceState::Offline,
             model: None,
         }
-    }
-
-    fn rendered_texts(window: &Window) -> Vec<String> {
-        test_support::texts(window)
-            .into_iter()
-            .map(|entry| entry.text().to_string())
-            .collect()
-    }
-
-    fn has(texts: &[String], want: &str) -> bool {
-        texts.iter().any(|text| text == want)
     }
 
     /// 带 Root 插件层的测试窗口：toast / dialog 需要 `window.root::<Root>()`。
@@ -1217,7 +1205,7 @@ mod tests {
             text::text(DeviceText::WifiIpLabel),
             text::text(DeviceText::WifiHistoryTitle),
             text::text(DeviceText::WifiHistoryEmpty),
-            strings::CANCEL,
+            text::text(CommonText::Cancel),
             text::text(DeviceText::Connect),
             text::text(DeviceText::ErrWifiIpEmpty),
         ] {

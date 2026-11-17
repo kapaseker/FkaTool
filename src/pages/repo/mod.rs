@@ -16,8 +16,7 @@ use gpui_kit::gpui::{
 use crate::db::{Db, Repo};
 use crate::platform::{self, BRANCH_FETCH_CONCURRENCY, RepoProject};
 use crate::resource::icons::Icon;
-use crate::resource::strings;
-use crate::resource::text::{self, RepoText, ShellText};
+use crate::resource::text::{self, CommonText, RepoText, ShellText};
 use crate::ui::state::LoadState;
 use crate::ui::{button, dialog, input, metrics, panel, progress, switch, table, theme, toast};
 
@@ -549,7 +548,10 @@ impl RepoPage {
                 .gap(px(metrics::GAP_SM))
                 .child(panel::title(text::text(RepoText::ListTitle), t))
                 .children(count.map(|count| {
-                    panel::meta(strings::ITEM_COUNT.replace("{}", &count.to_string()), t)
+                    panel::meta(
+                        text::format(CommonText::ItemCount, &[("count", &count.to_string())]),
+                        t,
+                    )
                 })),
             gpui::div()
                 .flex()
@@ -558,7 +560,7 @@ impl RepoPage {
                 .child(switch::switch(
                     "repo-edit-toggle",
                     self.edit_mode,
-                    strings::EDIT_MODE,
+                    text::text(CommonText::EditMode),
                     t,
                     cx.listener(|this, _: &ClickEvent, _window, cx| {
                         this.edit_mode = !this.edit_mode;
@@ -684,7 +686,7 @@ impl RepoPage {
                 .child(
                     button::tiny(
                         format!("repo-edit-{index}"),
-                        strings::EDIT,
+                        text::text(CommonText::Edit),
                         t,
                         edit,
                     )
@@ -697,7 +699,7 @@ impl RepoPage {
                 .child(
                     button::tiny_danger(
                         format!("repo-delete-{index}"),
-                        strings::DELETE,
+                        text::text(CommonText::Delete),
                         t,
                         delete,
                     )
@@ -753,7 +755,7 @@ impl RepoPage {
                     .items_center()
                     .flex_shrink_0()
                     .h(px(metrics::CHIP_H))
-                    .px(px(CHIP_PX))
+                    .px(px(metrics::CHIP_PX))
                     .rounded(px(metrics::RADIUS_SM))
                     .bg(t.warning_bg)
                     .text_size(px(metrics::TEXT_XS))
@@ -1173,8 +1175,10 @@ impl RepoPage {
                                     ))
                                     .when(count.is_some(), |right| {
                                         right.child(panel::meta(
-                                            strings::ITEM_COUNT
-                                                .replace("{}", &count.unwrap_or(0).to_string()),
+                                            text::format(
+                                                CommonText::ItemCount,
+                                                &[("count", &count.unwrap_or(0).to_string())],
+                                            ),
                                             t,
                                         ))
                                     }),
@@ -1210,7 +1214,7 @@ impl RepoPage {
                 (title, self.editor_body(t, cx), self.editor_footer(t, cx))
             }
             DialogKind::Delete { repo } => (
-                strings::DELETE,
+                text::text(CommonText::Delete),
                 self.delete_body(repo, t),
                 self.delete_footer(t, cx),
             ),
@@ -1252,7 +1256,7 @@ impl RepoPage {
                     .flex()
                     .flex_col()
                     .gap(px(metrics::GAP_SM))
-                    .child(field_label(strings::FIELD_NAME, t))
+                    .child(field_label(text::text(CommonText::FieldName), t))
                     .child(input::field("repo-name", &self.name_input, None, t)),
             )
             .child(
@@ -1260,7 +1264,7 @@ impl RepoPage {
                     .flex()
                     .flex_col()
                     .gap(px(metrics::GAP_SM))
-                    .child(field_label(strings::FIELD_DIR, t))
+                    .child(field_label(text::text(CommonText::FieldDir), t))
                     .child(
                         gpui::div()
                             .flex()
@@ -1299,11 +1303,11 @@ impl RepoPage {
             .gap(px(8.))
             .child(probe(
                 "repo-cancel",
-                button::secondary("repo-cancel-button", strings::CANCEL, t, cancel),
+                button::secondary("repo-cancel-button", text::text(CommonText::Cancel), t, cancel),
             ))
             .child(probe(
                 "repo-save",
-                button::primary("repo-save-button", strings::SAVE, t, save),
+                button::primary("repo-save-button", text::text(CommonText::Save), t, save),
             ))
     }
 
@@ -1358,11 +1362,11 @@ impl RepoPage {
             .gap(px(8.))
             .child(probe(
                 "repo-cancel",
-                button::secondary("repo-cancel-button", strings::CANCEL, t, cancel),
+                button::secondary("repo-cancel-button", text::text(CommonText::Cancel), t, cancel),
             ))
             .child(probe(
                 "repo-confirm",
-                button::danger("repo-confirm-button", strings::CONFIRM_DELETE, t, confirm),
+                button::danger("repo-confirm-button", text::text(CommonText::ConfirmDelete), t, confirm),
             ))
     }
 }
@@ -1443,8 +1447,6 @@ fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {
 const BRANCH_W: f32 = 136.;
 /// 仓库列表名称列宽（原型 `.lrow strong` 150）。
 const NAME_COL_W: f32 = 150.;
-/// 原型 `.chip` 左右内边距 7，阶梯外值。
-const CHIP_PX: f32 = 7.;
 /// 原型 git 状态行状态码列宽 44，阶梯外值。
 const STATUS_CODE_W: f32 = 44.;
 
@@ -1455,7 +1457,7 @@ fn chip_info(t: &theme::AppTokens, label: &'static str) -> Div {
         .items_center()
         .flex_shrink_0()
         .h(px(metrics::CHIP_H))
-        .px(px(CHIP_PX))
+        .px(px(metrics::CHIP_PX))
         .gap(px(metrics::GAP_XS))
         .rounded(px(metrics::RADIUS_SM))
         .bg(t.info_bg)
@@ -1583,8 +1585,8 @@ fn status_color(code: &str, t: &theme::AppTokens) -> Hsla {
 mod tests {
     use super::*;
     use crate::db::Db;
+    use crate::resource::text::{has, rendered_texts};
     use gpui_kit::TestAppContext;
-    use gpui_kit::base::test_support;
     use gpui_kit::test::TestWindowExt;
     use std::sync::Arc;
 
@@ -1614,18 +1616,6 @@ mod tests {
         }
     }
 
-    /// 上一帧渲染出的全部文本（按钮标签经 `test_text` 记录），用于文字资源贯通断言。
-    fn rendered_texts(window: &gpui::Window) -> Vec<String> {
-        test_support::texts(window)
-            .into_iter()
-            .map(|entry| entry.text().to_string())
-            .collect()
-    }
-
-    fn has(texts: &[String], want: &str) -> bool {
-        texts.iter().any(|t| t == want)
-    }
-
     #[gpui_kit::test]
     fn repo_page_text_resources_and_states(cx: &mut TestAppContext) {
         // 离屏上下文不走 `application()`，需手动初始化 gpui 基础全局（焦点陷阱等）。
@@ -1652,8 +1642,8 @@ mod tests {
             let texts = rendered_texts(window);
             assert!(has(&texts, text::text(RepoText::AddRepo)), "{texts:?}");
             assert!(has(&texts, text::text(RepoText::EnterDetail)));
-            assert!(!has(&texts, strings::EDIT));
-            assert!(!has(&texts, strings::DELETE));
+            assert!(!has(&texts, text::text(CommonText::Edit)));
+            assert!(!has(&texts, text::text(CommonText::Delete)));
             assert!(window.try_find("repo-row-0").is_some());
             assert!(window.try_find("repo-row-1").is_some());
         });
@@ -1665,8 +1655,8 @@ mod tests {
         });
         cx.update(|window, _cx| {
             let texts = rendered_texts(window);
-            assert!(has(&texts, strings::EDIT), "{texts:?}");
-            assert!(has(&texts, strings::DELETE));
+            assert!(has(&texts, text::text(CommonText::Edit)), "{texts:?}");
+            assert!(has(&texts, text::text(CommonText::Delete)));
         });
 
         // 添加弹窗：按钮标签来自文字资源；输入框已注册。
@@ -1676,8 +1666,8 @@ mod tests {
         });
         cx.update(|window, _cx| {
             let texts = rendered_texts(window);
-            assert!(has(&texts, strings::SAVE), "{texts:?}");
-            assert!(has(&texts, strings::CANCEL));
+            assert!(has(&texts, text::text(CommonText::Save)), "{texts:?}");
+            assert!(has(&texts, text::text(CommonText::Cancel)));
             assert!(has(&texts, text::text(RepoText::SelectFolder)));
             assert!(window.try_find("repo-name").is_some());
             assert!(window.try_find("repo-path").is_some());
