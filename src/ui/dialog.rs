@@ -13,7 +13,7 @@ pub fn modal(
     cx: &mut App,
     title: impl Into<SharedString>,
     body: impl IntoElement,
-    footer: impl IntoElement,
+    footer: Option<impl IntoElement>,
     t: &AppTokens,
     focus: FocusHandle,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -62,7 +62,8 @@ pub fn modal(
                         )),
                 )
                 .child(gpui::div().px(px(12.)).py(px(14.)).child(body))
-                .child(
+                // 原型 .modal-foot 仅在正常态出现：None 时整条（含分隔线）不渲染。
+                .children(footer.map(|footer| {
                     gpui::div()
                         .flex()
                         .justify_end()
@@ -70,7 +71,7 @@ pub fn modal(
                         .p(px(12.))
                         .border_t_1()
                         .border_color(t.border)
-                        .child(footer),
-                ),
+                        .child(footer)
+                })),
         )
 }

@@ -1,12 +1,19 @@
 use gpui_kit::base::Button;
 use gpui_kit::gpui::{
-    self, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, px,
+    self, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Styled, Window, px, relative,
 };
+
+use gpui_kit::base::TestTextExt;
 
 use super::metrics::CONTROL_H;
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
+
+/// 按钮文字行高：Microsoft YaHei UI 自然行高约 1.34em（ascent 1.06 + descent 0.28）。
+/// Button 根默认 line_height(1) 会让 11px 行盒装不下完整墨迹、基线沉底导致文字视觉偏下；
+/// 取 1.35 与浏览器 `line-height: normal` 等价，文字盒包住墨迹后再被 flex 居中。
+const TEXT_LINE_HEIGHT: f32 = 1.35;
 
 /// 自绘主按钮：琥珀底、深色文字。
 pub fn primary(
@@ -23,6 +30,7 @@ pub fn primary(
         .text_color(t.primary_fg)
         .font_family(t.sans.clone())
         .text_size(px(12.))
+        .line_height(relative(TEXT_LINE_HEIGHT))
         .cursor_pointer()
         .hover(|s| s.bg(t.primary_hover))
         .on_click(on_click)
@@ -76,6 +84,7 @@ fn secondary_base(
         .text_color(t.text_secondary)
         .font_family(t.sans.clone())
         .text_size(px(12.))
+        .line_height(relative(TEXT_LINE_HEIGHT))
         .cursor_pointer()
         .hover(|s| {
             s.bg(t.selected)
@@ -110,6 +119,56 @@ pub fn icon_button(
         )
 }
 
+/// 24px 小按钮色相变体（原型 `.btn.tiny` 基础款 + `.primary` / `.danger` 修饰类），
+/// 尺寸与字体族统一，只差配色与字重。
+#[derive(Clone, Copy)]
+enum TinyTone {
+    Neutral,
+    Primary,
+    Danger,
+}
+
+/// 24px 小按钮族公共骨架：原型 `.btn.tiny` 统一规格
+/// （h24 / padding 0 8px / font-size 11 / radius 3），修正尺寸只改这里。
+fn tiny_base(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tone: TinyTone,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    let b = Button::new(id)
+        .h(px(24.))
+        .px(px(8.))
+        .rounded(px(3.))
+        .border_1()
+        .font_family(t.sans.clone())
+        .text_size(px(11.))
+        .line_height(relative(TEXT_LINE_HEIGHT))
+        .cursor_pointer();
+    let b = match tone {
+        TinyTone::Neutral => b
+            .border_color(t.control_border)
+            .text_color(t.text_secondary)
+            .hover(|s| s.bg(t.hover).border_color(t.control_border_hover)),
+        // 原型 `.btn.tiny.primary`：琥珀底、深色文字、半粗。
+        TinyTone::Primary => b
+            .border_color(t.primary)
+            .bg(t.primary)
+            .text_color(t.primary_fg)
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|s| s.bg(t.primary_hover).border_color(t.primary_hover)),
+        // 原型 `.btn.tiny.danger`：错误色描边与文字。
+        TinyTone::Danger => b
+            .border_color(t.error.alpha(0.4))
+            .text_color(t.error)
+            .hover(|s| s.bg(t.error_bg).border_color(t.error.alpha(0.4))),
+    };
+    // test_text 在 test-support 关闭时为空操作，开启时让离屏测试可查标签文字 bounds。
+    let label: SharedString = label.into();
+    b.on_click(on_click).child(label.clone().test_text(label))
+}
+
 /// 24px 小按钮：表内重试、Tab 条快捷操作。
 pub fn tiny(
     id: impl Into<ElementId>,
@@ -117,19 +176,17 @@ pub fn tiny(
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    Button::new(id)
-        .h(px(24.))
-        .px(px(10.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(t.control_border)
-        .text_color(t.text_secondary)
-        .font_family(t.sans.clone())
-        .text_size(px(11.))
-        .cursor_pointer()
-        .hover(|s| s.bg(t.hover).border_color(t.control_border_hover))
-        .on_click(on_click)
-        .child(label.into())
+    tiny_base(id, label, TinyTone::Neutral, t, on_click)
+}
+
+/// 24px 主色小按钮（原型 `.btn.tiny.primary`）：琥珀底、深色文字、半粗。
+pub fn tiny_primary(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    tiny_base(id, label, TinyTone::Primary, t, on_click)
 }
 
 /// 30px 危险按钮：错误色描边与文字（删除确认）。
@@ -154,26 +211,14 @@ pub fn danger(
         .child(label.into())
 }
 
-/// 24px 危险小按钮（列表行删除）。
+/// 24px 危险小按钮（列表行删除），原型 `.btn.tiny.danger`。
 pub fn tiny_danger(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    Button::new(id)
-        .h(px(24.))
-        .px(px(8.))
-        .rounded(px(3.))
-        .border_1()
-        .border_color(t.error.alpha(0.4))
-        .text_color(t.error)
-        .font_family(t.sans.clone())
-        .text_size(px(11.))
-        .cursor_pointer()
-        .hover(|s| s.bg(t.error_bg).border_color(t.error.alpha(0.4)))
-        .on_click(on_click)
-        .child(label.into())
+    tiny_base(id, label, TinyTone::Danger, t, on_click)
 }
 
 /// 22px 图标按钮，图标 13px（表内复制 / 结束进程）。
@@ -202,4 +247,51 @@ pub fn svg_icon(icon: Icon, size: f32, color: gpui::Hsla) -> impl IntoElement {
         .path(icon.path())
         .size(px(size))
         .text_color(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::gpui::{Context, Render, div, px};
+    use gpui_kit::test::{TestQueryExt, TestWindowExt};
+    use gpui_kit::TestAppContext;
+
+    struct Probe;
+    impl Render for Probe {
+        fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = crate::ui::theme::app(cx);
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(tiny("probe-tiny", "获取设备签名", &t, |_, _, _| {}))
+                .child(tiny_primary("probe-primary", "获取设备签名", &t, |_, _, _| {}))
+        }
+    }
+
+    /// 量文字盒与按钮盒的中心偏差：`Button` 自带 flex 居中，两向偏差应 ≤1px。
+    #[gpui_kit::test]
+    fn tiny_label_is_centered(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (_view, cx) = cx.add_window_view(|_, _| Probe);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let texts = gpui_kit::base::test_support::texts(window);
+            for (id, tone) in [("probe-tiny", "tiny"), ("probe-primary", "tiny_primary")] {
+                let button = window.find(id).bounds();
+                let label = texts
+                    .iter()
+                    .find(|s| s.text() == "获取设备签名"
+                        && s.bounds().origin.x > button.origin.x
+                        && s.bounds().origin.x < button.origin.x + button.size.width)
+                    .unwrap_or_else(|| panic!("{tone}: 未找到文字"));
+                let dx = f32::from(label.bounds().center().x - button.center().x).abs();
+                let dy = f32::from(label.bounds().center().y - button.center().y).abs();
+                assert!(dx <= 1.0, "{tone}: 水平不居中 dx={dx}");
+                assert!(dy <= 1.0, "{tone}: 垂直不居中 dy={dy}");
+                // 行高覆盖必须生效：文字盒 = 11px * 1.35 ≈ 14.9，若仍是 11 说明被 Button 根默认覆盖。
+                let lh = f32::from(label.bounds().size.height);
+                assert!(lh > 13.0, "{tone}: line_height 覆盖未生效，文字盒高 {lh}");
+            }
+        });
+    }
 }

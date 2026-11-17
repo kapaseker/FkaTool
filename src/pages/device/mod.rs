@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use gpui_kit::AppContext;
-use gpui_kit::base::DialogChangeReason;
 use gpui_kit::base::input::{InputEvent, InputState};
+use gpui_kit::base::{Button, DialogChangeReason};
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
     InteractiveElement, IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement,
-    Styled, Task, Window, px,
+    Styled, Task, Window, px, relative,
 };
 
 use super::super::ui::state::LoadState;
@@ -424,31 +424,45 @@ impl DevicePage {
             window.focus(&this.dialog_focus, cx);
             cx.notify();
         });
-        gpui::div()
+        // 原型 .dev-foot：30px 高、透明底、1px #2a323a 描边（gpui 不支持 dashed，用实线近似）、
+        // 11px text_weak、hover 描边与文字变琥珀。
+        let foot = Button::new("device-wifi")
             .flex()
-            .flex_col()
-            .gap(px(8.))
-            .px(px(10.))
-            .py(px(10.))
+            .items_center()
+            .justify_center()
+            .gap(px(6.))
+            .h(px(30.))
+            .mx(px(10.))
+            .my(px(8.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(t.control_border)
+            .text_color(t.text_weak)
+            .font_family(t.sans.clone())
+            .text_size(px(11.))
+            .line_height(relative(1.35))
+            .cursor_pointer()
+            .hover(|s| s.border_color(t.primary).text_color(t.primary))
+            .on_click(open)
+            .child(button::svg_icon(Icon::Wifi, 13., t.text_weak))
+            .child(strings::WIFI_ADB_TITLE);
+        // 原型 .dev-status：分割线在按钮与状态行之间，26px 高、左右 12px、10px text_dim。
+        let status = gpui::div()
+            .h(px(26.))
+            .flex()
+            .items_center()
+            .px(px(12.))
             .border_t_1()
-            .border_color(t.border)
-            .child(
-                button::secondary("device-wifi", strings::WIFI_ADB_TITLE, t, open)
-                    .w_full()
-                    .child(button::svg_icon(Icon::Wifi, 13., t.text_weak)),
-            )
-            .child(
-                gpui::div()
-                    .w_full()
-                    .text_size(px(10.))
-                    .font_family(t.mono.clone())
-                    .text_color(t.text_faint)
-                    .child(if self.devices.is_loading() {
-                        strings::LOADING_DEVICES.to_string()
-                    } else {
-                        strings::DEVICE_ONLINE_COUNT.replace("{}", &self.online_count().to_string())
-                    }),
-            )
+            .border_color(t.border_strong)
+            .text_size(px(10.))
+            .font_family(t.sans.clone())
+            .text_color(t.text_dim)
+            .child(if self.devices.is_loading() {
+                strings::LOADING_DEVICES.to_string()
+            } else {
+                strings::DEVICE_ONLINE_COUNT.replace("{}", &self.online_count().to_string())
+            });
+        gpui::div().flex().flex_col().child(foot).child(status)
     }
 
     // ---- 主区 ----
@@ -595,29 +609,23 @@ impl DevicePage {
             return None;
         }
 
-        let input_value = self.wifi_input.read(cx).value();
-        let connect = {
-            let ip = input_value.to_string();
-            cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.connect_wifi(ip.clone(), window, cx)
-            })
-        };
         let cancel = cx.listener(|this, _: &ClickEvent, _window, cx| {
             this.wifi_open = false;
             this.wifi_connecting = false;
             cx.notify();
         });
-
-        let connecting = self.wifi_connecting;
-        let footer = gpui::div()
-            .flex()
-            .gap(px(8.))
-            .child(button::secondary("wifi-cancel", strings::CANCEL, t, cancel))
-            .child(if connecting {
-                button::primary("wifi-connect", strings::CONNECTING, t, |_, _, _| {})
-            } else {
-                button::primary("wifi-connect", strings::CONNECT, t, connect)
-            });
+        // 原型 .modal-foot 仅正常态出现（只有「取消」）；连接中/错误态整条隐藏，
+        // 「连接」按钮在 body 内与输入框同行。
+        let footer = if self.wifi_connecting || self.wifi_error.is_some() {
+            None
+        } else {
+            Some(button::secondary(
+                "wifi-cancel",
+                strings::CANCEL,
+                t,
+                cancel,
+            ))
+        };
 
         let body = self.wifi_body(t, cx);
         let close = cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -653,22 +661,57 @@ impl DevicePage {
     }
 
     fn wifi_body(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
-        let mut body = gpui::div().flex().flex_col().gap(px(10.));
-        body = body.child(
-            gpui::div()
-                .text_size(px(11.))
-                .font_family(t.sans.clone())
-                .text_color(t.text_faint)
-                .child(strings::WIFI_IP_PLACEHOLDER),
-        );
-        body = body.child(input::field("wifi-ip", &self.wifi_input, None, t));
-        body = body.child(
-            gpui::div()
-                .text_size(px(10.))
-                .font_family(t.mono.clone())
-                .text_color(t.text_faint)
-                .child(strings::WIFI_HISTORY_TITLE),
-        );
+        let input_value = self.wifi_input.read(cx).value().to_string();
+
+        // 原型 .ph 连接中态：整个 body 换成居中占位。
+        if self.wifi_connecting {
+            let command = self
+                .wifi_output
+                .clone()
+                .unwrap_or_else(|| format!("adb connect {}", input_value.trim()));
+            return wifi_placeholder(t)
+                .child(strings::CONNECTING)
+                .child(wifi_placeholder_detail(t, t.text_dim).child(command));
+        }
+
+        // 原型 .ph.err 错误态：alert 图标 + 标题 + 详情 + 重试回表单。
+        if let Some(error) = self.wifi_error.clone() {
+            let back = cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.wifi_error = None;
+                this.wifi_output = None;
+                cx.notify();
+            });
+            return wifi_placeholder(t)
+                .child(button::svg_icon(Icon::Alert, 22., t.error))
+                .child(strings::ERR_ADB_CONNECT_FAILED)
+                .child(wifi_placeholder_detail(t, t.text_faint).child(error))
+                .child(button::tiny("wifi-retry", "重试", t, back));
+        }
+
+        // 原型正常态：设备 IP（输入框与「连接」同行）+ 历史 IP 描边条目。
+        let connect = {
+            let ip = input_value.clone();
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.connect_wifi(ip.clone(), window, cx)
+            })
+        };
+        let mut body = gpui::div().flex().flex_col().gap(px(12.));
+        body = body
+            .child(field_label(strings::WIFI_IP_LABEL, t))
+            .child(
+                gpui::div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(input::field("wifi-ip", &self.wifi_input, None, t)),
+                    )
+                    .child(button::secondary("wifi-connect", strings::CONNECT, t, connect)),
+            )
+            .child(field_label(strings::WIFI_HISTORY_TITLE, t));
         if self.wifi_history.is_empty() {
             body = body.child(
                 gpui::div()
@@ -677,49 +720,45 @@ impl DevicePage {
                     .text_color(t.text_dim)
                     .child("暂无历史 IP"),
             );
-        }
-        for (index, address) in self.wifi_history.iter().enumerate() {
-            let value = address.clone();
-            let listener = cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.wifi_input.update(cx, |state, cx| {
-                    state.set_value(value.clone(), window, cx);
+        } else {
+            let mut hist = gpui::div().flex().flex_col().gap(px(4.));
+            for (index, address) in self.wifi_history.iter().enumerate() {
+                let value = address.clone();
+                let listener = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.wifi_input.update(cx, |state, cx| {
+                        state.set_value(value.clone(), window, cx);
+                    });
                 });
-            });
-            body = body.child(
-                gpui::div()
-                    .id(ElementId::from(format!("wifi-history-{}", index)))
-                    .h(px(26.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(3.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.hover))
-                    .on_click(listener)
-                    .child(
-                        gpui::div()
-                            .text_size(px(11.))
-                            .font_family(t.mono.clone())
-                            .text_color(t.text_secondary)
-                            .child(address.clone()),
-                    ),
-            );
-        }
-        if let Some(output) = &self.wifi_output {
-            body = body.child(
-                gpui::div()
-                    .p(px(8.))
-                    .rounded(px(3.))
-                    .bg(t.input_bg)
-                    .text_size(px(10.))
-                    .font_family(t.mono.clone())
-                    .text_color(if self.wifi_error.is_some() {
-                        t.error
-                    } else {
-                        t.text_secondary
-                    })
-                    .child(output.clone()),
-            );
+                // 原型 .hist button：26px 描边条目，wifi 图标 + mono 地址，hover 提亮。
+                hist = hist.child(
+                    gpui::div()
+                        .id(ElementId::from(format!("wifi-history-{}", index)))
+                        .h(px(26.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(px(3.))
+                        .border_1()
+                        .border_color(t.input_border)
+                        .bg(t.input_bg)
+                        .text_color(t.text_weak)
+                        .cursor_pointer()
+                        .hover(|s| {
+                            s.border_color(t.control_border_hover)
+                                .text_color(t.text_secondary)
+                        })
+                        .on_click(listener)
+                        .child(button::svg_icon(Icon::Wifi, 13., t.text_weak))
+                        .child(
+                            gpui::div()
+                                .text_size(px(11.))
+                                .font_family(t.mono.clone())
+                                .child(address.clone()),
+                        ),
+                );
+            }
+            body = body.child(hist);
         }
         body
     }
@@ -729,15 +768,14 @@ impl DevicePage {
             return;
         }
         if ip.trim().is_empty() {
-            self.wifi_error = Some(strings::ERR_WIFI_IP_EMPTY.to_string());
-            self.wifi_output = Some(strings::ERR_WIFI_IP_EMPTY.to_string());
-            cx.notify();
+            // 原型：空 IP 仅 toast 提示，停留在表单态。
+            toast::error(window, cx, strings::ERR_WIFI_IP_EMPTY);
             return;
         }
 
         self.wifi_connecting = true;
         self.wifi_error = None;
-        self.wifi_output = Some(format!("$ adb connect {}", ip.trim()));
+        self.wifi_output = Some(format!("adb connect {}", ip.trim()));
         cx.notify();
         window.focus(&self.dialog_focus, cx);
 
@@ -768,6 +806,37 @@ impl DevicePage {
         })
         .detach();
     }
+}
+
+/// 原型 .field label：10px text_weak。
+fn field_label(text: &'static str, t: &theme::AppTokens) -> Div {
+    gpui::div()
+        .text_size(px(10.))
+        .font_family(t.sans.clone())
+        .text_color(t.text_weak)
+        .child(text)
+}
+
+/// 原型 .ph：居中竖排占位列，11px text_weak。
+fn wifi_placeholder(t: &theme::AppTokens) -> Div {
+    gpui::div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .py(px(36.))
+        .text_size(px(11.))
+        .font_family(t.sans.clone())
+        .text_color(t.text_weak)
+}
+
+/// 占位列中的 mono 详情行。
+fn wifi_placeholder_detail(t: &theme::AppTokens, color: gpui::Hsla) -> Div {
+    gpui::div()
+        .text_size(px(11.))
+        .font_family(t.mono.clone())
+        .text_color(color)
 }
 
 /// Tab 条上的设备动作：HOME / BACK / 系统设置 / 开发者选项。

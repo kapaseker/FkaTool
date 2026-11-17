@@ -1150,7 +1150,7 @@ impl RepoPage {
                 cx,
                 title,
                 body,
-                footer,
+                Some(footer),
                 t,
                 self.dialog_focus.clone(),
                 close,

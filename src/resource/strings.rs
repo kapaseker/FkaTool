@@ -25,6 +25,7 @@ pub const APK_PAGE: &str = "APK";
 
 // WiFi ADB
 pub const WIFI_ADB_TITLE: &str = "WiFi ADB 连接";
+pub const WIFI_IP_LABEL: &str = "设备 IP";
 pub const WIFI_IP_PLACEHOLDER: &str = "请输入设备 IP 地址";
 pub const CONNECT: &str = "连接";
 pub const CONNECTING: &str = "正在连接...";

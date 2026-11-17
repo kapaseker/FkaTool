@@ -714,7 +714,7 @@ impl PerfTab {
                 cx,
                 strings::KILL_CONFIRM_TITLE,
                 body,
-                footer,
+                Some(footer),
                 t,
                 self.dialog_focus.clone(),
                 close,

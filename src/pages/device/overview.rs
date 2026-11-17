@@ -172,7 +172,7 @@ impl OverviewTab {
     fn signature_panel(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
         let fetching = matches!(self.signature, LoadState::Loading);
         let fetch = cx.listener(|this, _: &ClickEvent, _window, cx| this.fetch_signature(cx));
-        let action = button::tiny(
+        let action = button::tiny_primary(
             "signature-fetch",
             if self.signature.ready().is_some() {
                 "重新获取"

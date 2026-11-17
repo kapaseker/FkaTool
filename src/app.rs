@@ -448,7 +448,7 @@ impl AppShell {
             cx,
             strings::TOOLS_TITLE,
             body,
-            footer,
+            Some(footer),
             t,
             self.dialog_focus.clone(),
             close,
