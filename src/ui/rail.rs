@@ -6,7 +6,9 @@ use gpui_kit::gpui::{
 };
 
 use super::button::svg_icon;
-use super::metrics::{GAP, RAIL_ITEM_H, RAIL_ITEM_W, RAIL_RADIUS, RAIL_W, TEXT_XS};
+use super::metrics::{
+    GAP, RADIUS_XS, RAIL_ITEM_H, RAIL_ITEM_W, RAIL_RADIUS, RAIL_W, TEXT_XS,
+};
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
 
@@ -19,7 +21,7 @@ pub fn rail(children: Vec<AnyElement>, t: &AppTokens) -> Div {
         .gap(px(GAP))
         .w(px(RAIL_W))
         .h_full()
-        .pt(px(8.))
+        .pt(px(GAP))
         .pb(px(10.))
         .bg(t.chrome_bg)
         .border_r_1()
@@ -44,6 +46,7 @@ pub fn rail_item(
         .flex_col()
         .items_center()
         .justify_center()
+        // 原型 rail 项图标/文字间距 3，阶梯外一次性值（design-spec 未收录，仅此处使用）。
         .gap(px(3.))
         .w(px(RAIL_ITEM_W))
         .h(px(RAIL_ITEM_H))
@@ -54,6 +57,7 @@ pub fn rail_item(
         // 原型 hover 文字提到 `#cfd5da`；svg 不继承文字色，图标保持静态前景。
         .hover(|s| s.bg(t.hover).text_color(t.text_secondary))
         .on_click(on_click)
+        // 原型 rail 图标 18px，阶梯外一次性值（ICON_* 覆盖 11/12/16，此值仅此处使用）。
         .child(svg_icon(icon, 18., fg))
         .child(
             gpui::div()
@@ -69,7 +73,7 @@ pub fn rail_item(
                     .top(px(11.))
                     .bottom(px(11.))
                     .w(px(2.))
-                    .rounded(px(2.))
+                    .rounded(px(RADIUS_XS))
                     .bg(t.primary),
             )
         })

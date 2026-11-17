@@ -23,6 +23,8 @@ pub const INSP_HEAD_H: f32 = 42.;
 pub const CHIP_H: f32 = 19.;
 /// 徽标圆点直径（原型 `.chip .dot` 6）。
 pub const CHIP_DOT: f32 = 6.;
+/// 徽标左右内边距（原型 `.chip` 7，repo/device 两页复用后入阶梯）。
+pub const CHIP_PX: f32 = 7.;
 /// 空态图标（原型 `.ph .ic` 22）。
 pub const EMPTY_ICON: f32 = 22.;
 pub const GAP: f32 = 8.;
