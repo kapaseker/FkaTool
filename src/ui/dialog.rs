@@ -4,6 +4,7 @@ use gpui_kit::gpui::{
     Styled, Window, hsla, px,
 };
 
+use super::metrics::{GAP, GAP_XL, PANEL_HEADER_H, PAD, PAD_X, RADIUS, TEXT_MD};
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
 
@@ -31,7 +32,7 @@ pub fn modal(
                 .flex_col()
                 .w(px(420.))
                 .max_h(px(440.))
-                .rounded(px(4.))
+                .rounded(px(RADIUS))
                 .border_1()
                 .border_color(t.border)
                 .bg(t.panel)
@@ -41,14 +42,14 @@ pub fn modal(
                     gpui::div()
                         .flex()
                         .items_center()
-                        .h(px(38.))
-                        .px(px(12.))
+                        .h(px(PANEL_HEADER_H))
+                        .px(px(PAD))
                         .border_b_1()
                         .border_color(t.border)
                         .child(
                             gpui::div()
                                 .flex_1()
-                                .text_size(px(12.))
+                                .text_size(px(TEXT_MD))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .font_family(t.sans.clone())
                                 .text_color(t.text)
@@ -61,14 +62,23 @@ pub fn modal(
                             on_close,
                         )),
                 )
-                .child(gpui::div().px(px(12.)).py(px(14.)).child(body))
+                // 原型 `.modal-body`：padding 14/12、纵向 gap 12。
+                .child(
+                    gpui::div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(GAP_XL))
+                        .px(px(PAD))
+                        .py(px(PAD_X))
+                        .child(body),
+                )
                 // 原型 .modal-foot 仅在正常态出现：None 时整条（含分隔线）不渲染。
                 .children(footer.map(|footer| {
                     gpui::div()
                         .flex()
                         .justify_end()
-                        .gap(px(8.))
-                        .p(px(12.))
+                        .gap(px(GAP))
+                        .p(px(PAD))
                         .border_t_1()
                         .border_color(t.border)
                         .child(footer)

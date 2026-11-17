@@ -5,6 +5,7 @@ use gpui_kit::gpui::{
     self, App, Context, IntoElement, ParentElement, Render, SharedString, Styled, Window, px,
 };
 
+use super::metrics::{GAP, GAP_LG, PAD, RADIUS, TEXT_SM, TEXT_XS};
 use super::theme::{AppTokens, app};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -55,7 +56,7 @@ impl Render for ToastHost {
             .right(px(18.))
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(GAP))
             .w(px(340.))
             .children(self.items.iter().map(|m| toast_row(m, &t)))
     }
@@ -70,10 +71,10 @@ fn toast_row(message: &Message, t: &AppTokens) -> gpui::Div {
     gpui::div()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .px(px(12.))
-        .py(px(10.))
-        .rounded(px(4.))
+        .gap(px(GAP))
+        .px(px(PAD))
+        .py(px(GAP_LG))
+        .rounded(px(RADIUS))
         .border_1()
         .border_color(accent.alpha(0.35))
         .bg(t.panel)
@@ -82,14 +83,14 @@ fn toast_row(message: &Message, t: &AppTokens) -> gpui::Div {
         .child(
             gpui::div()
                 .flex_1()
-                .text_size(px(11.))
+                .text_size(px(TEXT_SM))
                 .font_family(t.sans.clone())
                 .text_color(t.text_secondary)
                 .child(message.text.clone()),
         )
         .child(
             gpui::div()
-                .text_size(px(10.))
+                .text_size(px(TEXT_XS))
                 .font_family(t.mono.clone())
                 .text_color(accent)
                 .child(match message.kind {

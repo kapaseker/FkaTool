@@ -4,6 +4,7 @@ use gpui_kit::gpui::{
     StatefulInteractiveElement, Styled, Window, px,
 };
 
+use super::metrics::{GAP_SM, RADIUS_SM, RADIUS_XS, TEXT_SM};
 use super::theme::AppTokens;
 
 /// 开关：左侧 11px 文案 + 34×20 轨道（开启时琥珀）。S4/S5 的编辑模式与 symlink 复用。
@@ -18,7 +19,7 @@ pub fn switch(
         .relative()
         .w(px(34.))
         .h(px(20.))
-        .rounded(px(3.))
+        .rounded(px(RADIUS_SM))
         .border_1()
         .border_color(if on { t.primary } else { t.input_border })
         .bg(if on { t.warning_bg } else { t.input_bg })
@@ -29,7 +30,7 @@ pub fn switch(
                 .left(px(if on { 16. } else { 2. }))
                 .w(px(14.))
                 .h(px(14.))
-                .rounded(px(2.))
+                .rounded(px(RADIUS_XS))
                 .bg(if on { t.primary } else { t.text_dim }),
         );
 
@@ -37,12 +38,12 @@ pub fn switch(
         .id(id)
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(GAP_SM))
         .cursor_pointer()
         .on_click(on_click)
         .child(
             gpui::div()
-                .text_size(px(11.))
+                .text_size(px(TEXT_SM))
                 .font_family(t.sans.clone())
                 .text_color(t.text_weak)
                 .child(label),

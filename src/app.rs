@@ -16,6 +16,7 @@ use gpui_kit::gpui::prelude::FluentBuilder;
 use crate::db::Db;
 use crate::pages::{apk::ApkPage, device::DevicePage, repo::RepoPage, startup::StartupPage};
 use crate::platform;
+use crate::resource::text::{self, CommonText, ShellText};
 use crate::resource::{icons::Icon, strings};
 use crate::ui::state::LoadState;
 use crate::ui::{button, dialog, rail, scrollbar, status_bar, theme, title_bar, toast};
@@ -32,9 +33,10 @@ pub enum Page {
 impl Page {
     fn label(self) -> &'static str {
         match self {
-            Page::Device => strings::NAV_DEVICE,
-            Page::Startup => strings::NAV_STARTUP,
-            Page::Apk => strings::NAV_APK,
+            Page::Device => text::text(ShellText::NavDevice),
+            Page::Startup => text::text(ShellText::NavStartup),
+            Page::Apk => text::text(ShellText::NavApk),
+            // 「仓库」一词还被仓库页面包屑引用，暂留 strings（工单 06 收编）。
             Page::Repo => strings::NAV_REPO,
         }
     }
@@ -72,8 +74,11 @@ impl ToolStatus {
     /// 状态栏轮播用的一行文案：`adb 1.0.41`、缺失时 `git -`。
     fn label(&self) -> String {
         match &self.version {
-            Some(version) => format!("{} {}", self.name, version),
-            None => format!("{} -", self.name),
+            Some(version) => text::format(
+                ShellText::ToolVersion,
+                &[("tool", self.name), ("version", version)],
+            ),
+            None => text::format(ShellText::ToolUnknown, &[("tool", self.name)]),
         }
     }
 }
@@ -355,24 +360,23 @@ impl AppShell {
                     return;
                 }
                 let adb_missing = !report.adb_ok();
-                let summary = format!(
-                    "{}{}",
-                    strings::TOOLS_DETECTED,
-                    report
-                        .items
-                        .iter()
-                        .map(|item| format!(
+                let joined = report
+                    .items
+                    .iter()
+                    .map(|item| {
+                        format!(
                             "{}{}",
                             item.name,
-                            if item.ok {
-                                strings::INSTALLED
+                            text::text(if item.ok {
+                                ShellText::Installed
                             } else {
-                                strings::NOT_INSTALLED
-                            }
-                        ))
-                        .collect::<Vec<_>>()
-                        .join(" · ")
-                );
+                                ShellText::NotInstalled
+                            })
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let summary = text::format(ShellText::ToolsDetected, &[("summary", &joined)]);
                 this.tools = LoadState::Ready(report);
                 cx.notify();
                 if notify {
@@ -380,7 +384,7 @@ impl AppShell {
                 }
                 if adb_missing && !this.missing_adb_notified {
                     this.missing_adb_notified = true;
-                    toast::error(window, cx, strings::ERR_ADB_MISSING);
+                    toast::error(window, cx, text::text(ShellText::ErrAdbMissing));
                 }
             });
         }));
@@ -428,7 +432,7 @@ impl AppShell {
                 button::secondary_icon(
                     "tools-refresh-button",
                     Icon::Refresh,
-                    strings::REFRESH,
+                    text::text(CommonText::Refresh),
                     t,
                     refresh,
                 ),
@@ -437,7 +441,7 @@ impl AppShell {
                 "tools-close",
                 button::secondary(
                     "tools-close-button",
-                    strings::CLOSE,
+                    text::text(CommonText::Close),
                     t,
                     Self::close_tools_listener(cx),
                 ),
@@ -446,7 +450,7 @@ impl AppShell {
         let body = self.tools_body(cx, t);
         dialog::modal(
             cx,
-            strings::TOOLS_TITLE,
+            text::text(ShellText::ToolsTitle),
             body,
             Some(footer),
             t,
@@ -461,7 +465,7 @@ impl AppShell {
         let content = match &self.tools {
             // 原型：#toolRows 宽 max-content、最小撑满弹窗；列宽随该列最宽的内容增长。
             LoadState::Ready(report) => tool_columns(report, t),
-            LoadState::Loading | LoadState::Idle => hint(strings::TOOLS_LOADING, t),
+            LoadState::Loading | LoadState::Idle => hint(text::text(ShellText::ToolsLoading), t),
             LoadState::Failed(message) => hint(message, t),
         };
 
@@ -549,9 +553,17 @@ fn tool_cell(bottom: bool, t: &theme::AppTokens) -> gpui::Div {
 
 fn tag_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div {
     let (chip_bg, chip_fg, mark) = if item.ok {
-        (t.success_bg, t.success, strings::INSTALLED)
+        (
+            t.success_bg,
+            t.success,
+            text::text(ShellText::Installed),
+        )
     } else {
-        (t.error_bg, t.error, strings::NOT_INSTALLED)
+        (
+            t.error_bg,
+            t.error,
+            text::text(ShellText::NotInstalled),
+        )
     };
 
     tool_cell(bottom, t).pl(px(10.)).pr(px(10.)).child(
@@ -699,7 +711,7 @@ impl gpui::Render for AppShell {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_version;
+    use super::{Page, ToolStatus, parse_version};
 
     #[test]
     fn parse_version_from_known_outputs() {
@@ -716,5 +728,28 @@ mod tests {
         for (output, expected) in cases {
             assert_eq!(parse_version(output).as_deref(), expected, "output: {output}");
         }
+    }
+
+    /// 外壳文案必须走文字资源：rail 导航项与状态栏工具轮播的渲染结果。
+    #[test]
+    fn shell_labels_come_from_text_resources() {
+        assert_eq!(
+            [Page::Device, Page::Startup, Page::Apk].map(Page::label),
+            ["设备", "启动", "APK"]
+        );
+        // 「仓库」仍由 strings 提供（工单 06 收编），值不变。
+        assert_eq!(Page::Repo.label(), "仓库");
+
+        let status = |version: Option<&str>| {
+            ToolStatus {
+                name: "adb",
+                ok: version.is_some(),
+                path: String::new(),
+                version: version.map(str::to_string),
+            }
+            .label()
+        };
+        assert_eq!(status(Some("1.0.41")), "adb 1.0.41");
+        assert_eq!(status(None), "adb -");
     }
 }

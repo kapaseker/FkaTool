@@ -4,6 +4,7 @@ use gpui_kit::gpui::{
     ParentElement, StatefulInteractiveElement, Styled, Window, px,
 };
 
+use super::metrics::{GAP, GAP_XS, RADIUS};
 use super::theme::AppTokens;
 
 /// 设备列表行容器：选中态左侧琥珀指示条；`disabled` 行不响应 hover 与点击。
@@ -19,12 +20,12 @@ pub fn row(
         .id(id)
         .relative()
         .w_full()
-        .px(px(8.))
+        .px(px(GAP))
         .py(px(7.))
-        .rounded(px(4.))
+        .rounded(px(RADIUS))
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(GAP))
         .child(content)
         .test_support();
 
@@ -33,8 +34,8 @@ pub fn row(
             gpui::div()
                 .absolute()
                 .left(px(0.))
-                .top(px(4.))
-                .bottom(px(4.))
+                .top(px(GAP_XS))
+                .bottom(px(GAP_XS))
                 .w(px(2.))
                 .rounded(px(1.))
                 .bg(t.primary),

@@ -7,8 +7,9 @@ use gpui_kit::gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, ease_in_out, px,
 };
 
-use super::metrics::STATUS_H;
+use super::metrics::{GAP_SM, PAD, STATUS_H, TEXT_XS};
 use super::theme::AppTokens;
+use crate::resource::text::{self, ShellText};
 use crate::resource::strings;
 
 /// 状态栏左侧轮播的一项：`adb 1.0.41` 这样的标签 + 可用性。
@@ -48,12 +49,12 @@ pub fn status_bar(
         // 还没探测完：先占位显示 adb，圆点用未探测的弱色。
         None => (
             t.text_dim,
-            SharedString::from(format!("{} -", strings::TOOL_ADB)),
+            SharedString::from(text::format(ShellText::ToolUnknown, &[("tool", strings::TOOL_ADB)])),
         ),
     };
 
     let label = gpui::div()
-        .text_size(px(10.))
+        .text_size(px(TEXT_XS))
         .line_height(px(10.))
         .font_family(t.mono.clone())
         .whitespace_nowrap()
@@ -74,7 +75,7 @@ pub fn status_bar(
     };
 
     // 当前设备：圆点 + 序列号，行高与工具轮播一致（10px）。
-    let device_text = SharedString::from(device.unwrap_or(strings::NO_DEVICE_CONNECTED));
+    let device_text = SharedString::from(device.unwrap_or(text::text(ShellText::NoDeviceConnected)));
     let device_dot = if device.is_some() {
         t.success
     } else {
@@ -85,14 +86,14 @@ pub fn status_bar(
         .aria_label(device_text.clone())
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(GAP_SM))
         .child(gpui::div().size(px(6.)).rounded_full().bg(device_dot))
         .child(
             gpui::div()
                 .min_w(px(0.))
                 .overflow_hidden()
                 .text_ellipsis()
-                .text_size(px(10.))
+                .text_size(px(TEXT_XS))
                 .line_height(px(10.))
                 .font_family(t.mono.clone())
                 .text_color(t.text_dim)
@@ -107,7 +108,7 @@ pub fn status_bar(
         .justify_between()
         .h(px(STATUS_H))
         .w_full()
-        .px(px(12.))
+        .px(px(PAD))
         .bg(t.chrome_bg)
         .border_t_1()
         .border_color(t.border)
@@ -124,7 +125,7 @@ pub fn status_bar(
                         .items_center()
                         // gpui_base 的 Button 默认居中，原型是贴左开始排布。
                         .justify_start()
-                        .gap(px(6.))
+                        .gap(px(GAP_SM))
                         .h_full()
                         .min_w(px(132.))
                         .cursor_pointer()
@@ -138,13 +139,15 @@ pub fn status_bar(
         )
         .child(
             gpui::div()
-                .text_size(px(10.))
+                .text_size(px(TEXT_XS))
                 .font_family(t.sans.clone())
                 .text_color(t.text_dim)
-                .child(SharedString::from(format!(
-                    "{} {}",
-                    strings::APP_TITLE,
-                    env!("CARGO_PKG_VERSION")
+                .child(SharedString::from(text::format(
+                    ShellText::AppVersion,
+                    &[
+                        ("app", text::text(ShellText::AppTitle)),
+                        ("version", env!("CARGO_PKG_VERSION")),
+                    ],
                 ))),
         )
 }

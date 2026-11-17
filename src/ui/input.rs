@@ -7,6 +7,7 @@ use gpui_kit::gpui::{
 };
 
 use super::button::svg_icon;
+use super::metrics::{CONTROL_H, GAP, GAP_SM, RADIUS};
 use super::theme::{self, AppTokens};
 use crate::resource::icons::Icon;
 
@@ -34,7 +35,7 @@ pub fn style(input: &Entity<InputState>, cx: &mut App) {
     });
 }
 
-/// 28px 单行输入框：可选前置图标 + 内嵌文本域。
+/// 30px 单行输入框（原型 `.input`）：可选前置图标 + 内嵌文本域。
 pub fn field(
     id: impl Into<gpui::ElementId>,
     input: &Entity<InputState>,
@@ -45,10 +46,10 @@ pub fn field(
         .id(id)
         .flex()
         .items_center()
-        .gap(px(6.))
-        .h(px(28.))
-        .px(px(8.))
-        .rounded(px(4.))
+        .gap(px(GAP_SM))
+        .h(px(CONTROL_H))
+        .px(px(GAP))
+        .rounded(px(RADIUS))
         .border_1()
         .border_color(t.input_border)
         .bg(t.input_bg)

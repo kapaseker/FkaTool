@@ -4,6 +4,21 @@ use gpui_kit::base::{
 };
 use gpui_kit::gpui::{App, BoxShadow, FontWeight, Global, Hsla, SharedString, point, px, rgb};
 
+/// 全局字体族（design-spec §2.3）：界面用雅黑 UI，代码/命令用 Cascadia Mono。
+pub const FONT_SANS: &str = "Microsoft YaHei UI";
+pub const FONT_MONO: &str = "Cascadia Mono";
+
+/// 弹窗投影（design-spec §2.5）：`0 16px 48px rgba(0,0,0,.55)`，两主题共用同一定义。
+fn shadow_lg() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: c(0x000000).alpha(0.55),
+        offset: point(px(0.), px(16.)),
+        blur_radius: px(48.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
 fn c(hex: u32) -> Hsla {
     Hsla::from(rgb(hex))
 }
@@ -16,8 +31,9 @@ fn style(size: f32, line_height: f32) -> TextStyleToken {
     token
 }
 
-/// 设计稿 2.1 的深色 token。`gpui_base::Theme` 只承载语义角色，
-/// 这里保留设计稿里更细的层级色（rail/表头/行分隔等）。
+/// 设计稿 2.1/2.2 的语义 token，按主题各存一份定义。
+/// `gpui_base::Theme` 只承载语义角色，这里保留设计稿里更细的层级色
+/// （rail/表头/行分隔等）。
 #[derive(Clone)]
 pub struct AppTokens {
     pub bg: Hsla,
@@ -54,6 +70,8 @@ pub struct AppTokens {
     pub warning_bg: Hsla,
     pub error: Hsla,
     pub error_bg: Hsla,
+    /// 危险按钮描边（原型 `.btn.danger` `#6b2f2c`）。
+    pub error_border: Hsla,
     pub git_added: Hsla,
     pub git_modified: Hsla,
     pub git_deleted: Hsla,
@@ -69,6 +87,7 @@ pub struct AppTokens {
 impl Global for AppTokens {}
 
 impl AppTokens {
+    /// 深色主题（design-spec §2.1）。
     fn dark() -> Self {
         Self {
             bg: c(0x0d0f11),
@@ -96,7 +115,7 @@ impl AppTokens {
             text_placeholder: c(0x4f5a63),
             primary: c(0xf2a93b),
             primary_hover: c(0xffbc55),
-            primary_fg: c(0x1a1200),
+            primary_fg: c(0x0d0f11),
             success: c(0x5fe0b0),
             success_bg: c(0x12312a),
             info: c(0x4c9ff0),
@@ -105,6 +124,7 @@ impl AppTokens {
             warning_bg: c(0x2b2310),
             error: c(0xff9a90),
             error_bg: c(0x3a1e1c),
+            error_border: c(0x6b2f2c),
             git_added: c(0x5fe0b0),
             git_modified: c(0x4c9ff0),
             git_deleted: c(0xff9a90),
@@ -112,32 +132,76 @@ impl AppTokens {
             git_copied: c(0x9b8cf0),
             git_unmerged: c(0xf5c451),
             git_untracked: c(0x8b949e),
-            shadow_lg: vec![BoxShadow {
-                color: c(0x000000).alpha(0.55),
-                offset: point(px(0.), px(16.)),
-                blur_radius: px(48.),
-                spread_radius: px(0.),
-                inset: false,
-            }],
-            sans: "Microsoft YaHei UI".into(),
-            mono: "Cascadia Mono".into(),
+            shadow_lg: shadow_lg(),
+            sans: FONT_SANS.into(),
+            mono: FONT_MONO.into(),
+        }
+    }
+
+    /// 浅色主题（design-spec §2.2）：与深色各存一份定义，数值相等的条目
+    /// （强调色、状态前景、git 语义色、字体、投影）也独立书写，避免两主题互相引用。
+    fn light() -> Self {
+        Self {
+            bg: c(0xf7f6f3),
+            panel: c(0xffffff),
+            chrome_bg: c(0xefede8),
+            device_column_bg: c(0xf4f2ec),
+            inspector_bg: c(0xf2f0ea),
+            input_bg: c(0xf7f6f3),
+            hover: c(0xeceae4),
+            selected: c(0xf0ede6),
+            table_head_bg: c(0xf0ede6),
+            border_strong: c(0xd9d4c9),
+            border: c(0xd1cbbf),
+            border_row: c(0xe3ded3),
+            control_bg: c(0xf0ede6),
+            control_border: c(0xc9c3b7),
+            control_border_hover: c(0xb8b0a0),
+            input_border: c(0xcfc9bc),
+            progress_track: c(0xe3ded3),
+            text: c(0x1b1d21),
+            text_secondary: c(0x3a3d42),
+            text_weak: c(0x6b7078),
+            text_faint: c(0x8a8f96),
+            text_dim: c(0x9ba0a7),
+            text_placeholder: c(0xaeb3b9),
+            // 强调色不随主题翻转（§2.2）；主按钮前景沿用近黑墨色。
+            primary: c(0xf2a93b),
+            primary_hover: c(0xffbc55),
+            primary_fg: c(0x0d0f11),
+            // 状态四色前景不翻转；浅色底 = 同色 10-14% alpha。
+            success: c(0x5fe0b0),
+            success_bg: c(0x5fe0b0).alpha(0.12),
+            info: c(0x4c9ff0),
+            info_bg: c(0x4c9ff0).alpha(0.12),
+            warning: c(0xf5c451),
+            warning_bg: c(0xf5c451).alpha(0.12),
+            error: c(0xff9a90),
+            error_bg: c(0xff9a90).alpha(0.12),
+            error_border: c(0x6b2f2c),
+            git_added: c(0x5fe0b0),
+            git_modified: c(0x4c9ff0),
+            git_deleted: c(0xff9a90),
+            git_renamed: c(0xb39df1),
+            git_copied: c(0x9b8cf0),
+            git_unmerged: c(0xf5c451),
+            git_untracked: c(0x8b949e),
+            shadow_lg: shadow_lg(),
+            sans: FONT_SANS.into(),
+            mono: FONT_MONO.into(),
         }
     }
 }
 
-pub fn init(cx: &mut App) {
-    cx.set_global(AppTokens::dark());
-
-    let theme = Theme::global_mut(cx);
-    theme.appearance = ThemeAppearance::Dark;
-
+/// 深色下 gpui-kit 基础组件的语义色投影。
+fn colors_dark() -> ColorTokens {
     let mut colors = ColorTokens::dark();
     colors.background = c(0x0d0f11);
     colors.foreground = c(0xe8eaed);
     colors.surface = c(0x101316);
     colors.surface_foreground = c(0xcfd5da);
     colors.primary = c(0xf2a93b);
-    colors.primary_foreground = c(0x1a1200);
+    colors.primary_foreground = c(0x0d0f11);
     colors.secondary = c(0x191e23);
     colors.secondary_foreground = c(0xe8eaed);
     colors.muted = c(0x0f1215);
@@ -150,37 +214,169 @@ pub fn init(cx: &mut App) {
     colors.input = c(0x232a31);
     colors.ring = c(0x4c9ff0);
     colors.selection = c(0x4c9ff0).alpha(0.3);
-    theme.tokens.colors = colors;
+    colors
+}
 
+/// 浅色下 gpui-kit 基础组件的语义色投影（与深色独立定义，§2.2 映射）。
+fn colors_light() -> ColorTokens {
+    let mut colors = ColorTokens::light();
+    colors.background = c(0xf7f6f3);
+    colors.foreground = c(0x1b1d21);
+    colors.surface = c(0xffffff);
+    colors.surface_foreground = c(0x3a3d42);
+    colors.primary = c(0xf2a93b);
+    colors.primary_foreground = c(0x0d0f11);
+    colors.secondary = c(0xf0ede6);
+    colors.secondary_foreground = c(0x1b1d21);
+    colors.muted = c(0xf4f2ec);
+    colors.muted_foreground = c(0x6b7078);
+    colors.accent = c(0xf0ede6);
+    colors.accent_foreground = c(0x1b1d21);
+    colors.destructive = c(0xff9a90);
+    colors.destructive_foreground = c(0x1a0f0e);
+    colors.border = c(0xd1cbbf);
+    colors.input = c(0xcfc9bc);
+    colors.ring = c(0x4c9ff0);
+    colors.selection = c(0x4c9ff0).alpha(0.3);
+    colors
+}
+
+/// 圆角阶梯（design-spec §2.4）：tag/小控件 3、控件 4、rail 项 6、弹层 8。
+fn radius_tokens() -> RadiusTokens {
     let mut radius = RadiusTokens::default();
     radius.sm = px(3.);
     radius.md = px(4.);
     radius.lg = px(6.);
     radius.xl = px(8.);
-    theme.tokens.radius = radius;
+    radius
+}
 
+/// 排版阶梯：字号/行高对（base 组件按角色取用）。
+fn typography_tokens() -> TypographyTokens {
     let mut typography = TypographyTokens::default();
-    typography.sans = "Microsoft YaHei UI".into();
-    typography.mono = "Cascadia Mono".into();
+    typography.sans = FONT_SANS.into();
+    typography.mono = FONT_MONO.into();
     typography.xs = style(11., 16.);
     typography.sm = style(12., 18.);
     typography.md = style(13., 20.);
     typography.lg = style(16., 24.);
     typography.xl = style(20., 28.);
     typography.mono_md = style(11., 18.);
-    theme.tokens.typography = typography;
+    typography
+}
 
+fn shadow_tokens() -> ShadowTokens {
     let mut shadow = ShadowTokens::elevations(c(0x000000).alpha(0.35));
-    shadow.lg = vec![BoxShadow {
-        color: c(0x000000).alpha(0.55),
-        offset: point(px(0.), px(16.)),
-        blur_radius: px(48.),
-        spread_radius: px(0.),
-        inset: false,
-    }];
-    theme.tokens.shadow = shadow;
+    shadow.lg = shadow_lg();
+    shadow
+}
+
+fn apply(
+    cx: &mut App,
+    tokens: AppTokens,
+    colors: ColorTokens,
+    appearance: ThemeAppearance,
+) {
+    cx.set_global(tokens);
+
+    let theme = Theme::global_mut(cx);
+    theme.appearance = appearance;
+    theme.tokens.colors = colors;
+    theme.tokens.radius = radius_tokens();
+    theme.tokens.typography = typography_tokens();
+    theme.tokens.shadow = shadow_tokens();
+}
+
+/// 装配当前主题 token。启动固定深色；浅色定义已就绪（[`apply_light`]），
+/// 运行时切换入口留给后续工单。
+pub fn init(cx: &mut App) {
+    apply(cx, AppTokens::dark(), colors_dark(), ThemeAppearance::Dark);
+}
+
+/// 应用浅色主题（design-spec §2.2）。暂无界面入口，供未来切换与测试使用。
+#[allow(dead_code)]
+pub fn apply_light(cx: &mut App) {
+    apply(cx, AppTokens::light(), colors_light(), ThemeAppearance::Light);
 }
 
 pub fn app(cx: &App) -> AppTokens {
     cx.global::<AppTokens>().clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 原型对齐：主按钮前景 `#0d0f11`、危险描边 `#6b2f2c`（两主题一致）。
+    #[test]
+    fn dark_prototype_alignment() {
+        let t = AppTokens::dark();
+        assert_eq!(t.primary_fg, c(0x0d0f11));
+        assert_eq!(t.error_border, c(0x6b2f2c));
+    }
+
+    /// 浅色映射（design-spec §2.2）：明度阶梯整体翻转，文字由深到浅排列。
+    #[test]
+    fn light_palette_follows_spec_mapping() {
+        let t = AppTokens::light();
+        assert_eq!(t.bg, c(0xf7f6f3));
+        assert_eq!(t.panel, c(0xffffff));
+        assert_eq!(t.chrome_bg, c(0xefede8));
+        assert_eq!(t.hover, c(0xeceae4));
+        assert_eq!(t.selected, c(0xf0ede6));
+        assert_eq!(t.border_strong, c(0xd9d4c9));
+        assert_eq!(t.control_border, c(0xc9c3b7));
+        assert_eq!(t.text, c(0x1b1d21));
+        assert_eq!(t.text_secondary, c(0x3a3d42));
+        assert_eq!(t.text_weak, c(0x6b7078));
+        assert_eq!(t.text_faint, c(0x8a8f96));
+        assert_eq!(t.text_dim, c(0x9ba0a7));
+        // 文字层级在浅色下依旧单调变淡（亮度递增）。
+        let ladder = [t.text, t.text_secondary, t.text_weak, t.text_faint, t.text_dim];
+        for pair in ladder.windows(2) {
+            assert!(
+                pair[0].l < pair[1].l,
+                "文字层级亮度未递增：{:?} -> {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    /// 状态四色前景不随主题翻转；浅色底 = 同色 10-14% alpha。
+    #[test]
+    fn light_status_colors_do_not_flip() {
+        let dark = AppTokens::dark();
+        let light = AppTokens::light();
+        for (d, l) in [
+            (dark.success, light.success),
+            (dark.info, light.info),
+            (dark.warning, light.warning),
+            (dark.error, light.error),
+            (dark.primary, light.primary),
+            (dark.primary_fg, light.primary_fg),
+        ] {
+            assert_eq!(d, l);
+        }
+        for (bg, fg) in [
+            (light.success_bg, light.success),
+            (light.info_bg, light.info),
+            (light.warning_bg, light.warning),
+            (light.error_bg, light.error),
+        ] {
+            assert_eq!((bg.h, bg.s, bg.l), (fg.h, fg.s, fg.l));
+            assert!((0.10..=0.14).contains(&bg.a), "浅色状态底 alpha 越界：{}", bg.a);
+        }
+    }
+
+    /// 字体/投影集中定义，两主题引用同一来源。
+    #[test]
+    fn design_values_are_centralized() {
+        let dark = AppTokens::dark();
+        let light = AppTokens::light();
+        assert_eq!(dark.sans, light.sans);
+        assert_eq!(dark.mono, light.mono);
+        assert_eq!(dark.sans, SharedString::from(FONT_SANS));
+        assert_eq!(dark.shadow_lg, light.shadow_lg);
+    }
 }

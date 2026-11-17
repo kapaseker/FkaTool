@@ -6,23 +6,24 @@ use gpui_kit::gpui::{
 };
 
 use super::button::svg_icon;
-use super::metrics::{RAIL_ITEM_H, RAIL_RADIUS, RAIL_W};
+use super::metrics::{GAP, RAIL_ITEM_H, RAIL_ITEM_W, RAIL_RADIUS, RAIL_W, TEXT_XS};
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
 
-/// 左侧 64px 图标栏容器。
+/// 左侧 64px 图标栏容器（原型 `.rail`：padding 8/0/10、gap 8、右边线用强分隔）。
 pub fn rail(children: Vec<AnyElement>, t: &AppTokens) -> Div {
     gpui::div()
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .items_center()
+        .gap(px(GAP))
         .w(px(RAIL_W))
         .h_full()
-        .px(px(8.))
-        .py(px(8.))
+        .pt(px(8.))
+        .pb(px(10.))
         .bg(t.chrome_bg)
         .border_r_1()
-        .border_color(t.border)
+        .border_color(t.border_strong)
         .children(children)
 }
 
@@ -35,7 +36,7 @@ pub fn rail_item(
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let fg = if active { t.text } else { t.text_weak };
+    let fg = if active { t.primary } else { t.text_weak };
     gpui::div()
         .id(id)
         .relative()
@@ -43,31 +44,32 @@ pub fn rail_item(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(4.))
-        .w_full()
+        .gap(px(3.))
+        .w(px(RAIL_ITEM_W))
         .h(px(RAIL_ITEM_H))
         .rounded(px(RAIL_RADIUS))
         .cursor_pointer()
+        .text_color(fg)
         .when(active, |d| d.bg(t.selected))
-        .hover(|s| s.bg(t.hover))
+        // 原型 hover 文字提到 `#cfd5da`；svg 不继承文字色，图标保持静态前景。
+        .hover(|s| s.bg(t.hover).text_color(t.text_secondary))
         .on_click(on_click)
         .child(svg_icon(icon, 18., fg))
         .child(
             gpui::div()
-                .text_size(px(10.))
+                .text_size(px(TEXT_XS))
                 .font_family(t.sans.clone())
-                .text_color(fg)
                 .child(label),
         )
         .when(active, |d| {
             d.child(
                 gpui::div()
                     .absolute()
-                    .left(px(0.))
-                    .top(px(8.))
-                    .bottom(px(8.))
+                    .left(px(-4.))
+                    .top(px(11.))
+                    .bottom(px(11.))
                     .w(px(2.))
-                    .rounded_full()
+                    .rounded(px(2.))
                     .bg(t.primary),
             )
         })

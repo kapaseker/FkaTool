@@ -4,9 +4,9 @@ use gpui_kit::gpui::{
     WindowControlArea, px,
 };
 
-use super::metrics::TITLEBAR_H;
+use super::metrics::{GAP, PAD, TEXT_MD, TITLEBAR_H};
 use super::theme::AppTokens;
-use crate::resource::strings;
+use crate::resource::text::{self, ShellText};
 
 /// 自绘 34px 标题栏：品牌 + 可拖动区 + 三枚窗口按钮（透明标题栏模式）。
 pub fn title_bar(t: &AppTokens) -> gpui::Div {
@@ -22,9 +22,9 @@ pub fn title_bar(t: &AppTokens) -> gpui::Div {
             gpui::div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(GAP))
                 .h_full()
-                .pl(px(12.))
+                .pl(px(PAD))
                 .child(
                     gpui::img("app/icon_fkatool_small.png")
                         .w(px(20.))
@@ -32,11 +32,11 @@ pub fn title_bar(t: &AppTokens) -> gpui::Div {
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(12.))
+                        .text_size(px(TEXT_MD))
                         .font_weight(FontWeight::SEMIBOLD)
                         .font_family(t.sans.clone())
                         .text_color(t.text_secondary)
-                        .child(strings::APP_TITLE),
+                        .child(text::text(ShellText::AppTitle)),
                 ),
         )
         .child(
@@ -61,7 +61,7 @@ fn window_controls(t: &AppTokens) -> gpui::Div {
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(12.))
+            .text_size(px(TEXT_MD))
             .font_family(t.sans.clone())
             .text_color(t.text_weak)
             .cursor_pointer()

@@ -5,9 +5,12 @@ use gpui_kit::gpui::{
 };
 
 use super::button::svg_icon;
-use super::metrics::TABLE_ROW_H;
+use super::metrics::{
+    GAP, GAP_LG, GAP_SM, PAD, RADIUS_SM, TABLE_ROW_H, TEXT_MD, TEXT_SM, TEXT_XS,
+};
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
+use crate::resource::text::{self, CommonText};
 
 /// 表头容器：sticky 视觉（独立底色 + 下边线）。
 pub fn head(t: &AppTokens) -> Div {
@@ -75,14 +78,14 @@ fn th_inner(
         .flex()
         .items_center()
         .h_full()
-        .px(px(12.))
+        .px(px(PAD))
         .min_w(px(0.));
     let cell = match width {
         Some(width) => cell.w(px(width)),
         None => cell.flex_1(),
     };
     cell.when(right, |d| d.justify_end())
-        .text_size(px(10.))
+        .text_size(px(TEXT_XS))
         .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
         .text_color(color)
         .child(label)
@@ -112,7 +115,7 @@ pub fn td(
         .flex()
         .items_center()
         .h_full()
-        .px(px(12.))
+        .px(px(PAD))
         .min_w(px(0.))
         .overflow_hidden();
     let cell = match width {
@@ -120,7 +123,7 @@ pub fn td(
         None => cell.flex_1(),
     };
     cell.when(right, |d| d.justify_end())
-        .text_size(px(if mono { 11. } else { 12. }))
+        .text_size(px(if mono { TEXT_SM } else { TEXT_MD }))
         .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
         .text_color(t.text_secondary)
         .text_ellipsis()
@@ -132,7 +135,7 @@ pub fn hint(t: &AppTokens, text: impl Into<SharedString>) -> Div {
     gpui::div()
         .py(px(22.))
         .w_full()
-        .text_size(px(11.))
+        .text_size(px(TEXT_SM))
         .font_family(t.sans.clone())
         .text_color(t.text_faint)
         .child(text.into())
@@ -148,32 +151,38 @@ pub fn error(
         .flex()
         .flex_col()
         .items_start()
-        .gap(px(8.))
+        .gap(px(GAP))
         .py(px(18.))
         .child(
             gpui::div()
                 .flex()
                 .items_start()
-                .gap(px(6.))
+                .gap(px(GAP_SM))
                 .w_full()
-                .text_size(px(11.))
+                .text_size(px(TEXT_SM))
                 .font_family(t.mono.clone())
                 .text_color(t.error)
-                .child(svg_icon(Icon::Alert, 12., t.error))
+                // 原型 `.ph.err .ic`：22px 告警图标。
+                .child(svg_icon(Icon::Alert, 22., t.error))
                 .child(gpui::div().flex_1().min_w(px(0.)).child(message.into())),
         )
-        .child(super::button::tiny("table-retry", "重试", t, on_retry))
+        .child(super::button::tiny(
+            "table-retry",
+            text::text(CommonText::Retry),
+            t,
+            on_retry,
+        ))
 }
 
 /// 骨架屏占位条，`widths` 为每行条宽占比。
 pub fn skeleton(t: &AppTokens, widths: &[f32]) -> Div {
-    let mut rows = gpui::div().flex().flex_col().gap(px(10.)).py(px(6.));
+    let mut rows = gpui::div().flex().flex_col().gap(px(GAP_LG)).py(px(6.));
     for width in widths {
         rows = rows.child(
             gpui::div()
                 .h(px(10.))
                 .w(gpui::relative(*width))
-                .rounded(px(3.))
+                .rounded(px(RADIUS_SM))
                 .bg(t.progress_track),
         );
     }

@@ -1,7 +1,6 @@
 // General
-pub const APP_TITLE: &str = "FkaTool";
-pub const BACK: &str = "返回";
-pub const REFRESH: &str = "刷新";
+// 外壳/共享组件文案（APP_TITLE/REFRESH/CLOSE/NAV_*/TOOLS_*/INSTALLED 等）
+// 已迁入 `resource::text::{shell, common}`；以下为仍被页面引用的跨页共享条目。
 pub const GET_DEVICE_SIGNATURE: &str = "获取设备签名";
 pub const OPEN_SYSTEM_SETTINGS: &str = "打开系统设置";
 pub const OPEN_DEVELOPER_OPTIONS: &str = "打开开发者选项";
@@ -12,16 +11,11 @@ pub const CANCEL: &str = "取消";
 pub const EDIT: &str = "编辑";
 pub const DELETE: &str = "删除";
 
-// Home page
+// 工具可执行文件名：参与命令探测与执行，不随语言翻译。
 pub const TOOL_ADB: &str = "adb";
 pub const TOOL_KEYTOOL: &str = "keytool";
 pub const TOOL_APKSIGNER: &str = "apksigner";
 pub const TOOL_AAPT2: &str = "aapt2";
-pub const INSTALLED: &str = " ✓";
-pub const NOT_INSTALLED: &str = " ✗";
-pub const DEVICE_PAGE: &str = "设备";
-pub const STARTUP_PAGE: &str = "启动工具";
-pub const APK_PAGE: &str = "APK";
 
 // WiFi ADB
 pub const WIFI_ADB_TITLE: &str = "WiFi ADB 连接";
@@ -167,7 +161,6 @@ pub const NO_DECLARED_PERMISSIONS: &str = "未声明权限";
 pub const READING_MANIFEST: &str = "正在解析 AndroidManifest...";
 pub const PERMISSION_GRANTED_SUMMARY: &str = "已授予 {} / {}";
 pub const PERMISSION_COUNT: &str = "{} 项";
-pub const NO_DEVICE_CONNECTED: &str = "未连接设备";
 
 // APK manifest / permission errors
 pub const ERR_AAPT2_NOT_FOUND: &str = "未找到 aapt2，请确认 Android build-tools 已加入 PATH";
@@ -229,21 +222,8 @@ pub const GIT_IGNORE_SYMLINK: &str = "忽略 symlink";
 pub const ERR_RUN_GIT_STATUS: &str = "执行 `git status` 失败";
 pub const ERR_GIT_STATUS_NON_ZERO: &str = "`git status` 返回失败：{}";
 
-// Shell (S0)
-pub const NAV_DEVICE: &str = "设备";
-pub const NAV_STARTUP: &str = "启动";
-pub const NAV_APK: &str = "APK";
+// Shell (S0)：外壳文案已迁入 `resource::text::shell`；「仓库」一词仍被仓库页面包屑引用，暂留。
 pub const NAV_REPO: &str = "仓库";
-pub const TOOLS_TITLE: &str = "工具可用性";
-pub const TOOLS_LOADING: &str = "正在检测工具...";
-pub const TOOLS_DETECTED: &str = "检测完成：";
-pub const ERR_ADB_MISSING: &str = "未检测到 adb，请检查环境变量";
-pub const WIP_PLACEHOLDER: &str = "该页面将在后续切片实现";
-pub const TOOLTIP_MINIMIZE: &str = "最小化";
-pub const TOOLTIP_MAXIMIZE: &str = "最大化";
-pub const TOOLTIP_CLOSE: &str = "关闭";
-pub const CLOSE: &str = "关闭";
-pub const TOOLTIP_TOOL_STATUS: &str = "工具可用性";
 
 // Device page (S1)
 pub const TAB_OVERVIEW: &str = "概览";

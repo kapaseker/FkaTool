@@ -6,6 +6,7 @@ use gpui_kit::gpui::{
     StatefulInteractiveElement, Styled, Window, deferred, px,
 };
 
+use super::metrics::{CONTROL_H_SM, GAP, GAP_XS, RADIUS, RADIUS_SM, TEXT_SM};
 use super::theme::AppTokens;
 
 /// 下拉选项回调：`(选项下标, window, cx)`。
@@ -30,10 +31,10 @@ pub fn dropdown(
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(8.))
-        .h(px(26.))
-        .px(px(8.))
-        .rounded(px(4.))
+        .gap(px(GAP))
+        .h(px(CONTROL_H_SM))
+        .px(px(GAP))
+        .rounded(px(RADIUS))
         .border_1()
         .border_color(t.input_border)
         .bg(t.input_bg)
@@ -42,7 +43,7 @@ pub fn dropdown(
         .on_click(on_toggle)
         .child(
             gpui::div()
-                .text_size(px(11.))
+                .text_size(px(TEXT_SM))
                 .font_family(t.sans.clone())
                 .text_color(t.text_secondary)
                 .child(label.into()),
@@ -67,8 +68,8 @@ pub fn dropdown(
         .w(px(width))
         .flex()
         .flex_col()
-        .p(px(4.))
-        .rounded(px(4.))
+        .p(px(GAP_XS))
+        .rounded(px(RADIUS))
         .border_1()
         .border_color(t.border)
         .bg(t.panel)
@@ -78,18 +79,18 @@ pub fn dropdown(
         menu = menu.child(
             gpui::div()
                 .id(ElementId::from(format!("{}-{}", id, index)))
-                .h(px(26.))
-                .px(px(8.))
+                .h(px(CONTROL_H_SM))
+                .px(px(GAP))
                 .flex()
                 .items_center()
-                .rounded(px(3.))
+                .rounded(px(RADIUS_SM))
                 .cursor_pointer()
                 .when(index == selected, |d| d.bg(t.selected))
                 .hover(|s| s.bg(t.hover))
                 .on_click(move |_event, window: &mut Window, cx: &mut App| pick(index, window, cx))
                 .child(
                     gpui::div()
-                        .text_size(px(11.))
+                        .text_size(px(TEXT_SM))
                         .font_family(t.sans.clone())
                         .text_color(if index == selected {
                             t.text

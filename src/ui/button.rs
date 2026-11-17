@@ -6,7 +6,10 @@ use gpui_kit::gpui::{
 
 use gpui_kit::base::TestTextExt;
 
-use super::metrics::CONTROL_H;
+use super::metrics::{
+    CONTROL_H, CONTROL_H_SM, GAP, GAP_SM, ICON_LG, PAD, RADIUS, RADIUS_SM, TEXT_MD, TEXT_SM,
+    TINY_H,
+};
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
 
@@ -26,12 +29,12 @@ pub fn primary(
     let label: SharedString = label.into();
     Button::new(id)
         .h(px(CONTROL_H))
-        .px(px(12.))
-        .rounded(px(4.))
+        .px(px(PAD))
+        .rounded(px(RADIUS))
         .bg(t.primary)
         .text_color(t.primary_fg)
         .font_family(t.sans.clone())
-        .text_size(px(12.))
+        .text_size(px(TEXT_MD))
         .line_height(relative(TEXT_LINE_HEIGHT))
         .cursor_pointer()
         .hover(|s| s.bg(t.primary_hover))
@@ -62,12 +65,12 @@ pub fn secondary_icon(
     secondary_base(id, t, on_click)
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(GAP_SM))
         // svg 不继承父级 text.color，必须显式着色，否则整块不绘制。
         .child(
             gpui::svg()
                 .path(icon.path())
-                .size(px(16.))
+                .size(px(ICON_LG))
                 .text_color(t.text_secondary),
         )
         .child(label.clone().test_text(label))
@@ -80,14 +83,14 @@ fn secondary_base(
 ) -> Button {
     Button::new(id)
         .h(px(CONTROL_H))
-        .px(px(12.))
-        .rounded(px(4.))
+        .px(px(PAD))
+        .rounded(px(RADIUS))
         .border_1()
         .border_color(t.control_border)
         .bg(t.control_bg)
         .text_color(t.text_secondary)
         .font_family(t.sans.clone())
-        .text_size(px(12.))
+        .text_size(px(TEXT_MD))
         .line_height(relative(TEXT_LINE_HEIGHT))
         .cursor_pointer()
         .hover(|s| {
@@ -106,8 +109,8 @@ pub fn icon_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
     Button::new(id)
-        .size(px(26.))
-        .rounded(px(4.))
+        .size(px(CONTROL_H_SM))
+        .rounded(px(RADIUS))
         .flex()
         .items_center()
         .justify_center()
@@ -118,7 +121,7 @@ pub fn icon_button(
         .child(
             gpui::svg()
                 .path(icon.path())
-                .size(px(16.))
+                .size(px(ICON_LG))
                 .text_color(t.text_weak),
         )
 }
@@ -142,12 +145,12 @@ fn tiny_base(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
     let b = Button::new(id)
-        .h(px(24.))
-        .px(px(8.))
-        .rounded(px(3.))
+        .h(px(TINY_H))
+        .px(px(GAP))
+        .rounded(px(RADIUS_SM))
         .border_1()
         .font_family(t.sans.clone())
-        .text_size(px(11.))
+        .text_size(px(TEXT_SM))
         .line_height(relative(TEXT_LINE_HEIGHT))
         .cursor_pointer();
     let b = match tone {
@@ -164,9 +167,9 @@ fn tiny_base(
             .hover(|s| s.bg(t.primary_hover).border_color(t.primary_hover)),
         // 原型 `.btn.tiny.danger`：错误色描边与文字。
         TinyTone::Danger => b
-            .border_color(t.error.alpha(0.4))
+            .border_color(t.error_border)
             .text_color(t.error)
-            .hover(|s| s.bg(t.error_bg).border_color(t.error.alpha(0.4))),
+            .hover(|s| s.bg(t.error_bg).border_color(t.error_border)),
     };
     // test_text 在 test-support 关闭时为空操作，开启时让离屏测试可查标签文字 bounds。
     let label: SharedString = label.into();
@@ -203,15 +206,15 @@ pub fn danger(
     let label: SharedString = label.into();
     Button::new(id)
         .h(px(CONTROL_H))
-        .px(px(12.))
-        .rounded(px(4.))
+        .px(px(PAD))
+        .rounded(px(RADIUS))
         .border_1()
-        .border_color(t.error.alpha(0.4))
+        .border_color(t.error_border)
         .text_color(t.error)
         .font_family(t.sans.clone())
-        .text_size(px(12.))
+        .text_size(px(TEXT_MD))
         .cursor_pointer()
-        .hover(|s| s.bg(t.error_bg).border_color(t.error.alpha(0.4)))
+        .hover(|s| s.bg(t.error_bg).border_color(t.error_border))
         .on_click(on_click)
         .child(label.clone().test_text(label))
 }
@@ -236,7 +239,7 @@ pub fn icon_small(
 ) -> Button {
     Button::new(id)
         .size(px(22.))
-        .rounded(px(3.))
+        .rounded(px(RADIUS_SM))
         .flex()
         .items_center()
         .justify_center()

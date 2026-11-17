@@ -5,7 +5,8 @@ use std::sync::Arc;
 use fka_tool::app::AppShell;
 use fka_tool::db::Db;
 use fka_tool::resource::assets::Assets;
-use fka_tool::resource::strings;
+use fka_tool::resource::text::ShellText;
+use fka_tool::resource::text;
 use fka_tool::ui;
 use gpui_kit::gpui::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
 use gpui_kit::{AppContext, application, init, open_window};
@@ -18,7 +19,7 @@ fn window_options() -> WindowOptions {
         ))),
         window_min_size: Some(size(px(960.), px(640.))),
         titlebar: Some(TitlebarOptions {
-            title: Some(strings::APP_TITLE.into()),
+            title: Some(text::text(ShellText::AppTitle).into()),
             appears_transparent: true,
             traffic_light_position: None,
         }),
