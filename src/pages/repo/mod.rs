@@ -17,6 +17,7 @@ use crate::db::{Db, Repo};
 use crate::platform::{self, BRANCH_FETCH_CONCURRENCY, RepoProject};
 use crate::resource::icons::Icon;
 use crate::resource::strings;
+use crate::resource::text::{self, RepoText, ShellText};
 use crate::ui::state::LoadState;
 use crate::ui::{button, dialog, input, metrics, panel, progress, switch, table, theme, toast};
 
@@ -75,9 +76,9 @@ pub struct RepoPage {
 
 impl RepoPage {
     pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name_input = cx.new(|cx| input::state(window, cx, strings::REPO_NAME_PLACEHOLDER));
+        let name_input = cx.new(|cx| input::state(window, cx, text::text(RepoText::NamePlaceholder)));
         input::style(&name_input, cx);
-        let path_input = cx.new(|cx| input::state(window, cx, strings::REPO_PATH_PLACEHOLDER));
+        let path_input = cx.new(|cx| input::state(window, cx, text::text(RepoText::PathPlaceholder)));
         input::style(&path_input, cx);
 
         Self {
@@ -426,11 +427,17 @@ impl RepoPage {
                     Ok(()) => {
                         this.dialog = None;
                         this.reload(cx);
-                        toast::success(window, cx, strings::REPO_SAVED.replace("{}", &saved_name));
+                        toast::success(
+                            window,
+                            cx,
+                            text::format(RepoText::RepoSaved, &[("name", &saved_name)]),
+                        );
                     }
-                    Err(error) => {
-                        toast::error(window, cx, strings::REPO_SAVE_FAILED.replace("{}", &error))
-                    }
+                    Err(error) => toast::error(
+                        window,
+                        cx,
+                        text::format(RepoText::RepoSaveFailed, &[("error", &error)]),
+                    ),
                 }
                 cx.notify();
             });
@@ -456,12 +463,16 @@ impl RepoPage {
                     Ok(()) => {
                         this.dialog = None;
                         this.reload(cx);
-                        toast::success(window, cx, strings::REPO_DELETED.replace("{}", &name));
+                        toast::success(
+                            window,
+                            cx,
+                            text::format(RepoText::RepoDeleted, &[("name", &name)]),
+                        );
                     }
                     Err(error) => toast::error(
                         window,
                         cx,
-                        strings::REPO_DELETE_FAILED.replace("{}", &error),
+                        text::format(RepoText::RepoDeleteFailed, &[("error", &error)]),
                     ),
                 }
                 cx.notify();
@@ -475,7 +486,7 @@ impl RepoPage {
             let picked = cx
                 .background_spawn(async {
                     rfd::FileDialog::new()
-                        .set_title(strings::SELECT_FOLDER)
+                        .set_title(text::text(RepoText::SelectFolder))
                         .pick_folder()
                         .map(|path| path.to_string_lossy().to_string())
                 })
@@ -515,7 +526,7 @@ impl RepoPage {
                 toast::error(
                     window,
                     cx,
-                    strings::ERR_OPEN_DIR_FAILED.replace("{}", &error),
+                    text::format(RepoText::ErrOpenDirFailed, &[("error", &error)]),
                 );
             });
         })
@@ -535,15 +546,15 @@ impl RepoPage {
             gpui::div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .child(panel::title(strings::REPO_LIST_TITLE, t))
+                .gap(px(metrics::GAP_SM))
+                .child(panel::title(text::text(RepoText::ListTitle), t))
                 .children(count.map(|count| {
                     panel::meta(strings::ITEM_COUNT.replace("{}", &count.to_string()), t)
                 })),
             gpui::div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(metrics::GAP_LG))
                 .child(switch::switch(
                     "repo-edit-toggle",
                     self.edit_mode,
@@ -558,13 +569,17 @@ impl RepoPage {
                     "repo-add",
                     button::primary(
                         "repo-add-button",
-                        strings::ADD_REPO,
+                        text::text(RepoText::AddRepo),
                         t,
                         cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.open_editor(None, window, cx)
                         }),
                     )
-                    .child(button::svg_icon(Icon::Add, 12., t.primary_fg)),
+                    .child(button::svg_icon(
+                        Icon::Add,
+                        metrics::ICON_LG,
+                        t.primary_fg,
+                    )),
                 )),
         )
     }
@@ -580,15 +595,21 @@ impl RepoPage {
 
         match &self.repos {
             LoadState::Idle | LoadState::Loading => list
-                .p(px(14.))
+                .p(px(metrics::PAD_X))
                 .child(table::skeleton(t, &[0.92, 0.84, 0.88, 0.7])),
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
-                list.p(px(14.)).child(table::error(t, error.clone(), retry))
+                list.p(px(metrics::PAD_X))
+                    .child(table::error(t, error.clone(), retry))
             }
-            LoadState::Ready(repos) if repos.is_empty() => {
-                list.child(panel::empty(t, strings::NO_REPOS))
-            }
+            LoadState::Ready(repos) if repos.is_empty() => list.child(
+                gpui::div()
+                    .id("repo-empty")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(panel::empty(t, text::text(RepoText::NoRepos)))
+                    .test_support(),
+            ),
             LoadState::Ready(repos) => list.children(
                 repos
                     .iter()
@@ -604,7 +625,7 @@ impl RepoPage {
         entry: RepoEntry,
         t: &theme::AppTokens,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> AnyElement {
         let repo = RepoRef {
             id: entry.repo.id,
             name: entry.repo.name,
@@ -624,7 +645,7 @@ impl RepoPage {
         let mut actions = gpui::div()
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(metrics::GAP_SM))
             .flex_shrink_0()
             .child(button::icon_small(
                 ElementId::from(format!("repo-open-folder-{index}")),
@@ -636,11 +657,15 @@ impl RepoPage {
             .child(
                 button::tiny(
                     format!("repo-enter-{index}"),
-                    strings::ENTER_DETAIL,
+                    text::text(RepoText::EnterDetail),
                     t,
                     enter,
                 )
-                .child(button::svg_icon(Icon::Forward, 11., t.text_secondary)),
+                .child(button::svg_icon(
+                    Icon::Forward,
+                    metrics::ICON_SM,
+                    t.text_secondary,
+                )),
             );
 
         if self.edit_mode {
@@ -657,31 +682,52 @@ impl RepoPage {
             });
             actions = actions
                 .child(
-                    button::tiny(format!("repo-edit-{index}"), strings::EDIT, t, edit)
-                        .child(button::svg_icon(Icon::Edit, 11., t.text_secondary)),
+                    button::tiny(
+                        format!("repo-edit-{index}"),
+                        strings::EDIT,
+                        t,
+                        edit,
+                    )
+                    .child(button::svg_icon(
+                        Icon::Edit,
+                        metrics::ICON_SM,
+                        t.text_secondary,
+                    )),
                 )
                 .child(
-                    button::tiny_danger(format!("repo-delete-{index}"), strings::DELETE, t, delete)
-                        .child(button::svg_icon(Icon::Trash, 11., t.error)),
+                    button::tiny_danger(
+                        format!("repo-delete-{index}"),
+                        strings::DELETE,
+                        t,
+                        delete,
+                    )
+                    .child(button::svg_icon(
+                        Icon::Trash,
+                        metrics::ICON_SM,
+                        t.error,
+                    )),
                 );
         }
 
         let mut row = gpui::div()
+            .id(ElementId::from(format!("repo-row-{index}")))
             .flex()
             .items_center()
             .w_full()
             .h(px(metrics::LIST_ROW_H))
-            .px(px(12.))
-            .gap(px(10.))
+            .px(px(metrics::PAD))
+            .gap(px(metrics::GAP_LG))
             .border_b_1()
             .border_color(t.border_row)
             .hover(|s| s.bg(t.hover))
             .child(
+                // 原型 `.lrow strong`：名称 12px/600，固定列宽。
                 gpui::div()
-                    .w(px(150.))
+                    .w(px(NAME_COL_W))
                     .flex_shrink_0()
                     .overflow_hidden()
-                    .text_size(px(12.))
+                    .text_size(px(metrics::TEXT_MD))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .font_family(t.sans.clone())
                     .text_color(t.text)
                     .text_ellipsis()
@@ -692,7 +738,7 @@ impl RepoPage {
                     .flex_1()
                     .min_w(px(0.))
                     .overflow_hidden()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.mono.clone())
                     .text_color(t.text_faint)
                     .text_ellipsis()
@@ -700,63 +746,85 @@ impl RepoPage {
             );
 
         if !entry.is_repo_dir {
+            // 原型未覆盖此状态；chip 规格对齐 `.chip.warn`（高 19、圆角 3、10px）。
             row = row.child(
                 gpui::div()
+                    .flex()
+                    .items_center()
                     .flex_shrink_0()
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(px(4.))
+                    .h(px(metrics::CHIP_H))
+                    .px(px(CHIP_PX))
+                    .rounded(px(metrics::RADIUS_SM))
                     .bg(t.warning_bg)
-                    .text_size(px(10.))
+                    .text_size(px(metrics::TEXT_XS))
                     .font_family(t.sans.clone())
                     .text_color(t.warning)
-                    .child(strings::NOT_REPO_DIR),
+                    .child(text::text(RepoText::NotRepoDir)),
             );
         }
 
-        row.child(actions)
+        row.child(actions).test_support().into_any_element()
     }
 
     fn detail(&self, repo: RepoRef, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
         let back = cx.listener(|this, _: &ClickEvent, _window, cx| this.exit_detail(cx));
         let crumb_back = cx.listener(|this, _: &ClickEvent, _window, cx| this.exit_detail(cx));
         let refresh = cx.listener(|this, _: &ClickEvent, _window, cx| this.load_detail(cx));
+        let manifest_path = format!(
+            "{}{}{}",
+            repo.path,
+            std::path::MAIN_SEPARATOR_STR,
+            text::text(RepoText::ManifestFile)
+        );
 
+        // 原型 `.pagehead`：高 76、border_strong 下边框、左 crumb/标题/副题、右刷新。
         let head = gpui::div()
             .flex()
-            .items_start()
+            .items_center()
             .justify_between()
-            .gap(px(12.))
+            .gap(px(metrics::GAP_XL))
+            .w_full()
+            .h(px(metrics::PAGE_HEADER_H))
+            .px(px(metrics::PAGE_PX))
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(t.border_strong)
             .child(
                 gpui::div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
                     .min_w(px(0.))
                     .child(
+                        // 原型 `.crumb`：11px，可点项 text_weak hover 琥珀，分隔符 control_border。
                         gpui::div()
                             .id("repo-crumb")
                             .flex()
                             .items_center()
-                            .gap(px(4.))
-                            .text_size(px(10.))
-                            .font_family(t.mono.clone())
-                            .cursor_pointer()
-                            .on_click(crumb_back)
+                            .gap(px(metrics::GAP_SM))
+                            .text_size(px(metrics::TEXT_SM))
+                            .font_family(t.sans.clone())
                             .child(
                                 gpui::div()
-                                    .text_color(t.text_faint)
-                                    .hover(|s| s.text_color(t.text_secondary))
-                                    .child(strings::NAV_REPO),
+                                    .id("repo-crumb-nav")
+                                    .cursor_pointer()
+                                    .text_color(t.text_weak)
+                                    .hover(|s| s.text_color(t.primary))
+                                    .on_click(crumb_back)
+                                    .child(text::text(ShellText::NavRepo)),
                             )
-                            .child(gpui::div().text_color(t.text_dim).child("/"))
-                            .child(gpui::div().text_color(t.text_weak).child(repo.name.clone())),
+                            .child(gpui::div().text_color(t.control_border).child("/"))
+                            .child(
+                                gpui::div()
+                                    .text_color(t.text_secondary)
+                                    .child(repo.name.clone()),
+                            )
+                            .test_support(),
                     )
                     .child(
                         gpui::div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(metrics::GAP))
                             .child(probe(
                                 "repo-back",
                                 button::icon_small(
@@ -768,41 +836,25 @@ impl RepoPage {
                                 ),
                             ))
                             .child(
+                                // 原型 `.h1row h1`：页面标题 19px/600。
                                 gpui::div()
-                                    .text_size(px(15.))
+                                    .text_size(px(metrics::TEXT_XL))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .font_family(t.sans.clone())
                                     .text_color(t.text)
                                     .child(repo.name.clone()),
                             )
-                            .child(
-                                gpui::div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.))
-                                    .px(px(6.))
-                                    .py(px(2.))
-                                    .rounded(px(3.))
-                                    .bg(t.info_bg)
-                                    .text_size(px(10.))
-                                    .font_family(t.mono.clone())
-                                    .text_color(t.info)
-                                    .child(
-                                        gpui::div().w(px(5.)).h(px(5.)).rounded(px(3.)).bg(t.info),
-                                    )
-                                    .child(strings::MANIFEST_CHIP),
-                            ),
+                            .child(chip_info(t, text::text(RepoText::ManifestChip))),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(10.))
+                            .mt(px(3.)) // 原型 .sub margin-top 3，阶梯外值
+                            .overflow_hidden()
+                            .text_size(px(metrics::TEXT_XS))
                             .font_family(t.mono.clone())
                             .text_color(t.text_faint)
                             .text_ellipsis()
-                            .child(format!(
-                                "{}\\{}",
-                                repo.path,
-                                strings::MANIFEST_FILE.replace('/', "\\")
-                            )),
+                            .child(manifest_path),
                     ),
             )
             .child(probe(
@@ -814,8 +866,17 @@ impl RepoPage {
             .flex()
             .flex_1()
             .min_h(px(0.))
-            .gap(px(12.))
-            .child(self.projects_panel(t, cx));
+            .child(
+                gpui::div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .pt(px(metrics::PAGE_PT))
+                    .px(px(metrics::PAGE_PX))
+                    .pb(px(metrics::PAGE_PX))
+                    .child(self.projects_panel(t, cx)),
+            );
         if self.selected_project.is_some() {
             body = body.child(self.inspector(t, cx));
         }
@@ -824,24 +885,23 @@ impl RepoPage {
             .flex()
             .flex_col()
             .size_full()
-            .pt(px(14.))
-            .px(px(18.))
-            .pb(px(18.))
-            .gap(px(12.))
             .child(head)
             .child(body)
     }
 
     fn projects_panel(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
         let count = self.projects.ready().map(|projects| projects.len());
-        let meta = strings::MANIFEST_META.replace("{}", &count.unwrap_or(0).to_string());
+        let meta = text::format(
+            RepoText::ManifestMeta,
+            &[("count", &count.unwrap_or(0).to_string())],
+        );
         let shell = panel::panel(t).flex_1().min_w(px(0.)).child(panel::head(
             t,
             gpui::div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .child(panel::title(strings::MANIFEST_PROJECTS_TITLE, t))
+                .gap(px(metrics::GAP))
+                .child(panel::title(text::text(RepoText::ManifestProjectsTitle), t))
                 .when(count.is_some(), |head| head.child(panel::meta(meta, t))),
             gpui::div(),
         ));
@@ -849,26 +909,33 @@ impl RepoPage {
         match &self.projects {
             LoadState::Idle | LoadState::Loading => shell.child(
                 gpui::div()
-                    .p(px(14.))
+                    .p(px(metrics::PAD_X))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .child(loading_line(strings::LOADING_MANIFEST, t))
+                    .gap(px(metrics::GAP_LG))
+                    .child(loading_line(text::text(RepoText::LoadingManifest), t))
                     .child(table::skeleton(t, &[0.72, 0.88, 0.6, 0.92, 0.5])),
             ),
-            LoadState::Failed(error) if error == strings::NO_MANIFEST_FILE => {
-                shell.child(panel::empty(t, strings::NO_MANIFEST_FILE))
+            LoadState::Failed(error) if error == text::text(RepoText::NoManifestFile) => {
+                // 原型空态带图标（`.ph` + alert 22px）。
+                shell.child(icon_empty(
+                    t,
+                    Icon::Alert,
+                    t.text_dim,
+                    text::text(RepoText::NoManifestFile),
+                    "repo-manifest-empty",
+                ))
             }
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.load_detail(cx));
-                shell.child(gpui::div().p(px(14.)).child(table::error(
+                shell.child(gpui::div().p(px(metrics::PAD_X)).child(table::error(
                     t,
-                    strings::ERR_MANIFEST_PARSE.replace("{}", error),
+                    text::format(RepoText::ErrManifestParse, &[("error", error.as_str())]),
                     retry,
                 )))
             }
             LoadState::Ready(projects) if projects.is_empty() => {
-                shell.child(panel::empty(t, strings::NO_PROJECTS))
+                shell.child(panel::empty(t, text::text(RepoText::NoProjects)))
             }
             LoadState::Ready(projects) => {
                 if self.scanning {
@@ -886,25 +953,30 @@ impl RepoPage {
         } else {
             self.scan_done as f32 / self.scan_total as f32
         };
-        let progress_text = strings::SCAN_PROGRESS
-            .replacen("{}", &self.scan_done.to_string(), 1)
-            .replacen("{}", &self.scan_total.to_string(), 1);
+        let progress_text = text::format(
+            RepoText::ScanProgress,
+            &[
+                ("done", &self.scan_done.to_string()),
+                ("total", &self.scan_total.to_string()),
+            ],
+        );
 
         gpui::div()
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .p(px(14.))
-            .child(loading_line(strings::LOADING_BRANCHES, t))
+            .gap(px(metrics::GAP_LG))
+            .p(px(metrics::PAD_X))
+            .child(loading_line(text::text(RepoText::LoadingBranches), t))
             .child(progress::bar(t, ratio, t.info))
             .child(
+                // 原型 `.metric-sub`：10px text_dim。
                 gpui::div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .text_size(px(10.))
-                    .font_family(t.mono.clone())
-                    .text_color(t.text_faint)
+                    .text_size(px(metrics::TEXT_XS))
+                    .font_family(t.sans.clone())
+                    .text_color(t.text_dim)
                     .child(progress_text)
                     .child(self.scan_current.clone()),
             )
@@ -917,24 +989,30 @@ impl RepoPage {
         cx: &mut Context<Self>,
     ) -> Div {
         let header = table::head(t)
-            .child(table::th(strings::PROJECT_PATH, None, false, true, t))
-            .child(table::th(strings::PROJECT_NAME, None, false, true, t))
+            .child(table::th(text::text(RepoText::ProjectPath), None, false, true, t))
             .child(table::th(
-                strings::BRANCH_LOCAL,
+                text::text(RepoText::ProjectName),
+                None,
+                false,
+                true,
+                t,
+            ))
+            .child(table::th(
+                text::text(RepoText::BranchLocal),
                 Some(BRANCH_W),
                 false,
                 true,
                 t,
             ))
             .child(table::th(
-                strings::BRANCH_REMOTE_ACTUAL,
+                text::text(RepoText::BranchRemoteActual),
                 Some(BRANCH_W),
                 false,
                 true,
                 t,
             ))
             .child(table::th(
-                strings::BRANCH_REMOTE_XML,
+                text::text(RepoText::BranchRemoteXml),
                 Some(BRANCH_W),
                 false,
                 true,
@@ -988,34 +1066,26 @@ impl RepoPage {
         let toggle = cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_symlinks(cx));
         let count = self.git_status.ready().map(|lines| lines.len());
 
-        let body = match &self.git_status {
+        let body: AnyElement = match &self.git_status {
             LoadState::Idle | LoadState::Loading => gpui::div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
-                .p(px(12.))
-                .child(loading_line(strings::GIT_STATUS_LOADING, t))
-                .child(table::skeleton(t, &[0.78, 0.9, 0.62, 0.84])),
-            LoadState::Failed(error) => {
-                gpui::div()
-                    .p(px(12.))
-                    .child(table::error(t, error.clone(), retry))
-            }
-            LoadState::Ready(lines) if lines.is_empty() => gpui::div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .py(px(30.))
-                .child(button::svg_icon(Icon::Shield, 16., t.success))
-                .child(
-                    gpui::div()
-                        .text_size(px(11.))
-                        .font_family(t.mono.clone())
-                        .text_color(t.text_weak)
-                        .child(strings::GIT_STATUS_CLEAN),
-                ),
+                .gap(px(metrics::GAP_LG))
+                .p(px(metrics::PAD))
+                .child(loading_line(text::text(RepoText::GitStatusLoading), t))
+                .child(table::skeleton(t, &[0.78, 0.9, 0.62, 0.84]))
+                .into_any_element(),
+            LoadState::Failed(error) => gpui::div()
+                .p(px(metrics::PAD))
+                .child(table::error(t, error.clone(), retry))
+                .into_any_element(),
+            LoadState::Ready(lines) if lines.is_empty() => icon_empty(
+                t,
+                Icon::Shield,
+                t.success,
+                text::text(RepoText::GitStatusClean),
+                "git-clean",
+            ),
             LoadState::Ready(lines) => gpui::div().flex().flex_col().flex_1().min_h(px(0.)).child(
                 gpui::div()
                     .id("git-status-rows")
@@ -1025,36 +1095,39 @@ impl RepoPage {
                     .min_h(px(0.))
                     .overflow_y_scroll()
                     .children(lines.iter().map(|line| status_line(line, t))),
-            ),
+            ).into_any_element(),
         };
 
         gpui::div()
-            .w(px(288.))
+            .w(px(metrics::INSPECTOR_W))
             .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
+            .bg(t.inspector_bg)
             .border_l_1()
-            .border_color(t.border)
+            .border_color(t.border_strong)
             .child(
+                // 原型 `.insp-head`：高 42、px14、border_strong 下边框、10px text_faint。
                 gpui::div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .py(px(8.))
+                    .gap(px(metrics::GAP))
+                    .h(px(metrics::INSP_HEAD_H))
+                    .px(px(metrics::PAD_X))
+                    .flex_shrink_0()
                     .border_b_1()
-                    .border_color(t.border)
+                    .border_color(t.border_strong)
                     .child(
                         gpui::div()
                             .flex_1()
                             .min_w(px(0.))
                             .overflow_hidden()
                             .text_ellipsis()
-                            .text_size(px(12.))
+                            .text_size(px(metrics::TEXT_XS))
                             .font_family(t.mono.clone())
-                            .text_color(t.text)
+                            .text_color(t.text_faint)
                             .child(title),
                     )
                     .child(probe(
@@ -1074,22 +1147,27 @@ impl RepoPage {
                     .flex_col()
                     .flex_1()
                     .min_h(px(0.))
-                    .p(px(12.))
+                    .p(px(metrics::PAD))
                     .child(
                         panel::panel(t)
                             .flex_1()
                             .min_h(px(0.))
                             .child(panel::head(
                                 t,
-                                panel::title(strings::GIT_STATUS_TITLE, t),
+                                // 原型标题为 `code`：11px mono text_secondary。
+                                gpui::div()
+                                    .text_size(px(metrics::TEXT_SM))
+                                    .font_family(t.mono.clone())
+                                    .text_color(t.text_secondary)
+                                    .child(text::text(RepoText::GitStatusTitle)),
                                 gpui::div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(10.))
+                                    .gap(px(metrics::GAP_LG))
                                     .child(switch::switch(
                                         "git-ignore-symlink",
                                         self.git_ignore_symlinks,
-                                        strings::GIT_IGNORE_SYMLINK,
+                                        text::text(RepoText::GitIgnoreSymlink),
                                         t,
                                         toggle,
                                     ))
@@ -1102,15 +1180,17 @@ impl RepoPage {
                                     }),
                             ))
                             .child(
+                                // 原型 `.pmhint`：高 26、11px mono text_dim。
                                 gpui::div()
-                                    .px(px(12.))
-                                    .py(px(5.))
-                                    .border_b_1()
-                                    .border_color(t.border_row)
-                                    .text_size(px(10.))
+                                    .flex()
+                                    .items_center()
+                                    .h(px(metrics::CONTROL_H_SM))
+                                    .px(px(metrics::PAD))
+                                    .flex_shrink_0()
+                                    .text_size(px(metrics::TEXT_SM))
                                     .font_family(t.mono.clone())
-                                    .text_color(t.text_faint)
-                                    .child(strings::GIT_STATUS_COMMAND),
+                                    .text_color(t.text_dim)
+                                    .child(text::text(RepoText::GitStatusCommand)),
                             )
                             .child(body),
                     ),
@@ -1123,9 +1203,9 @@ impl RepoPage {
         let (title, body, footer) = match kind {
             DialogKind::Edit { .. } => {
                 let title = if matches!(kind, DialogKind::Edit { id: Some(_) }) {
-                    strings::EDIT_REPO
+                    text::text(RepoText::EditRepo)
                 } else {
-                    strings::ADD_REPO
+                    text::text(RepoText::AddRepo)
                 };
                 (title, self.editor_body(t, cx), self.editor_footer(t, cx))
             }
@@ -1166,12 +1246,12 @@ impl RepoPage {
         gpui::div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(metrics::GAP_XL))
             .child(
                 gpui::div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(px(metrics::GAP_SM))
                     .child(field_label(strings::FIELD_NAME, t))
                     .child(input::field("repo-name", &self.name_input, None, t)),
             )
@@ -1179,30 +1259,33 @@ impl RepoPage {
                 gpui::div()
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
+                    .gap(px(metrics::GAP_SM))
                     .child(field_label(strings::FIELD_DIR, t))
                     .child(
                         gpui::div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(metrics::GAP))
                             .child(gpui::div().flex_1().min_w(px(0.)).child(input::field(
                                 "repo-path",
                                 &self.path_input,
                                 None,
                                 t,
                             )))
-                            .child(
-                                button::secondary("repo-pick", strings::SELECT_FOLDER, t, pick)
-                                    .child(button::svg_icon(Icon::Folder, 12., t.text_secondary)),
-                            ),
+                            // 原型选择目录按钮无图标。
+                            .child(button::secondary(
+                                "repo-pick",
+                                text::text(RepoText::SelectFolder),
+                                t,
+                                pick,
+                            )),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(10.))
-                            .font_family(t.mono.clone())
+                            .text_size(px(metrics::TEXT_XS))
+                            .font_family(t.sans.clone())
                             .text_color(t.text_faint)
-                            .child(strings::REPO_PATH_HINT),
+                            .child(text::text(RepoText::PathHint)),
                     ),
             )
     }
@@ -1228,22 +1311,30 @@ impl RepoPage {
         gpui::div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(metrics::GAP_XL))
             .child(
+                // 原型 `.del-item`：名称 12px/600 + mono 路径，边框 input_bg 底。
                 gpui::div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(px(metrics::GAP_XS))
+                    .px(px(metrics::PAD))
+                    .py(px(metrics::GAP_LG))
+                    .rounded(px(metrics::RADIUS))
+                    .border_1()
+                    .border_color(t.border)
+                    .bg(t.input_bg)
                     .child(
                         gpui::div()
-                            .text_size(px(12.))
+                            .text_size(px(metrics::TEXT_MD))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .font_family(t.sans.clone())
                             .text_color(t.text)
                             .child(repo.name.clone()),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(11.))
+                            .text_size(px(metrics::TEXT_SM))
                             .font_family(t.mono.clone())
                             .text_color(t.text_faint)
                             .child(repo.path.clone()),
@@ -1251,10 +1342,10 @@ impl RepoPage {
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.sans.clone())
                     .text_color(t.error)
-                    .child(strings::DELETE_REPO_NOTE),
+                    .child(text::text(RepoText::DeleteNote)),
             )
     }
 
@@ -1298,10 +1389,10 @@ impl Render for RepoPage {
             .flex()
             .flex_col()
             .size_full()
-            .pt(px(14.))
-            .px(px(18.))
-            .pb(px(18.))
-            .gap(px(12.))
+            .pt(px(metrics::PAGE_PT))
+            .px(px(metrics::PAGE_PX))
+            .pb(px(metrics::PAGE_PX))
+            .gap(px(metrics::GAP_XL))
             .child(
                 panel::panel(&t)
                     .flex_1()
@@ -1340,19 +1431,76 @@ fn probe(id: &'static str, element: impl IntoElement) -> impl IntoElement {
 }
 
 fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {
+    // 原型 `.field label`：无衬线、text_weak。
     gpui::div()
-        .text_size(px(10.))
-        .font_family(t.mono.clone())
-        .text_color(t.text_faint)
+        .text_size(px(metrics::TEXT_XS))
+        .font_family(t.sans.clone())
+        .text_color(t.text_weak)
         .child(label)
 }
 
 /// 详情页 L / R / W 列宽。
 const BRANCH_W: f32 = 136.;
+/// 仓库列表名称列宽（原型 `.lrow strong` 150）。
+const NAME_COL_W: f32 = 150.;
+/// 原型 `.chip` 左右内边距 7，阶梯外值。
+const CHIP_PX: f32 = 7.;
+/// 原型 git 状态行状态码列宽 44，阶梯外值。
+const STATUS_CODE_W: f32 = 44.;
+
+/// 原型 `.chip.info`：高 19、圆角 3、10px，前置 6px 圆点。
+fn chip_info(t: &theme::AppTokens, label: &'static str) -> Div {
+    gpui::div()
+        .flex()
+        .items_center()
+        .flex_shrink_0()
+        .h(px(metrics::CHIP_H))
+        .px(px(CHIP_PX))
+        .gap(px(metrics::GAP_XS))
+        .rounded(px(metrics::RADIUS_SM))
+        .bg(t.info_bg)
+        .text_size(px(metrics::TEXT_XS))
+        .font_family(t.sans.clone())
+        .text_color(t.info)
+        .child(
+            gpui::div()
+                .w(px(metrics::CHIP_DOT))
+                .h(px(metrics::CHIP_DOT))
+                .rounded(px(metrics::CHIP_DOT / 2.))
+                .bg(t.info),
+        )
+        .child(label)
+}
+
+/// 原型 `.ph` 带图标空态：图标 22px、上下留白 36、文案 11px mono text_faint。
+fn icon_empty(
+    t: &theme::AppTokens,
+    icon: Icon,
+    icon_color: Hsla,
+    message: &'static str,
+    id: &'static str,
+) -> AnyElement {
+    gpui::div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(metrics::GAP))
+        .py(px(36.)) // 原型 .ph 上下留白，阶梯外值
+        .px(px(metrics::PAD))
+        .text_size(px(metrics::TEXT_SM))
+        .font_family(t.mono.clone())
+        .text_color(t.text_faint)
+        .child(button::svg_icon(icon, metrics::EMPTY_ICON, icon_color))
+        .child(message)
+        .test_support()
+        .into_any_element()
+}
 
 fn loading_line(text: &'static str, t: &theme::AppTokens) -> Div {
     gpui::div()
-        .text_size(px(11.))
+        .text_size(px(metrics::TEXT_SM))
         .font_family(t.sans.clone())
         .text_color(t.text_weak)
         .child(text)
@@ -1372,31 +1520,35 @@ fn branch_cell(value: Option<&str>, warn: bool, t: &theme::AppTokens) -> Div {
         .items_center()
         .h_full()
         .w(px(BRANCH_W))
-        .px(px(12.))
+        .px(px(metrics::PAD))
         .min_w(px(0.))
         .overflow_hidden()
-        .text_size(px(10.))
+        .text_size(px(metrics::TEXT_XS))
         .font_family(t.mono.clone())
         .text_color(if warn { t.warning } else { t.text_secondary })
         .text_ellipsis()
-        .child(value.unwrap_or(strings::BRANCH_UNKNOWN).to_string())
+        .child(value.unwrap_or(text::text(RepoText::BranchUnknown)).to_string())
 }
 
 fn status_line(line: &str, t: &theme::AppTokens) -> Div {
     let code = line.get(..2).unwrap_or(line);
     let path = line[code.len()..].trim_start();
 
+    // 原型 git 状态行为 `.lrow`：高 30、下边框、状态码列 44px。
     gpui::div()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .px(px(12.))
-        .py(px(4.))
+        .gap(px(metrics::GAP))
+        .w_full()
+        .h(px(metrics::LIST_ROW_H))
+        .px(px(metrics::PAD))
+        .border_b_1()
+        .border_color(t.border_row)
         .child(
             gpui::div()
-                .w(px(24.))
+                .w(px(STATUS_CODE_W))
                 .flex_shrink_0()
-                .text_size(px(11.))
+                .text_size(px(metrics::TEXT_SM))
                 .font_family(t.mono.clone())
                 .text_color(status_color(code, t))
                 .child(code.to_string()),
@@ -1407,9 +1559,9 @@ fn status_line(line: &str, t: &theme::AppTokens) -> Div {
                 .min_w(px(0.))
                 .overflow_hidden()
                 .text_ellipsis()
-                .text_size(px(11.))
+                .text_size(px(metrics::TEXT_SM))
                 .font_family(t.mono.clone())
-                .text_color(t.text_secondary)
+                .text_color(t.text_faint)
                 .child(path.to_string()),
         )
 }
@@ -1429,12 +1581,155 @@ fn status_color(code: &str, t: &theme::AppTokens) -> Hsla {
 
 #[cfg(test)]
 mod tests {
-    use super::dir_name;
+    use super::*;
+    use crate::db::Db;
+    use gpui_kit::TestAppContext;
+    use gpui_kit::base::test_support;
+    use gpui_kit::test::TestWindowExt;
+    use std::sync::Arc;
 
     #[test]
     fn dir_name_from_windows_and_posix_paths() {
         assert_eq!(dir_name("E:\\aosp\\frameworks\\base"), "base");
         assert_eq!(dir_name("E:/aosp/kernel/common"), "common");
         assert_eq!(dir_name("base"), "base");
+    }
+
+    fn entry(id: i64, name: &str, path: &str, is_repo_dir: bool) -> RepoEntry {
+        RepoEntry {
+            repo: Repo {
+                id,
+                name: name.into(),
+                path: path.into(),
+            },
+            is_repo_dir,
+        }
+    }
+
+    fn repo_ref(id: i64, name: &str, path: &str) -> RepoRef {
+        RepoRef {
+            id,
+            name: name.into(),
+            path: path.into(),
+        }
+    }
+
+    /// 上一帧渲染出的全部文本（按钮标签经 `test_text` 记录），用于文字资源贯通断言。
+    fn rendered_texts(window: &gpui::Window) -> Vec<String> {
+        test_support::texts(window)
+            .into_iter()
+            .map(|entry| entry.text().to_string())
+            .collect()
+    }
+
+    fn has(texts: &[String], want: &str) -> bool {
+        texts.iter().any(|t| t == want)
+    }
+
+    #[gpui_kit::test]
+    fn repo_page_text_resources_and_states(cx: &mut TestAppContext) {
+        // 离屏上下文不走 `application()`，需手动初始化 gpui 基础全局（焦点陷阱等）。
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let db = Arc::new(Db::in_memory().unwrap());
+        let (page, cx) = cx.add_window_view(|window, cx| RepoPage::new(db, window, cx));
+
+        // 就绪态：行注册、按钮标签来自文字资源；非编辑模式不显示编辑/删除。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.repos = LoadState::Ready(vec![
+                    entry(1, "AOSP", "E:\\aosp", true),
+                    entry(2, "临时", "E:\\tmp", false),
+                ]);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let texts = rendered_texts(window);
+            assert!(has(&texts, text::text(RepoText::AddRepo)), "{texts:?}");
+            assert!(has(&texts, text::text(RepoText::EnterDetail)));
+            assert!(!has(&texts, strings::EDIT));
+            assert!(!has(&texts, strings::DELETE));
+            assert!(window.try_find("repo-row-0").is_some());
+            assert!(window.try_find("repo-row-1").is_some());
+        });
+
+        // 编辑模式开关 → 编辑/删除出现。
+        cx.update(|window, cx| {
+            window.click("repo-edit-toggle", cx);
+            window.render_frame(cx);
+        });
+        cx.update(|window, _cx| {
+            let texts = rendered_texts(window);
+            assert!(has(&texts, strings::EDIT), "{texts:?}");
+            assert!(has(&texts, strings::DELETE));
+        });
+
+        // 添加弹窗：按钮标签来自文字资源；输入框已注册。
+        cx.update(|window, cx| {
+            window.click("repo-add", cx);
+            window.render_frame(cx);
+        });
+        cx.update(|window, _cx| {
+            let texts = rendered_texts(window);
+            assert!(has(&texts, strings::SAVE), "{texts:?}");
+            assert!(has(&texts, strings::CANCEL));
+            assert!(has(&texts, text::text(RepoText::SelectFolder)));
+            assert!(window.try_find("repo-name").is_some());
+            assert!(window.try_find("repo-path").is_some());
+        });
+
+        // 取消关闭弹窗。
+        cx.update(|window, cx| window.click("repo-cancel", cx));
+        cx.update(|_, cx| assert!(page.read(cx).dialog.is_none()));
+
+        // 详情：Manifest 缺失空态带图标（`.ph`），面包屑注册。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.selected = Some(repo_ref(1, "AOSP", "E:\\aosp"));
+                page.projects = LoadState::Failed(text::text(RepoText::NoManifestFile).into());
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("repo-crumb").is_some());
+            assert!(window.try_find("repo-manifest-empty").is_some());
+        });
+
+        // git 状态 clean：带盾牌图标的空态注册。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.selected_project = Some("frameworks/base".into());
+                page.git_status = LoadState::Ready(vec![]);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("git-clean").is_some());
+        });
+
+        // 空列表：行消失，空态注册。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.selected = None;
+                page.repos = LoadState::Ready(vec![]);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            // 文本注册表跨帧累积，只验证元素注册表：行已消失、空态出现。
+            assert!(window.try_find("repo-row-0").is_none(), "空态下行仍存在");
+            assert!(window.try_find("repo-empty").is_some());
+        });
     }
 }

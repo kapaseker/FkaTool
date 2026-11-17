@@ -11,10 +11,12 @@
 //! - 新增语言：给 [`Lang`] 加变体，在领域枚举上实现 `translated`；未覆盖条目自动回退中文。
 
 pub mod common;
+pub mod repo;
 pub mod shell;
 pub mod startup;
 
 pub use common::CommonText;
+pub use repo::RepoText;
 pub use shell::ShellText;
 pub use startup::StartupText;
 

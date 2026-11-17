@@ -283,7 +283,7 @@ const REPO_DETAIL_GIT: Scenario = Scenario {
         Step::Wait(300),
         Step::OpenRepo(
             "demo-repo",
-            "E:\\Workspace\\Code\\Rust\\FkaTool\\.scratch\\gpui-migration\\fixtures\\demo-repo",
+            "C:\\Users\\PC\\.cache\\fka-resource-notes\\fixtures\\demo-repo",
         ),
         Step::Wait(1500),
         Step::Click("project-1"),

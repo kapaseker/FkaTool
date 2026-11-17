@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::resource::strings;
+use crate::resource::text::{self, RepoText};
 use anyhow::{Context, Result, anyhow, bail};
 use log::{debug, warn};
 use quick_xml::events::Event;
@@ -1049,7 +1050,7 @@ impl GitStatusCode {
 pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
     let manifest_path = Path::new(repo_path).join(".repo/manifests/default.xml");
     if !manifest_path.exists() {
-        bail!(strings::NO_MANIFEST_FILE);
+        bail!("{}", text::text(RepoText::NoManifestFile));
     }
 
     let content = std::fs::read_to_string(&manifest_path)
@@ -1123,7 +1124,7 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
                 let line = content[..offset].bytes().filter(|b| *b == b'\n').count() + 1;
                 bail!(
                     "{}：{}",
-                    strings::ERR_MANIFEST_LINE.replace("{}", &line.to_string()),
+                    text::format(RepoText::ErrManifestLine, &[("line", &line.to_string())]),
                     error
                 )
             }
@@ -1215,12 +1216,14 @@ pub fn fetch_single_project_status_lines(
         .current_dir(&project_dir)
         .args(["status", "-s"])
         .output()
-        .context(strings::ERR_RUN_GIT_STATUS)?;
+        .context(text::text(RepoText::ErrRunGitStatus))?;
     if !output.status.success() {
         bail!(
             "{}",
-            strings::ERR_GIT_STATUS_NON_ZERO
-                .replace("{}", String::from_utf8_lossy(&output.stderr).trim())
+            text::format(
+                RepoText::ErrGitStatusNonZero,
+                &[("error", &String::from_utf8_lossy(&output.stderr).trim().to_string())],
+            )
         );
     }
 
