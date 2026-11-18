@@ -557,16 +557,18 @@ impl RepoPage {
                 .flex()
                 .items_center()
                 .gap(px(metrics::GAP_LG))
-                .child(switch::switch(
-                    "repo-edit-toggle",
-                    self.edit_mode,
-                    text::text(CommonText::EditMode),
-                    t,
-                    cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.edit_mode = !this.edit_mode;
-                        cx.notify();
-                    }),
-                ))
+                .children(count.map(|_| {
+                    switch::switch(
+                        "repo-edit-toggle",
+                        self.edit_mode,
+                        text::text(CommonText::EditMode),
+                        t,
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.edit_mode = !this.edit_mode;
+                            cx.notify();
+                        }),
+                    )
+                }))
                 .child(probe(
                     "repo-add",
                     button::primary(
@@ -634,43 +636,13 @@ impl RepoPage {
             path: entry.repo.path,
         };
 
-        let open_path = repo.path.clone();
-        let open = cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            this.open_folder(open_path.clone(), cx)
-        });
-
-        let detail_repo = repo.clone();
-        let enter = cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            this.enter_detail(detail_repo.clone(), cx);
-        });
-
-        let mut actions = gpui::div()
+        let actions = gpui::div()
             .flex()
             .items_center()
             .gap(px(metrics::GAP_SM))
-            .flex_shrink_0()
-            .child(button::icon_small(
-                ElementId::from(format!("repo-open-folder-{index}")),
-                Icon::Folder,
-                t.text_weak,
-                t,
-                open,
-            ))
-            .child(
-                button::tiny(
-                    format!("repo-enter-{index}"),
-                    text::text(RepoText::EnterDetail),
-                    t,
-                    enter,
-                )
-                .child(button::svg_icon(
-                    Icon::Forward,
-                    metrics::ICON_SM,
-                    t.text_secondary,
-                )),
-            );
+            .flex_shrink_0();
 
-        if self.edit_mode {
+        let actions = if self.edit_mode {
             let edit_repo = repo.repo();
             let edit = cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.open_editor(Some(edit_repo.clone()), window, cx)
@@ -682,7 +654,7 @@ impl RepoPage {
                 });
                 cx.notify();
             });
-            actions = actions
+            actions
                 .child(
                     button::tiny(
                         format!("repo-edit-{index}"),
@@ -708,8 +680,38 @@ impl RepoPage {
                         metrics::ICON_SM,
                         t.error,
                     )),
-                );
-        }
+                )
+        } else {
+            let open_path = repo.path.clone();
+            let open = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.open_folder(open_path.clone(), cx)
+            });
+            let detail_repo = repo.clone();
+            let enter = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.enter_detail(detail_repo.clone(), cx);
+            });
+            actions
+                .child(button::icon_small(
+                    ElementId::from(format!("repo-open-folder-{index}")),
+                    Icon::Folder,
+                    t.text_weak,
+                    t,
+                    open,
+                ))
+                .child(
+                    button::tiny(
+                        format!("repo-enter-{index}"),
+                        text::text(RepoText::EnterDetail),
+                        t,
+                        enter,
+                    )
+                    .child(button::svg_icon(
+                        Icon::Forward,
+                        metrics::ICON_SM,
+                        t.text_secondary,
+                    )),
+                )
+        };
 
         let mut row = gpui::div()
             .id(ElementId::from(format!("repo-row-{index}")))
@@ -1646,6 +1648,8 @@ mod tests {
             assert!(!has(&texts, text::text(CommonText::Delete)));
             assert!(window.try_find("repo-row-0").is_some());
             assert!(window.try_find("repo-row-1").is_some());
+            assert!(window.try_find("repo-open-folder-0").is_some());
+            assert!(window.try_find("repo-enter-0").is_some());
         });
 
         // 编辑模式开关 → 编辑/删除出现。
@@ -1657,6 +1661,8 @@ mod tests {
             let texts = rendered_texts(window);
             assert!(has(&texts, text::text(CommonText::Edit)), "{texts:?}");
             assert!(has(&texts, text::text(CommonText::Delete)));
+            assert!(window.try_find("repo-enter-0").is_none());
+            assert!(window.try_find("repo-open-folder-0").is_none());
         });
 
         // 添加弹窗：按钮标签来自文字资源；输入框已注册。
@@ -1676,6 +1682,17 @@ mod tests {
         // 取消关闭弹窗。
         cx.update(|window, cx| window.click("repo-cancel", cx));
         cx.update(|_, cx| assert!(page.read(cx).dialog.is_none()));
+
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                page.repos = LoadState::Ready(vec![]);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("repo-edit-toggle").is_none());
+            assert!(window.try_find("repo-add").is_some());
+        });
 
         // 详情：Manifest 缺失空态带图标（`.ph`），面包屑注册。
         cx.update(|_, cx| {

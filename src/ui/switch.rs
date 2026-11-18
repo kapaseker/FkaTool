@@ -1,7 +1,10 @@
+use std::time::Duration;
+
 use gpui_kit::TestSupportExt;
+use gpui_kit::base::motion::{Easing, Transition, transition};
 use gpui_kit::gpui::{
-    self, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, px,
+    self, App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, Rgba, StatefulInteractiveElement, Styled, Window, px,
 };
 
 use super::metrics::{GAP_SM, RADIUS_SM, RADIUS_XS, TEXT_SM};
@@ -15,6 +18,7 @@ pub fn switch(
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let id = id.into();
     let track = gpui::div()
         .relative()
         .w(px(34.))
@@ -23,16 +27,12 @@ pub fn switch(
         .border_1()
         .border_color(if on { t.primary } else { t.input_border })
         .bg(if on { t.warning_bg } else { t.input_bg })
-        .child(
-            gpui::div()
-                .absolute()
-                .top(px(2.))
-                .left(px(if on { 16. } else { 2. }))
-                .w(px(14.))
-                .h(px(14.))
-                .rounded(px(RADIUS_XS))
-                .bg(if on { t.primary } else { t.text_dim }),
-        );
+        .child(SwitchThumb {
+            id: id.clone(),
+            on,
+            off_color: t.text_dim.into(),
+            on_color: t.primary.into(),
+        });
 
     gpui::div()
         .id(id)
@@ -50,4 +50,34 @@ pub fn switch(
         )
         .child(track)
         .test_support()
+}
+
+#[derive(IntoElement)]
+struct SwitchThumb {
+    id: ElementId,
+    on: bool,
+    off_color: Rgba,
+    on_color: Rgba,
+}
+
+impl RenderOnce for SwitchThumb {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let progress = transition(
+            self.id,
+            if self.on { 1.0_f32 } else { 0.0 },
+            Transition::new(Duration::from_millis(150)).easing(Easing::Ease),
+            window,
+            cx,
+        );
+        gpui::div()
+            .absolute()
+            .top(px(2.))
+            .left(px(2. + 14. * progress))
+            .w(px(14.))
+            .h(px(14.))
+            .rounded(px(RADIUS_XS))
+            .bg(Hsla::from(
+                self.off_color.blend(self.on_color.alpha(progress)),
+            ))
+    }
 }

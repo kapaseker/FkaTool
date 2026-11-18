@@ -286,16 +286,18 @@ impl StartupPage {
                 .flex()
                 .items_center()
                 .gap(px(metrics::GAP_LG))
-                .child(switch::switch(
-                    "startup-edit-toggle",
-                    self.edit_mode,
-                    text::text(CommonText::EditMode),
-                    t,
-                    cx.listener(|this, _: &ClickEvent, _window, cx| {
-                        this.edit_mode = !this.edit_mode;
-                        cx.notify();
-                    }),
-                ))
+                .children(count.map(|_| {
+                    switch::switch(
+                        "startup-edit-toggle",
+                        self.edit_mode,
+                        text::text(CommonText::EditMode),
+                        t,
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.edit_mode = !this.edit_mode;
+                            cx.notify();
+                        }),
+                    )
+                }))
                 .child(probe(
                     "startup-add",
                     button::primary(
@@ -347,27 +349,13 @@ impl StartupPage {
         t: &theme::AppTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let launch_path = launcher.path.clone();
-        let launch = cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            this.launch(launch_path.clone(), cx)
-        });
-
-        let mut actions = gpui::div()
+        let actions = gpui::div()
             .flex()
             .items_center()
             .gap(px(metrics::GAP_SM))
-            .flex_shrink_0()
-            .child(
-                button::tiny(
-                    format!("launcher-launch-{index}"),
-                    text::text(StartupText::Launch),
-                    t,
-                    launch,
-                )
-                .child(button::svg_icon(Icon::Play, metrics::ICON_SM, t.text_secondary)),
-            );
+            .flex_shrink_0();
 
-        if self.edit_mode {
+        let actions = if self.edit_mode {
             let edit_launcher = launcher.clone();
             let edit = cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.open_editor(Some(edit_launcher.clone()), window, cx)
@@ -379,7 +367,7 @@ impl StartupPage {
                 });
                 cx.notify();
             });
-            actions = actions
+            actions
                 .child(
                     button::tiny(
                         format!("launcher-edit-{index}"),
@@ -387,7 +375,11 @@ impl StartupPage {
                         t,
                         edit,
                     )
-                        .child(button::svg_icon(Icon::Edit, metrics::ICON_SM, t.text_secondary)),
+                    .child(button::svg_icon(
+                        Icon::Edit,
+                        metrics::ICON_SM,
+                        t.text_secondary,
+                    )),
                 )
                 .child(
                     button::tiny_danger(
@@ -396,9 +388,31 @@ impl StartupPage {
                         t,
                         delete,
                     )
-                    .child(button::svg_icon(Icon::Trash, metrics::ICON_SM, t.error)),
-                );
-        }
+                    .child(button::svg_icon(
+                        Icon::Trash,
+                        metrics::ICON_SM,
+                        t.error,
+                    )),
+                )
+        } else {
+            let launch_path = launcher.path.clone();
+            let launch = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.launch(launch_path.clone(), cx)
+            });
+            actions.child(
+                button::tiny(
+                    format!("launcher-launch-{index}"),
+                    text::text(StartupText::Launch),
+                    t,
+                    launch,
+                )
+                .child(button::svg_icon(
+                    Icon::Play,
+                    metrics::ICON_SM,
+                    t.text_secondary,
+                )),
+            )
+        };
 
         gpui::div()
             .id(format!("launcher-row-{index}"))
@@ -743,6 +757,7 @@ mod tests {
             assert!(!has(&texts, text::text(CommonText::Delete)));
             assert!(window.try_find("launcher-row-0").is_some());
             assert!(window.try_find("launcher-row-1").is_some());
+            assert!(window.try_find("launcher-launch-0").is_some());
 
             // 编辑模式开关 → 编辑/删除出现。
             window.click("startup-edit-toggle", cx);
@@ -750,6 +765,7 @@ mod tests {
             let texts = rendered_texts(window);
             assert!(has(&texts, text::text(CommonText::Edit)));
             assert!(has(&texts, text::text(CommonText::Delete)));
+            assert!(window.try_find("launcher-launch-0").is_none());
         });
         cx.update(|_, cx| assert!(page.read(cx).edit_mode));
 
@@ -801,6 +817,8 @@ mod tests {
             // 文本注册表跨帧累积，只验证元素注册表：行已消失。
             assert!(window.try_find("launcher-row-0").is_none(), "空态下行仍存在");
             assert!(window.try_find("launcher-row-1").is_none());
+            assert!(window.try_find("startup-edit-toggle").is_none());
+            assert!(window.try_find("startup-add").is_some());
         });
     }
 }

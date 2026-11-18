@@ -243,6 +243,7 @@ table.tbl{width:100%;border-collapse:collapse;table-layout:fixed}
 .lrow .ops{display:flex;gap:6px;align-items:center;flex:none}
 .lrow .edit-only{display:none}
 .edit-on .lrow .edit-only{display:inline-flex}
+.edit-on .lrow .ops button:not(.edit-only){display:none}
 
 /* ---------- 指标卡 / 检查器 ---------- */
 .inspector{width:288px;flex:none;background:#0c0f11;border-left:1px solid #1d2227;display:flex;flex-direction:column;min-height:0;overflow:hidden}
@@ -703,7 +704,7 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
                 <button class="seg-btn is-active" data-state="normal">正常</button>
                 <button class="seg-btn" data-state="empty">空</button>
               </div>
-              <span class="switch-wrap">编辑模式<button class="switch" id="lEditSwitch"><i></i></button></span>
+              <span class="switch-wrap" data-state="normal">编辑模式<button class="switch" id="lEditSwitch"><i></i></button></span>
               <button class="btn primary" data-open-dlg="dlg-launcher-edit"><svg class="ic"><use href="#i-plus"/></svg>添加启动器</button>
             </div>
           </div>
@@ -840,7 +841,7 @@ table.spec-tbl{width:100%;border-collapse:collapse;font-size:11px}
                 <button class="seg-btn is-active" data-state="normal">正常</button>
                 <button class="seg-btn" data-state="empty">空</button>
               </div>
-              <span class="switch-wrap">编辑模式<button class="switch" id="rEditSwitch"><i></i></button></span>
+              <span class="switch-wrap" data-state="normal">编辑模式<button class="switch" id="rEditSwitch"><i></i></button></span>
               <button class="btn primary" data-open-dlg="dlg-repo-edit"><svg class="ic"><use href="#i-plus"/></svg>添加仓库</button>
             </div>
           </div>

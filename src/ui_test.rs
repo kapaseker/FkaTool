@@ -269,15 +269,13 @@ const STARTUP_TOASTS: Scenario = Scenario {
     hold: Duration::from_secs(3),
 };
 
-/// 启动页脚本：切页 → 开编辑模式 → 开添加弹窗 → 取消。
+/// 启动页脚本：切页 → 开添加弹窗 → 取消。
 const STARTUP: Scenario = Scenario {
     name: "startup",
     steps: &[
         Step::Wait(800),
         Step::Click("rail-startup"),
         Step::Wait(300),
-        Step::Click("startup-edit-toggle"),
-        Step::Wait(200),
         Step::Click("startup-add"),
         Step::Wait(400),
         Step::Click("launcher-cancel"),
