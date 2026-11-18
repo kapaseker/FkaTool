@@ -484,7 +484,7 @@ impl DevicePage {
             window.focus(&this.dialog_focus, cx);
             cx.notify();
         });
-        // 原型 .dev-foot：30px 高、透明底、1px #2a323a 描边（gpui 不支持 dashed，用实线近似）、
+        // 原型 .dev-foot：30px 高、透明底、1px 虚线 #2a323a 描边、
         // 11px text_weak、hover 描边与文字变琥珀。
         let foot = Button::new("device-wifi")
             .flex()
@@ -496,15 +496,24 @@ impl DevicePage {
             .my(px(8.))
             .rounded(px(4.))
             .border_1()
+            .border_dashed()
             .border_color(t.control_border)
             .text_color(t.text_weak)
             .font_family(t.sans.clone())
             .text_size(px(11.))
             .line_height(relative(1.35))
             .cursor_pointer()
+            .group("device-wifi-foot")
             .hover(|s| s.border_color(t.primary).text_color(t.primary))
             .on_click(open)
-            .child(button::svg_icon(Icon::Wifi, 13., t.text_weak))
+            // svg 不继承父级 text.color，用 group_hover 让图标跟着按钮一起变琥珀。
+            .child(
+                gpui::svg()
+                    .path(Icon::Wifi.path())
+                    .size(px(13.))
+                    .text_color(t.text_weak)
+                    .group_hover("device-wifi-foot", |s| s.text_color(t.primary)),
+            )
             .child(text::text(DeviceText::WifiTitle));
         // 原型 .dev-status：分割线在按钮与状态行之间，26px 高、左右 12px、10px text_dim。
         let status = gpui::div()
