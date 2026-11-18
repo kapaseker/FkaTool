@@ -1,7 +1,7 @@
 # 资源清单（资源管理规格 · 工单 07 验收）
 
 日期：2026-11-17 · 分支：`feat/resource-management`（工单 01–06 已全部合入）
-规格：`.scratch/resource-management/spec.md`（决策依据 `map.md`）· 原型：`ue/06-app.html` · 视觉规范：`ue/design-spec.md`
+规格：`.scratch/resource-management/spec.md`（决策依据 `map.md`）· 原型：`ue/app.html` · 视觉规范：`ue/design-spec.md`
 
 本文是应用预定义资源的总清单与维护规则：文字（`src/resource/text/`，跨页共享通用词收在 `text/common.rs`）、不参与翻译的可执行文件标识（`src/resource/strings.rs`）、颜色主题（`src/ui/theme.rs`）、设计值（`src/ui/metrics.rs`）、图片图标（`src/resource/icons.rs` + `assets/image/`）。
 

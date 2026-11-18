@@ -86,13 +86,13 @@ src/
 ├── ui/              # 自绘组件与设计 token（按钮、表格、弹窗、toast 等）
 ├── resource/        # 文案、图标、内嵌资源
 └── ui_test.rs       # --ui-test 场景与事件注入
-ue/                  # 高保真原型与设计规范（06-app.html / design-spec.md）
+ue/                  # 高保真原型与设计规范（app.html / design-spec.md）
 docs/agents/         # 面向 agent 的工作流约定
 assets/image/        # SVG 图标与位图，build.rs 自动生成资源常量
 ```
 
 ## 开发约定
 
-- **UI 以原型为准**：`ue/06-app.html` 是可交互高保真原型，`ue/design-spec.md` 是视觉规范。实现页面前先对照原型；用户说「在原型里改」时只改 `ue/`，不动 Rust 实现。
+- **UI 以原型为准**：`ue/app.html` 是可交互高保真原型，`ue/design-spec.md` 是视觉规范。实现页面前先对照原型；用户说「在原型里改」时只改 `ue/`，不动 Rust 实现。
 - 验证方式、点击注入、原型维护等约定见 [AGENTS.md](AGENTS.md)。
 - Issue 以 Markdown 形式记录在 `.scratch/<feature>/` 下，约定见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。
