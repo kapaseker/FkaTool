@@ -94,15 +94,13 @@ src/
 ├── ui/              # 自绘组件与设计 token（按钮、表格、弹窗、toast 等）
 ├── resource/        # 文案、图标、内嵌资源
 └── ui_test.rs       # --ui-test 场景与事件注入
-ue/preview/          # 浏览器预览入口、演示数据和 Dock
-ue/design-spec.md    # 视觉规范
-ue/app.html          # 历史 HTML 对照稿
+ue/preview/          # 浏览器预览入口、演示数据、Dock 和设计规范
 docs/agents/         # 面向 agent 的工作流约定
 assets/image/        # SVG 图标与位图，build.rs 自动生成资源常量
 ```
 
 ## 开发约定
 
-- **界面和交互共用一份实现**。修改 `src/` 中的 GPUI 页面，用浏览器预览评审。设计约定维护在 [视觉规范](ue/design-spec.md)，旧 HTML 保留作历史对照。
+- **界面和交互共用一份实现**。修改 `src/` 中的 GPUI 页面，用浏览器预览评审。页面布局、视觉样式和交互约定见 [设计规范](ue/preview/design-spec.md)。
 - 验证方式、点击注入、原型维护等约定见 [AGENTS.md](AGENTS.md)。
 - Issue 以 Markdown 形式记录在 `.scratch/<feature>/` 下，约定见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。

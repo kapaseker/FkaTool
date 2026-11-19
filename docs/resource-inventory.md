@@ -1,7 +1,7 @@
 # 资源清单（资源管理规格 · 工单 07 验收）
 
 日期：2026-11-17 · 分支：`feat/resource-management`（工单 01–06 已全部合入）
-规格：`.scratch/resource-management/spec.md`（决策依据 `map.md`）· 本次验收的历史原型：`ue/app.html` · 视觉规范：`ue/design-spec.md`
+验收规格为 `.scratch/resource-management/spec.md`（决策依据 `map.md`）。当前资源变更可在 [GPUI 浏览器预览](../ue/preview/README.md) 中评审，视觉约定见 [设计规范](../ue/preview/design-spec.md)。
 
 本文是应用预定义资源的总清单与维护规则：文字（`src/resource/text/`，跨页共享通用词收在 `text/common.rs`）、不参与翻译的可执行文件标识（`src/resource/strings.rs`）、颜色主题（`src/ui/theme.rs`）、设计值（`src/ui/metrics.rs`）、图片图标（`src/resource/icons.rs` + `assets/image/`）。
 
@@ -81,7 +81,7 @@
   - `shot-t07-repo-detail-git.png`：pagehead/面包屑「仓库 / demo-repo」/Manifest chip/Windows 反斜杠路径/L-R-W 表/inspector git clean 盾牌空态 ✓
   - `shot-t07-tools.png`：工具可用性弹窗 ✓✗ chip、刷新/关闭 ✓
 
-## 8. 原型未覆盖或无法验证的状态（在案遗留）
+## 8. 工单 07 验收时的实现差异与验证限制
 
 | 项 | 状态 |
 |---|---|

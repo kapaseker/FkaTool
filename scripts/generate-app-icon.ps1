@@ -29,7 +29,6 @@ foreach ($size in $sizes) {
     $stream.Dispose()
     if ($size -eq 256) {
         [System.IO.File]::WriteAllBytes((Join-Path $repoRoot 'assets/image/app/icon_fkatool.png'), $bytes)
-        [System.IO.File]::WriteAllBytes((Join-Path $repoRoot 'ue/fkatool-icon-f-usb-256.png'), $bytes)
     }
     if ($size -eq 20) {
         [System.IO.File]::WriteAllBytes((Join-Path $repoRoot 'assets/image/app/icon_fkatool_small.png'), $bytes)

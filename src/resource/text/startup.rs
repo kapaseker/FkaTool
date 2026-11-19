@@ -122,7 +122,7 @@ mod tests {
         assert_eq!(StartupText::FileFilterHint.zh(), "文件过滤：可执行文件（*.exe）");
     }
 
-    /// 保存校验错误与启动反馈逐字对齐原型（app.html 1514/1590）。
+    /// 启动页的保存校验错误与启动反馈文案。
     #[test]
     fn validation_and_launch_texts_match_prototype() {
         assert_eq!(StartupText::ErrFieldsEmpty.zh(), "名称与路径不能为空");

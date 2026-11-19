@@ -2,6 +2,8 @@
 
 浏览器直接构建 `src/` 中的正式 GPUI 页面、交互和样式。预览入口提供内存演示数据，底部 Dock 可以切换数据状态、恢复窗口。Windows 正式版继续使用 SQLite、ADB、Git 和原生文件选择器。
 
+修改页面时直接编辑共用 GPUI 实现，并按 [设计规范](design-spec.md) 评审页面布局和状态。演示响应在 [`src/`](src/) 的预览后端，Dock 和窗口模拟在 [`web/index.html`](web/index.html)。
+
 ## 启动
 
 在 Windows x64 上使用项目现有的 Rust/MSVC 开发环境和 Node.js。从仓库根目录运行：

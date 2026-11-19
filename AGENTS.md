@@ -19,10 +19,9 @@
 
 ## UI 评审
 
-- **改界面与交互**：编辑 `src/` 中的共用 GPUI 实现，视觉约定见 [设计规范](ue/design-spec.md)。用户说「在原型里改」时按此流程修改和评审。
-- **改演示数据或 Dock**：编辑 `ue/preview/`。此处提供预览外壳和演示结果，页面与产品交互由共用 Rust 代码渲染。
-- **评审**：从仓库根目录运行 `node ue/preview/serve.mjs`，在 GPUI 浏览器预览里走通改动涉及的状态。启动、字体和自动重建见 [预览说明](ue/preview/README.md)。Windows 专属行为走原生窗口验证。
-- [旧 HTML](ue/app.html) 和 [方向稿](ue/05-design-directions.html) 用于历史对照。
+- **改原型界面与交互**：编辑 `src/` 中的共用 GPUI 实现。调整页面布局、状态或视觉样式时查阅 [设计规范](ue/preview/design-spec.md)。
+- **改演示数据或浏览器外壳**：编辑 `ue/preview/src/` 中的演示后端，或 `ue/preview/web/index.html` 中的 Dock 和模拟窗口控件。
+- **评审**：按 [预览说明](ue/preview/README.md) 启动 GPUI 浏览器预览，用 Dock 走通改动涉及的状态。Windows 专属行为走原生窗口验证。
 
 ## Agent skills
 
