@@ -1,0 +1,21 @@
+[package]
+name = "fkatool_preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# 共用的 Rust 页面包含 Windows 验证钩子。
+ui-test = []
+
+[dependencies]
+console_error_panic_hook = "0.1"
+gpui-kit = { version = "=0.9.1", default-features = false }
+log = "0.4"
+wasm-bindgen = "=0.2.130"
+
+[profile.dev]
+debug = 0

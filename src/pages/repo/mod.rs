@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::AppContext;
@@ -13,19 +12,11 @@ use gpui_kit::gpui::{
     Styled, Task, Window, px,
 };
 
-use crate::db::{Db, Repo};
-use crate::platform::{self, BRANCH_FETCH_CONCURRENCY, RepoProject};
+use crate::repository::{BRANCH_FETCH_CONCURRENCY, Repo, RepoBackend, RepoEntry, RepoProject};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, RepoText, ShellText};
 use crate::ui::state::LoadState;
 use crate::ui::{button, dialog, input, metrics, panel, progress, switch, table, theme, toast};
-
-/// 列表行视图模型：登记项 + 目录是否仍是 Repo 根（`.repo/manifests/default.xml`）。
-#[derive(Clone)]
-struct RepoEntry {
-    repo: Repo,
-    is_repo_dir: bool,
-}
 
 #[derive(Clone)]
 struct RepoRef {
@@ -47,7 +38,7 @@ enum DialogKind {
 
 /// 仓库页：仓库列表 + 编辑模式 + 添加 / 编辑 / 删除弹窗 + 详情入口（S5 填充）。
 pub struct RepoPage {
-    db: Arc<Db>,
+    backend: Arc<dyn RepoBackend>,
     repos: LoadState<Vec<RepoEntry>>,
     generation: u64,
     load_task: Option<Task<()>>,
@@ -74,14 +65,16 @@ pub struct RepoPage {
 }
 
 impl RepoPage {
-    pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name_input = cx.new(|cx| input::state(window, cx, text::text(RepoText::NamePlaceholder)));
+    pub fn new(backend: Arc<dyn RepoBackend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let name_input =
+            cx.new(|cx| input::state(window, cx, text::text(RepoText::NamePlaceholder)));
         input::style(&name_input, cx);
-        let path_input = cx.new(|cx| input::state(window, cx, text::text(RepoText::PathPlaceholder)));
+        let path_input =
+            cx.new(|cx| input::state(window, cx, text::text(RepoText::PathPlaceholder)));
         input::style(&path_input, cx);
 
         Self {
-            db,
+            backend,
             repos: LoadState::Idle,
             generation: 0,
             load_task: None,
@@ -128,7 +121,7 @@ impl RepoPage {
 
     fn enter_detail(&mut self, repo: RepoRef, cx: &mut Context<Self>) {
         self.selected = Some(repo);
-        self.load_detail(cx);
+        self.refresh_manifest(cx);
     }
 
     /// 返回列表 / 切仓库：取消扫描与状态任务，丢弃所有过期回写。
@@ -154,7 +147,7 @@ impl RepoPage {
     }
 
     /// 解析 Manifest → 自动选中首个项目 → 并发扫描分支。刷新也走这里。
-    fn load_detail(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_manifest(&mut self, cx: &mut Context<Self>) {
         let Some(repo) = self.selected.clone() else {
             return;
         };
@@ -164,11 +157,10 @@ impl RepoPage {
         cx.notify();
 
         let repo_path = repo.path.clone();
+        let backend = self.backend.clone();
         self.detail_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    platform::parse_repo_manifest(&repo_path).map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.manifest(&repo_path).await })
                 .await;
             let loaded = this.update(cx, |this, cx| {
                 if this.detail_generation != generation {
@@ -201,7 +193,7 @@ impl RepoPage {
                     return;
                 }
                 if this.selected_project.is_some() {
-                    this.load_git(cx);
+                    this.refresh_git_status(cx);
                 }
                 if !projects.is_empty() {
                     let repo_path = this
@@ -237,6 +229,7 @@ impl RepoPage {
                 let queue = queue.clone();
                 let projects = projects.clone();
                 let repo_path = repo_path.clone();
+                let backend = self.backend.clone();
                 cx.spawn(async move |this, cx| {
                     while let Some(index) =
                         queue.lock().ok().and_then(|mut queue| queue.pop_front())
@@ -250,23 +243,11 @@ impl RepoPage {
                             cx.notify();
                         });
 
-                        let project_path = projects[index].path.clone();
+                        let backend = backend.clone();
                         let repo_path = repo_path.clone();
                         let result = cx
                             .background_spawn(async move {
-                                platform::disable_single_project_filemode_diff(
-                                    &repo_path,
-                                    &project_path,
-                                );
-                                let (local, remote) = platform::fetch_single_project_branch(
-                                    &repo_path,
-                                    &project_path,
-                                );
-                                let statuses = platform::fetch_single_project_status_summary(
-                                    &repo_path,
-                                    &project_path,
-                                );
-                                (index, local, remote, statuses)
+                                backend.scan_project(&repo_path, &project).await
                             })
                             .await;
 
@@ -275,11 +256,11 @@ impl RepoPage {
                                 return;
                             }
                             if let LoadState::Ready(list) = &mut this.projects
-                                && let Some(item) = list.get_mut(result.0)
+                                && let Some(item) = list.get_mut(index)
                             {
-                                item.local_branch = result.1;
-                                item.actual_remote_branch = result.2;
-                                item.status_codes = result.3;
+                                item.local_branch = result.local_branch;
+                                item.actual_remote_branch = result.remote_branch;
+                                item.status_codes = result.status_codes;
                             }
                             this.scan_done += 1;
                             if this.scan_done >= this.scan_total {
@@ -299,15 +280,15 @@ impl RepoPage {
             return;
         }
         self.selected_project = Some(path);
-        self.load_git(cx);
+        self.refresh_git_status(cx);
     }
 
     fn toggle_symlinks(&mut self, cx: &mut Context<Self>) {
         self.git_ignore_symlinks = !self.git_ignore_symlinks;
-        self.load_git(cx);
+        self.refresh_git_status(cx);
     }
 
-    fn load_git(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_git_status(&mut self, cx: &mut Context<Self>) {
         let (Some(repo), Some(project)) = (self.selected.clone(), self.selected_project.clone())
         else {
             return;
@@ -318,18 +299,12 @@ impl RepoPage {
         cx.notify();
 
         let ignore = self.git_ignore_symlinks;
+        let backend = self.backend.clone();
         self.git_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    if ignore {
-                        platform::fetch_single_project_status_lines_ignoring_symlinks(
-                            &repo.path, &project,
-                        )
-                    } else {
-                        platform::fetch_single_project_status_lines(&repo.path, &project)
-                    }
-                    .map_err(|e: anyhow::Error| e.to_string())
-                })
+                .background_spawn(
+                    async move { backend.git_status(&repo.path, &project, ignore).await },
+                )
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.git_generation != generation {
@@ -350,22 +325,9 @@ impl RepoPage {
         self.repos = LoadState::Loading;
         cx.notify();
 
-        let db = self.db.clone();
+        let backend = self.backend.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move {
-                    let repos = db.get_repos().map_err(|e| e.to_string())?;
-                    Ok::<_, String>(
-                        repos
-                            .into_iter()
-                            .map(|repo| RepoEntry {
-                                is_repo_dir: platform::is_repo_dir(Path::new(&repo.path)),
-                                repo,
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                })
-                .await;
+            let result = cx.background_spawn(async move { backend.list() }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -409,17 +371,11 @@ impl RepoPage {
             return;
         };
 
-        let db = self.db.clone();
+        let backend = self.backend.clone();
         let saved_name = name.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    let result = match id {
-                        Some(id) => db.update_repo(id, &name, &path),
-                        None => db.add_repo(&name, &path).map(|_| ()),
-                    };
-                    result.map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.save(id, &name, &path) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
@@ -450,13 +406,11 @@ impl RepoPage {
             _ => return,
         };
 
-        let db = self.db.clone();
+        let backend = self.backend.clone();
         let name = repo.name.clone();
         cx.spawn(async move |this, cx| {
             let id = repo.id;
-            let result = cx
-                .background_spawn(async move { db.delete_repo(id).map_err(|e| e.to_string()) })
-                .await;
+            let result = cx.background_spawn(async move { backend.delete(id) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(()) => {
@@ -481,14 +435,10 @@ impl RepoPage {
     }
 
     fn pick_folder(&mut self, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let picked = cx
-                .background_spawn(async {
-                    rfd::FileDialog::new()
-                        .set_title(text::text(RepoText::SelectFolder))
-                        .pick_folder()
-                        .map(|path| path.to_string_lossy().to_string())
-                })
+                .background_spawn(async move { backend.pick_folder() })
                 .await;
             let Some(path) = picked else {
                 return;
@@ -508,15 +458,10 @@ impl RepoPage {
     }
 
     fn open_folder(&mut self, path: String, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    platform::new_command("explorer")
-                        .arg(&path)
-                        .spawn()
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.open_folder(&path) })
                 .await;
             let Err(error) = result else {
                 return;
@@ -773,7 +718,7 @@ impl RepoPage {
     fn detail(&self, repo: RepoRef, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
         let back = cx.listener(|this, _: &ClickEvent, _window, cx| this.exit_detail(cx));
         let crumb_back = cx.listener(|this, _: &ClickEvent, _window, cx| this.exit_detail(cx));
-        let refresh = cx.listener(|this, _: &ClickEvent, _window, cx| this.load_detail(cx));
+        let refresh = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_manifest(cx));
         let manifest_path = format!(
             "{}{}{}",
             repo.path,
@@ -931,7 +876,7 @@ impl RepoPage {
                 ))
             }
             LoadState::Failed(error) => {
-                let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.load_detail(cx));
+                let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_manifest(cx));
                 shell.child(gpui::div().p(px(metrics::PAD_X)).child(table::error(
                     t,
                     text::format(RepoText::ErrManifestParse, &[("error", error.as_str())]),
@@ -1065,8 +1010,8 @@ impl RepoPage {
 
     fn inspector(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
         let title = self.selected_project.clone().unwrap_or_default();
-        let refresh = cx.listener(|this, _: &ClickEvent, _window, cx| this.load_git(cx));
-        let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.load_git(cx));
+        let refresh = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_git_status(cx));
+        let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_git_status(cx));
         let toggle = cx.listener(|this, _: &ClickEvent, _window, cx| this.toggle_symlinks(cx));
         let count = self.git_status.ready().map(|lines| lines.len());
 
@@ -1587,6 +1532,7 @@ fn status_color(code: &str, t: &theme::AppTokens) -> Hsla {
 mod tests {
     use super::*;
     use crate::db::Db;
+    use crate::repository::NativeRepoBackend;
     use crate::resource::text::{has, rendered_texts};
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt;
@@ -1626,7 +1572,9 @@ mod tests {
             crate::ui::init(cx);
         });
         let db = Arc::new(Db::in_memory().unwrap());
-        let (page, cx) = cx.add_window_view(|window, cx| RepoPage::new(db, window, cx));
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            RepoPage::new(Arc::new(NativeRepoBackend::new(db)), window, cx)
+        });
 
         // 就绪态：行注册、按钮标签来自文字资源；非编辑模式不显示编辑/删除。
         cx.update(|_, cx| {

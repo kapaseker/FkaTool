@@ -11,11 +11,10 @@ use gpui_kit::gpui::{
     StatefulInteractiveElement, Styled, Task, Window, px, relative,
 };
 
-use super::super::ui::state::LoadState;
-use crate::db::Db;
-use crate::platform::{self, DeviceInfo, DeviceState};
+use crate::device::{DeviceBackend, DeviceInfo, DeviceState};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
+use crate::ui::state::LoadState;
 use crate::ui::{button, dialog, input, list_row, metrics, panel, table, theme, toast};
 
 mod disk;
@@ -58,7 +57,7 @@ impl Tab {
 
 /// 设备页：232px 设备列 + 概览 / 属性 / 磁盘 / 性能 四个 Tab。
 pub struct DevicePage {
-    db: Arc<Db>,
+    backend: Arc<dyn DeviceBackend>,
     devices: LoadState<Vec<DeviceInfo>>,
     devices_generation: u64,
     devices_task: Option<Task<()>>,
@@ -76,11 +75,12 @@ pub struct DevicePage {
     wifi_connecting: bool,
     wifi_output: Option<String>,
     wifi_error: Option<String>,
+    wifi_task: Option<Task<()>>,
     dialog_focus: FocusHandle,
 }
 
 impl DevicePage {
-    pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Arc<dyn DeviceBackend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| input::state(window, cx, text::text(DeviceText::SearchPlaceholder)));
         input::style(&search, cx);
         cx.subscribe(&search, |this, _input, event: &InputEvent, cx| {
@@ -95,10 +95,12 @@ impl DevicePage {
             input::state(window, cx, text::text(DeviceText::WifiIpPlaceholder))
         });
         input::style(&wifi_input, cx);
-        let perf = cx.new(|cx| PerfTab::new(db.clone(), window, cx));
-
         Self {
-            db,
+            overview: cx.new(|_| OverviewTab::new(backend.clone())),
+            props: cx.new(|cx| PropsTab::new(backend.clone(), window, cx)),
+            disk: cx.new(|_| DiskTab::new(backend.clone())),
+            perf: cx.new(|cx| PerfTab::new(backend.clone(), window, cx)),
+            backend,
             devices: LoadState::Idle,
             devices_generation: 0,
             devices_task: None,
@@ -106,16 +108,13 @@ impl DevicePage {
             search,
             query: String::new(),
             tab: Tab::Overview,
-            overview: cx.new(|_| OverviewTab::new()),
-            props: cx.new(|cx| PropsTab::new(window, cx)),
-            disk: cx.new(|_| DiskTab::new()),
-            perf,
             wifi_open: false,
             wifi_input,
             wifi_history: Vec::new(),
             wifi_connecting: false,
             wifi_output: None,
             wifi_error: None,
+            wifi_task: None,
             dialog_focus: cx.focus_handle(),
         }
     }
@@ -127,9 +126,10 @@ impl DevicePage {
         self.activate_tab(cx);
     }
 
-    pub fn on_deactivate(&mut self) {
+    pub fn on_deactivate(&mut self, cx: &mut Context<Self>) {
         log::info!("device: deactivate");
         self.devices_task = None;
+        self.stop_polling(cx);
     }
 
     /// 停止当前 Tab 的加载 / 轮询。切页与换设备都走这里。
@@ -166,6 +166,24 @@ impl DevicePage {
         cx.notify();
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn refresh_preview_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.tab == tab {
+            self.stop_polling(cx);
+            self.activate_tab(cx);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_preview_property_search(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.props.update(cx, |tab, cx| tab.set_preview_search(query, window, cx));
+    }
+
     /// 当前选中的设备序列号；未选择时为 None。
     pub fn selected_serial(&self) -> Option<&str> {
         self.selected.as_deref()
@@ -183,15 +201,16 @@ impl DevicePage {
         cx.notify();
     }
 
-    fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {
         self.devices_generation += 1;
         let generation = self.devices_generation;
         self.devices = LoadState::Loading;
         cx.notify();
 
+        let backend = self.backend.clone();
         self.devices_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async { platform::list_adb_devices().map_err(|e| e.to_string()) })
+                .background_spawn(async move { backend.devices().await })
                 .await;
             let _ = this.update(cx, |this, cx| this.apply_devices(generation, result, cx));
         }));
@@ -248,10 +267,10 @@ impl DevicePage {
     }
 
     fn load_wifi_history(&mut self, cx: &mut Context<Self>) {
-        let db = self.db.clone();
+        let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let history = cx
-                .background_spawn(async move { db.get_wifi_addresses().unwrap_or_default() })
+                .background_spawn(async move { backend.wifi_history() })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.wifi_history = history.into_iter().rev().take(3).collect();
@@ -476,14 +495,7 @@ impl DevicePage {
     }
 
     fn device_column_foot(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
-        let open = cx.listener(|this, _: &ClickEvent, window, cx| {
-            this.wifi_open = true;
-            this.wifi_error = None;
-            this.wifi_output = None;
-            this.wifi_connecting = false;
-            window.focus(&this.dialog_focus, cx);
-            cx.notify();
-        });
+        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_wifi(window, cx));
         // 原型 .dev-foot：30px 高、透明底、1px 虚线 #2a323a 描边、
         // 11px text_weak、hover 描边与文字变琥珀。
         let foot = Button::new("device-wifi")
@@ -642,26 +654,26 @@ impl DevicePage {
 
         let home = {
             let serial = serial.clone();
-            cx.listener(move |_this, _: &ClickEvent, _window, cx| {
-                run_device_action(serial.clone(), "KEYCODE_HOME", cx)
+            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                run_device_action(this.backend.clone(), serial.clone(), "KEYCODE_HOME", cx)
             })
         };
         let back = {
             let serial = serial.clone();
-            cx.listener(move |_this, _: &ClickEvent, _window, cx| {
-                run_device_action(serial.clone(), "KEYCODE_BACK", cx)
+            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                run_device_action(this.backend.clone(), serial.clone(), "KEYCODE_BACK", cx)
             })
         };
         let settings = {
             let serial = serial.clone();
-            cx.listener(move |_this, _: &ClickEvent, _window, cx| {
-                run_device_action(serial.clone(), "settings", cx)
+            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                run_device_action(this.backend.clone(), serial.clone(), "settings", cx)
             })
         };
         let developer = {
             let serial = serial.clone();
-            cx.listener(move |_this, _: &ClickEvent, _window, cx| {
-                run_device_action(serial.clone(), "developer", cx)
+            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                run_device_action(this.backend.clone(), serial.clone(), "developer", cx)
             })
         };
 
@@ -685,16 +697,29 @@ impl DevicePage {
 
     // ---- WiFi 弹窗 ----
 
+    pub fn open_wifi(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wifi_task = None;
+        self.wifi_open = true;
+        self.wifi_error = None;
+        self.wifi_output = None;
+        self.wifi_connecting = false;
+        window.focus(&self.dialog_focus, cx);
+        cx.notify();
+    }
+
+    fn close_wifi(&mut self, cx: &mut Context<Self>) {
+        self.wifi_task = None;
+        self.wifi_open = false;
+        self.wifi_connecting = false;
+        cx.notify();
+    }
+
     fn wifi_dialog(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.wifi_open {
             return None;
         }
 
-        let cancel = cx.listener(|this, _: &ClickEvent, _window, cx| {
-            this.wifi_open = false;
-            this.wifi_connecting = false;
-            cx.notify();
-        });
+        let cancel = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_wifi(cx));
         // 原型 .modal-foot 仅正常态出现（只有「取消」）；连接中/错误态整条隐藏，
         // 「连接」按钮在 body 内与输入框同行。
         let footer = if self.wifi_connecting || self.wifi_error.is_some() {
@@ -709,20 +734,12 @@ impl DevicePage {
         };
 
         let body = self.wifi_body(t, cx);
-        let close = cx.listener(|this, _: &ClickEvent, _window, cx| {
-            this.wifi_open = false;
-            this.wifi_connecting = false;
-            cx.notify();
-        });
+        let close = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_wifi(cx));
         let weak = cx.entity().downgrade();
         let on_open_change =
             move |open: bool, _reason: DialogChangeReason, _window: &mut Window, cx: &mut App| {
                 if !open {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.wifi_open = false;
-                        this.wifi_connecting = false;
-                        cx.notify();
-                    });
+                    let _ = weak.update(cx, |this, cx| this.close_wifi(cx));
                 }
             };
 
@@ -858,7 +875,7 @@ impl DevicePage {
         body
     }
 
-    fn connect_wifi(&mut self, ip: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn connect_wifi(&mut self, ip: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.wifi_connecting {
             return;
         }
@@ -875,12 +892,10 @@ impl DevicePage {
         window.focus(&self.dialog_focus, cx);
 
         let target = ip.trim().to_string();
-        cx.spawn(async move |this, cx| {
+        let backend = self.backend.clone();
+        self.wifi_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn({
-                    let target = target.clone();
-                    async move { platform::connect_adb_wifi(&target).map_err(|e| e.to_string()) }
-                })
+                .background_spawn(async move { backend.connect_wifi(&target).await })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.wifi_connecting = false;
@@ -902,8 +917,7 @@ impl DevicePage {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 }
 
@@ -939,22 +953,15 @@ fn wifi_placeholder_detail(t: &theme::AppTokens, color: gpui::Hsla) -> Div {
 }
 
 /// Tab 条上的设备动作：HOME / BACK / 系统设置 / 开发者选项。
-fn run_device_action(serial: String, action: &'static str, cx: &mut Context<DevicePage>) {
+fn run_device_action(
+    backend: Arc<dyn DeviceBackend>,
+    serial: String,
+    action: &'static str,
+    cx: &mut Context<DevicePage>,
+) {
     cx.spawn(async move |this, cx| {
         let result = cx
-            .background_spawn(async move {
-                match action {
-                    "settings" => {
-                        platform::open_system_settings(&serial).map_err(|e| e.to_string())
-                    }
-                    "developer" => {
-                        platform::open_developer_options(&serial).map_err(|e| e.to_string())
-                    }
-                    keycode => {
-                        platform::send_key_event(&serial, keycode).map_err(|e| e.to_string())
-                    }
-                }
-            })
+            .background_spawn(async move { backend.action(&serial, action) })
             .await;
         if let Err(error) = result {
             let _ = this.update_in(cx, |_this, window, cx| toast::error(window, cx, error));
@@ -1010,7 +1017,7 @@ impl Render for DevicePage {
 mod tests {
     use super::DevicePage;
     use crate::db::Db;
-    use crate::platform::{DeviceInfo, DeviceState, DiskInfo};
+    use crate::device::{DeviceInfo, DeviceState, DiskInfo, NativeDeviceBackend};
     use crate::resource::text::{self, CommonText, DeviceText, has, rendered_texts};
     use gpui_kit::AppContext;
     use gpui_kit::TestAppContext;
@@ -1051,7 +1058,9 @@ mod tests {
                     ..Default::default()
                 },
                 cx,
-                |window, cx| cx.new(|cx| DevicePage::new(db.clone(), window, cx)),
+                |window, cx| {
+                    cx.new(|cx| DevicePage::new(Arc::new(NativeDeviceBackend::new(db)), window, cx))
+                },
             )
             .expect("open test window");
             (window, page)
@@ -1080,7 +1089,9 @@ mod tests {
     fn selection_is_manual_toggles_and_clears_when_device_is_gone(cx: &mut TestAppContext) {
         cx.update(crate::ui::init);
         let db = Arc::new(Db::in_memory().unwrap());
-        let (page, cx) = cx.add_window_view(|window, cx| DevicePage::new(db, window, cx));
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            DevicePage::new(Arc::new(NativeDeviceBackend::new(db)), window, cx)
+        });
 
         // 刷新后保持无选择，即使有在线设备。
         cx.update(|_, cx| {

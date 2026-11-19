@@ -1,21 +1,8 @@
 use rusqlite::{Connection, Result, params};
 use std::sync::Mutex;
 
-#[derive(Debug, Clone)]
-/// 启动器实体，表示一条可执行程序配置。
-pub struct Launcher {
-    pub id: i64,
-    pub name: String,
-    pub path: String,
-}
-
-#[derive(Debug, Clone)]
-/// Repo 实体，表示一个 Git 仓库目录配置。
-pub struct Repo {
-    pub id: i64,
-    pub name: String,
-    pub path: String,
-}
+pub use crate::launcher::Launcher;
+pub use crate::repository::Repo;
 
 /// SQLite 数据访问层，负责启动器配置的持久化。
 pub struct Db {

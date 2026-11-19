@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::AppContext;
 use gpui_kit::base::input::{InputEvent, InputState};
@@ -8,7 +9,7 @@ use gpui_kit::gpui::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, px,
 };
 
-use crate::platform::{self, DevicePermission, DeviceProp};
+use crate::device::{DeviceBackend, DevicePermission, DeviceProp};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
@@ -31,6 +32,7 @@ fn levels() -> Vec<SharedString> {
 
 /// 属性 Tab：属性 / 权限双视图 + 双搜索 + protectionLevel 过滤。
 pub struct PropsTab {
+    backend: Arc<dyn DeviceBackend>,
     serial: Option<String>,
     sub: SubTab,
     props: LoadState<Vec<DeviceProp>>,
@@ -46,7 +48,7 @@ pub struct PropsTab {
 }
 
 impl PropsTab {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Arc<dyn DeviceBackend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let props_search =
             cx.new(|cx| input::state(window, cx, text::text(DeviceText::PropSearchPlaceholder)));
         input::style(&props_search, cx);
@@ -75,6 +77,7 @@ impl PropsTab {
         .detach();
 
         Self {
+            backend,
             serial: None,
             sub: SubTab::Props,
             props: LoadState::Idle,
@@ -113,16 +116,12 @@ impl PropsTab {
         self.permissions = LoadState::Loading;
         cx.notify();
 
+        let backend = self.backend.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let serial_for_props = serial.clone();
-            let props = cx
+            let (props, permissions) = cx
                 .background_spawn(async move {
-                    platform::list_device_props(&serial_for_props).map_err(|e| e.to_string())
-                })
-                .await;
-            let permissions = cx
-                .background_spawn(async move {
-                    platform::list_device_permissions(&serial).map_err(|e| e.to_string())
+                    let props = backend.props(&serial).await;
+                    (props, backend.permissions(&serial))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -140,6 +139,19 @@ impl PropsTab {
                 cx.notify();
             });
         }));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn set_preview_search(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.props_search.update(cx, |input, cx| input.set_value(query.to_string(), window, cx));
+        self.permissions_search.update(cx, |input, cx| input.set_value(query.to_string(), window, cx));
+        self.props_query = query.to_lowercase();
+        self.permissions_query = query.to_lowercase();
     }
 
     /// 原型 `.tabs` 子页签条：与主 Tab 条同款 30px 样式，放在面板头部之上。

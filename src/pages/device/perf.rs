@@ -10,8 +10,7 @@ use gpui_kit::gpui::{
     ParentElement, Pixels, Render, SharedString, Size, Styled, Task, Window, px, size,
 };
 
-use crate::db::Db;
-use crate::platform::{self, ProcessInfo, RuntimeInfo};
+use crate::device::{DeviceBackend, ProcessInfo, RuntimeInfo};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
@@ -95,7 +94,7 @@ impl SortKey {
 /// 性能 Tab：CPU / 内存指标 + 轮询进程表 + 结束进程确认。
 pub struct PerfTab {
     serial: Option<String>,
-    db: Arc<Db>,
+    backend: Arc<dyn DeviceBackend>,
     info: LoadState<RuntimeInfo>,
     interval: u64,
     interval_open: bool,
@@ -110,11 +109,12 @@ pub struct PerfTab {
     dialog_focus: FocusHandle,
     session: u64,
     poll_task: Option<Task<()>>,
+    manual_task: Option<Task<()>>,
     packages_task: Option<Task<()>>,
 }
 
 impl PerfTab {
-    pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Arc<dyn DeviceBackend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search =
             cx.new(|cx| input::state(window, cx, text::text(DeviceText::ProcSearchPlaceholder)));
         input::style(&search, cx);
@@ -129,7 +129,7 @@ impl PerfTab {
 
         Self {
             serial: None,
-            db,
+            backend,
             info: LoadState::Idle,
             interval: INTERVALS[0],
             interval_open: false,
@@ -144,6 +144,7 @@ impl PerfTab {
             dialog_focus: cx.focus_handle(),
             session: 0,
             poll_task: None,
+            manual_task: None,
             packages_task: None,
         }
     }
@@ -163,6 +164,7 @@ impl PerfTab {
     pub fn on_deactivate(&mut self) {
         self.session += 1;
         self.poll_task = None;
+        self.manual_task = None;
         self.packages_task = None;
         self.kill_target = None;
         self.interval_open = false;
@@ -174,11 +176,10 @@ impl PerfTab {
             return;
         };
         let session = self.session;
-        cx.spawn(async move |this, cx| {
+        let backend = self.backend.clone();
+        self.manual_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    platform::fetch_runtime_info(&serial).map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.runtime(&serial).await })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.session != session {
@@ -191,18 +192,17 @@ impl PerfTab {
                 this.refresh_rows();
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn load_prefs(&mut self) {
-        if let Ok(Some(value)) = self.db.get_setting("runtime_refresh_interval")
+        if let Some(value) = self.backend.setting("runtime_refresh_interval")
             && let Ok(secs) = value.parse::<u64>()
             && INTERVALS.contains(&secs)
         {
             self.interval = secs;
         }
-        if let Ok(Some(value)) = self.db.get_setting("runtime_proc_sort") {
+        if let Some(value) = self.backend.setting("runtime_proc_sort") {
             let mut parts = value.splitn(2, ':');
             let key = parts
                 .next()
@@ -219,13 +219,13 @@ impl PerfTab {
             return;
         };
         let session = self.session;
+        let backend = self.backend.clone();
         self.poll_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let target = serial.clone();
+                let backend = backend.clone();
                 let result = cx
-                    .background_spawn(async move {
-                        platform::fetch_runtime_info(&target).map_err(|e| e.to_string())
-                    })
+                    .background_spawn(async move { backend.runtime(&target).await })
                     .await;
                 let alive = this
                     .update(cx, |this, cx| {
@@ -260,11 +260,10 @@ impl PerfTab {
         let session = self.session;
         self.packages_loading = true;
         cx.notify();
+        let backend = self.backend.clone();
         self.packages_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    platform::fetch_package_list(&serial).map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.load_packages(&serial) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.session != session {
@@ -314,7 +313,7 @@ impl PerfTab {
             true
         };
         self.sort = (key, ascending);
-        let _ = self.db.set_setting(
+        self.backend.save_setting(
             "runtime_proc_sort",
             &format!("{}:{}", key.key(), if ascending { "asc" } else { "desc" }),
         );
@@ -510,9 +509,8 @@ impl PerfTab {
             let _ = weak.update(cx, |this, cx| {
                 this.interval = INTERVALS[index];
                 this.interval_open = false;
-                let _ = this
-                    .db
-                    .set_setting("runtime_refresh_interval", &this.interval.to_string());
+                this.backend
+                    .save_setting("runtime_refresh_interval", &this.interval.to_string());
                 cx.notify();
             });
         });
@@ -750,12 +748,11 @@ impl PerfTab {
         };
         cx.notify();
 
+        let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let name = target.args.clone();
             let result = cx
-                .background_spawn(async move {
-                    platform::kill_process(&serial, &name).map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.kill_process(&serial, &name) })
                 .await;
             let _ = this.update_in(cx, |_this, window, cx| match result {
                 Ok(()) => toast::success(

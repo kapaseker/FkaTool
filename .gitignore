@@ -1,6 +1,7 @@
 /target
 .idea/
 Cargo.lock
+!/ue/preview/Cargo.lock
 .trae/
 *.db
 .cursor/

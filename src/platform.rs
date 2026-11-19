@@ -1,5 +1,4 @@
 use std::collections::{BTreeSet, HashSet};
-use std::fmt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,7 +10,7 @@ use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-pub const BRANCH_FETCH_CONCURRENCY: usize = 4;
+pub use crate::repository::{BRANCH_FETCH_CONCURRENCY, GitStatusCode, RepoProject};
 
 pub fn new_command(program: &str) -> Command {
     let mut cmd = Command::new(program);
@@ -23,58 +22,7 @@ pub fn is_repo_dir(path: &Path) -> bool {
     path.join(".repo/manifests/default.xml").exists()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeviceState {
-    Online,
-    Offline,
-    Unauthorized,
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeviceInfo {
-    pub serial: String,
-    pub state: DeviceState,
-    pub model: Option<String>,
-}
-
-impl fmt::Display for DeviceInfo {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.serial)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeviceProp {
-    pub key: String,
-    pub value: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DevicePermission {
-    pub name: String,
-    pub package: String,
-    pub label: Option<String>,
-    pub description: Option<String>,
-    pub protection_level: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SignatureInfo {
-    pub sha1: String,
-    pub sha256: String,
-    pub pulled_apk_path: PathBuf,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiskInfo {
-    pub filesystem: String,
-    pub size: String,
-    pub used: String,
-    pub available: String,
-    pub use_percent: String,
-    pub mounted_on: String,
-}
+pub use crate::device::{DeviceInfo, DevicePermission, DeviceProp, DeviceState, DiskInfo, SignatureInfo};
 
 pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
     let output = new_command("adb")
@@ -400,24 +348,9 @@ fn parse_sha1_sha256(text: &str) -> Option<(String, String)> {
 
 // ---- APK 清单 ----
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ComponentKind {
-    Activity,
-    Service,
-    Receiver,
-    Provider,
-}
+pub use crate::apk::{ApkComponent, ApkManifest, ComponentKind};
 
 impl ComponentKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Activity => "Activity",
-            Self::Service => "Service",
-            Self::Receiver => "Receiver",
-            Self::Provider => "Provider",
-        }
-    }
-
     fn from_tag(tag: &str) -> Option<Self> {
         match tag {
             "activity" => Some(Self::Activity),
@@ -427,23 +360,6 @@ impl ComponentKind {
             _ => None,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ApkComponent {
-    pub kind: ComponentKind,
-    pub name: String,
-    pub exported: bool,
-    /// intent-filter 同时包含 MAIN 与 LAUNCHER。
-    pub entry: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ApkManifest {
-    pub package: String,
-    pub application: Option<String>,
-    pub components: Vec<ApkComponent>,
-    pub permissions: Vec<String>,
 }
 
 /// 用 aapt2 解析 APK 内的 AndroidManifest.xml。
@@ -667,11 +583,7 @@ fn is_descendant(elems: &[XmlElem], child: usize, ancestor: usize) -> bool {
 
 // ---- 设备侧权限授予状态 ----
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PackagePermissionStatus {
-    NotInstalled,
-    Installed(std::collections::HashMap<String, bool>),
-}
+pub use crate::apk::PackagePermissionStatus;
 
 /// 查询当前设备上该包的权限授予状态。
 pub fn fetch_package_permissions(serial: &str, package: &str) -> Result<PackagePermissionStatus> {
@@ -803,26 +715,7 @@ pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
     Ok(disks)
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct RuntimeInfo {
-    pub cpu_user: f32,
-    pub cpu_system: f32,
-    pub cpu_idle: f32,
-    pub mem_total_kb: u64,
-    pub mem_used_kb: u64,
-    pub mem_free_kb: u64,
-    pub processes: Vec<ProcessInfo>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ProcessInfo {
-    pub pid: String,
-    pub user: String,
-    pub cpu_percent: f32,
-    pub mem_percent: f32,
-    pub time: String,
-    pub args: String,
-}
+pub use crate::device::{ProcessInfo, RuntimeInfo};
 
 pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
     let output = new_command("adb")
@@ -1038,41 +931,6 @@ pub fn kill_process(serial: &str, package_name: &str) -> Result<()> {
         bail!(message);
     }
     Ok(())
-}
-
-#[derive(Debug, Clone)]
-pub struct RepoProject {
-    pub path: String,
-    pub name: String,
-    pub xml_branch: Option<String>,
-    pub local_branch: Option<String>,
-    pub actual_remote_branch: Option<String>,
-    pub status_codes: Vec<GitStatusCode>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum GitStatusCode {
-    Added,
-    Modified,
-    Deleted,
-    Renamed,
-    Copied,
-    Unmerged,
-    Untracked,
-}
-
-impl GitStatusCode {
-    pub fn short(self) -> &'static str {
-        match self {
-            Self::Added => "A",
-            Self::Modified => "M",
-            Self::Deleted => "D",
-            Self::Renamed => "R",
-            Self::Copied => "C",
-            Self::Unmerged => "U",
-            Self::Untracked => "?",
-        }
-    }
 }
 
 pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {

@@ -17,12 +17,12 @@
 - **截图** → Windows 无 headless 渲染器，`capture_screenshot` / `render_to_image` 不可用；用 PowerShell `CopyFromScreen` 抓窗口区域，脚本末尾的 `hold` 时间就是留给抓图的窗口。步骤日志写在 `%TEMP%\fka-tool-ui-test.log`（程序是 windows 子系统，stderr 通常看不到）。
 - `ui-test` 是可选特性，默认构建不包含 test-support 代码，发布行为与性能不受影响。
 
-## 产品原型
+## UI 评审
 
-- 原型与设计规范放在项目根 `ue/`：`app.html`（可交互高保真原型，界面与状态的唯一设计源）、`05-design-directions.html`（设计方向备选稿）、`design-spec.md`（视觉规范）。
-- 实现 UI 前先对照 `ue/` 原型；页面结构、文案、交互状态以原型为准。
-- **只改原型**：用户说「在原型里加/改功能」时，只修改 `ue/` 下的原型文件与设计规范，不改 Rust 实现；只有用户明确要求落地到代码时才改实现。
-- 原型是静态 HTML，直接用浏览器打开即可查看，不参与 `cargo` 构建。
+- **改界面与交互**：编辑 `src/` 中的共用 GPUI 实现，视觉约定见 [设计规范](ue/design-spec.md)。用户说「在原型里改」时按此流程修改和评审。
+- **改演示数据或 Dock**：编辑 `ue/preview/`。此处提供预览外壳和演示结果，页面与产品交互由共用 Rust 代码渲染。
+- **评审**：从仓库根目录运行 `node ue/preview/serve.mjs`，在 GPUI 浏览器预览里走通改动涉及的状态。启动、字体和自动重建见 [预览说明](ue/preview/README.md)。Windows 专属行为走原生窗口验证。
+- [旧 HTML](ue/app.html) 和 [方向稿](ue/05-design-directions.html) 用于历史对照。
 
 ## Agent skills
 

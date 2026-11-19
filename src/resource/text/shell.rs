@@ -65,7 +65,7 @@ impl TextEntry for ShellText {
             ShellText::ToolVersion => "{tool} {version}",
             ShellText::ToolUnknown => "{tool} -",
             ShellText::Installed => " ✓",
-            ShellText::NotInstalled => " ✗",
+            ShellText::NotInstalled => " ×",
             ShellText::NoDeviceConnected => "未连接设备",
             ShellText::ErrAdbMissing => "未检测到 adb，请检查环境变量",
         }

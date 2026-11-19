@@ -10,8 +10,7 @@ use gpui_kit::gpui::{
     px,
 };
 
-use crate::db::{Db, Launcher};
-use crate::platform;
+use crate::launcher::{Launcher, LauncherBackend};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, StartupText};
 use crate::ui::state::LoadState;
@@ -33,7 +32,7 @@ enum DialogKind {
 
 /// 启动页：启动器列表 + 编辑模式 + 添加 / 编辑 / 删除弹窗。
 pub struct StartupPage {
-    db: Arc<Db>,
+    backend: Arc<dyn LauncherBackend>,
     launchers: LoadState<Vec<Launcher>>,
     generation: u64,
     load_task: Option<Task<()>>,
@@ -45,7 +44,7 @@ pub struct StartupPage {
 }
 
 impl StartupPage {
-    pub fn new(db: Arc<Db>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Arc<dyn LauncherBackend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name_input = cx.new(|cx| {
             input::state(window, cx, text::text(StartupText::NamePlaceholder))
         });
@@ -56,7 +55,7 @@ impl StartupPage {
         input::style(&path_input, cx);
 
         Self {
-            db,
+            backend,
             launchers: LoadState::Idle,
             generation: 0,
             load_task: None,
@@ -84,10 +83,10 @@ impl StartupPage {
         self.launchers = LoadState::Loading;
         cx.notify();
 
-        let db = self.db.clone();
+        let backend = self.backend.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { db.get_launchers().map_err(|e| e.to_string()) })
+                .background_spawn(async move { backend.list() })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
@@ -139,17 +138,11 @@ impl StartupPage {
             return;
         };
 
-        let db = self.db.clone();
+        let backend = self.backend.clone();
         let saved_name = name.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    let result = match id {
-                        Some(id) => db.update_launcher(id, &name, &path),
-                        None => db.add_launcher(&name, &path).map(|_| ()),
-                    };
-                    result.map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.save(id, &name, &path) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
@@ -180,12 +173,12 @@ impl StartupPage {
             _ => return,
         };
 
-        let db = self.db.clone();
+        let backend = self.backend.clone();
         let name = launcher.name.clone();
         cx.spawn(async move |this, cx| {
             let id = launcher.id;
             let result = cx
-                .background_spawn(async move { db.delete_launcher(id).map_err(|e| e.to_string()) })
+                .background_spawn(async move { backend.delete(id) })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
@@ -211,15 +204,10 @@ impl StartupPage {
     }
 
     fn pick_file(&mut self, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let picked = cx
-                .background_spawn(async {
-                    rfd::FileDialog::new()
-                        .set_title(text::text(StartupText::SelectFile))
-                        .add_filter(text::text(StartupText::FileFilterExecutable), &["exe"])
-                        .pick_file()
-                        .map(|path| path.to_string_lossy().to_string())
-                })
+                .background_spawn(async move { backend.pick_file() })
                 .await;
             let Some(path) = picked else {
                 return;
@@ -235,14 +223,10 @@ impl StartupPage {
 
     fn launch(&mut self, path: String, cx: &mut Context<Self>) {
         let toast_path = path.clone();
+        let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    platform::new_command(&path)
-                        .spawn()
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.launch(&path) })
                 .await;
             let _ = this.update_in(cx, |_, window, cx| match result {
                 // 原型 06:1514：启动成功弹信息 toast。
@@ -679,6 +663,8 @@ fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Db;
+    use crate::launcher::NativeLauncherBackend;
     use crate::resource::text::{has, rendered_texts};
     use gpui_kit::TestAppContext;
     use gpui_kit::test::TestWindowExt;
@@ -710,7 +696,9 @@ mod tests {
             crate::ui::init(cx);
         });
         let db = Arc::new(Db::in_memory().unwrap());
-        let (page, cx) = cx.add_window_view(|window, cx| StartupPage::new(db, window, cx));
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            StartupPage::new(Arc::new(NativeLauncherBackend::new(db)), window, cx)
+        });
         cx.update(|_, cx| {
             page.update(cx, |page, cx| {
                 page.launchers = LoadState::Ready(vec![launcher(1, "记事本", "C:\\notepad.exe")]);
@@ -735,7 +723,9 @@ mod tests {
             crate::ui::init(cx);
         });
         let db = Arc::new(Db::in_memory().unwrap());
-        let (page, cx) = cx.add_window_view(|window, cx| StartupPage::new(db, window, cx));
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            StartupPage::new(Arc::new(NativeLauncherBackend::new(db)), window, cx)
+        });
 
         // 就绪态：行注册、按钮标签来自文字资源；非编辑模式不显示编辑/删除（原型 `.edit-only`）。
         cx.update(|_, cx| {

@@ -1,0 +1,449 @@
+use std::{borrow::Cow, cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+
+use gpui_kit::AppContext;
+use gpui_kit::gpui::{
+    self, AnyWindowHandle, Application, ApplicationHandle, Context, Entity, IntoElement,
+    ParentElement, Render, Styled, Task, Window, WindowOptions, px,
+};
+use gpui_kit::web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
+use wasm_bindgen::prelude::*;
+
+use crate::{
+    apk::example,
+    apk_page::ApkPage,
+    demo_apk::{ApkScenario, DemoApkBackend},
+    demo_db::{DemoRepoBackend, Git, Manifest},
+    demo_device::{DemoDeviceBackend, Scenario},
+    demo_launcher::DemoLauncherBackend,
+    device_page::{DevicePage, Tab},
+    repo::RepoPage,
+    resource::{
+        assets::Assets,
+        icons::Icon,
+        strings,
+        text::{self, ShellText},
+    },
+    startup::StartupPage,
+    ui::{
+        self, rail,
+        state::LoadState,
+        status_bar, toast,
+        tools::{ToolReport, ToolRotation, ToolStatus, ToolsDialog},
+    },
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Device,
+    Startup,
+    Apk,
+    Repo,
+}
+
+struct BrowserFrame {
+    page: Page,
+    device: Entity<DevicePage>,
+    repo: Entity<RepoPage>,
+    startup: Entity<StartupPage>,
+    apk: Entity<ApkPage>,
+    tools: LoadState<ToolReport>,
+    tools_dialog: ToolsDialog,
+    rotation: ToolRotation,
+    _rotation_task: Task<()>,
+    tools_task: Option<Task<()>>,
+}
+
+impl BrowserFrame {
+    fn refresh_tools(&mut self, cx: &mut Context<Self>) {
+        self.tools = LoadState::Loading;
+        cx.notify();
+        self.tools_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let report = demo_tools();
+                toast::success(window, cx, report.summary());
+                this.tools = LoadState::Ready(report);
+                cx.notify();
+            });
+        }));
+    }
+
+    fn switch_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        if self.page == page {
+            return;
+        }
+        match self.page {
+            Page::Device => self.device.update(cx, |page, cx| page.on_deactivate(cx)),
+            Page::Startup => self.startup.update(cx, |page, _| page.on_deactivate()),
+            Page::Apk => self.apk.update(cx, |page, _| page.on_deactivate()),
+            Page::Repo => self.repo.update(cx, |page, _| page.on_deactivate()),
+        }
+        self.page = page;
+        match page {
+            Page::Device => self.device.update(cx, |page, cx| page.on_activate(cx)),
+            Page::Startup => self.startup.update(cx, |page, cx| page.on_activate(cx)),
+            Page::Apk => self.apk.update(cx, |page, cx| page.on_activate(cx)),
+            Page::Repo => self.repo.update(cx, |page, cx| page.on_activate(cx)),
+        }
+        cx.notify();
+    }
+}
+
+impl Render for BrowserFrame {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ui::theme::app(cx);
+        let items = [
+            (
+                Page::Device,
+                "rail-device",
+                Icon::Phone,
+                ShellText::NavDevice,
+            ),
+            (
+                Page::Startup,
+                "rail-startup",
+                Icon::Rocket,
+                ShellText::NavStartup,
+            ),
+            (Page::Apk, "rail-apk", Icon::Shield, ShellText::NavApk),
+            (Page::Repo, "rail-repo", Icon::Git, ShellText::NavRepo),
+        ];
+        let navigation = rail::rail(
+            items
+                .into_iter()
+                .map(|(page, id, icon, label)| {
+                    rail::rail_item(
+                        id,
+                        icon,
+                        text::text(label),
+                        self.page == page,
+                        &t,
+                        cx.listener(move |this, _, _, cx| this.switch_page(page, cx)),
+                    )
+                    .into_any_element()
+                })
+                .collect(),
+            &t,
+        );
+        let page = match self.page {
+            Page::Device => self.device.clone().into_any_element(),
+            Page::Startup => self.startup.clone().into_any_element(),
+            Page::Apk => self.apk.clone().into_any_element(),
+            Page::Repo => self.repo.clone().into_any_element(),
+        };
+        let badges = self
+            .tools
+            .ready()
+            .map(ToolReport::badges)
+            .unwrap_or_default();
+        let device = self.device.read(cx).selected_serial().map(str::to_owned);
+        let refresh = cx.listener(|frame, _, _, cx| frame.refresh_tools(cx));
+        let tools_dialog = self.tools_dialog.render(
+            &self.tools,
+            &t,
+            cx,
+            |frame| &mut frame.tools_dialog,
+            refresh,
+        );
+        gpui::div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(t.bg)
+            .font_family(t.sans.clone())
+            .text_color(t.text)
+            .child(
+                gpui::div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(navigation)
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .h_full()
+                            .overflow_hidden()
+                            .child(page),
+                    ),
+            )
+            .child(status_bar::status_bar(
+                &t,
+                &badges,
+                self.rotation.index,
+                self.rotation.phase,
+                device.as_deref(),
+                cx.listener(|frame, _, window, cx| frame.tools_dialog.open(window, cx)),
+            ))
+            .children(tools_dialog)
+    }
+}
+
+fn demo_tools() -> ToolReport {
+    ToolReport {
+        items: [
+            (
+                strings::TOOL_ADB,
+                Some("1.0.41"),
+                "C:\\Android\\Sdk\\platform-tools\\adb.exe",
+            ),
+            (
+                strings::TOOL_KEYTOOL,
+                Some("21.0.10"),
+                "C:\\Program Files\\Java\\jdk-21\\bin\\keytool.exe",
+            ),
+            (
+                strings::TOOL_APKSIGNER,
+                Some("35.0.0"),
+                "C:\\Android\\Sdk\\build-tools\\35.0.0\\apksigner.bat",
+            ),
+            (strings::TOOL_AAPT2, None, ""),
+            (
+                strings::TOOL_GIT,
+                Some("2.53.0"),
+                "C:\\Program Files\\Git\\cmd\\git.exe",
+            ),
+        ]
+        .into_iter()
+        .map(|(name, version, path)| ToolStatus {
+            name,
+            ok: version.is_some(),
+            version: version.map(str::to_owned),
+            path: path.into(),
+        })
+        .collect(),
+    }
+}
+
+struct PreviewPages {
+    window: AnyWindowHandle,
+    frame: Entity<BrowserFrame>,
+    device: (Arc<DemoDeviceBackend>, Entity<DevicePage>),
+    repo: (Arc<DemoRepoBackend>, Entity<RepoPage>),
+    startup: (Arc<DemoLauncherBackend>, Entity<StartupPage>),
+    apk: (Arc<DemoApkBackend>, Entity<ApkPage>),
+}
+
+thread_local! {
+    static APP: RefCell<Option<ApplicationHandle>> = const { RefCell::new(None) };
+    static PAGE: RefCell<Option<PreviewPages>> = const { RefCell::new(None) };
+}
+
+#[wasm_bindgen]
+pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
+    console_error_panic_hook::set_once();
+    gpui_kit::platform::web_init();
+    let platform = WebPlatform::new_with_backend_and_font_fallback(
+        false,
+        WebBackendPreference::Auto,
+        CanvasFontFallback::EmojiAndCjk,
+    );
+    let handle = Application::with_platform(Rc::new(platform))
+        .with_assets(Assets)
+        .run_embedded(move |cx| {
+            cx.text_system()
+                .add_fonts(vec![
+                    Cow::Owned(plex),
+                    Cow::Owned(chinese),
+                    Cow::Owned(mono),
+                ])
+                .expect("register preview fonts");
+            gpui_kit::init(cx);
+            ui::init(cx);
+            let repo_backend = Arc::new(DemoRepoBackend::default());
+            let device_backend = Arc::new(DemoDeviceBackend::default());
+            let startup_backend = Arc::new(DemoLauncherBackend::default());
+            let apk_backend = Arc::new(DemoApkBackend::default());
+            repo_backend.set_populated(true);
+            startup_backend.set_populated(true);
+            let (window, frame) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    let device = cx.new(|cx| DevicePage::new(device_backend.clone(), window, cx));
+                    let repo = cx.new(|cx| RepoPage::new(repo_backend.clone(), window, cx));
+                    let startup =
+                        cx.new(|cx| StartupPage::new(startup_backend.clone(), window, cx));
+                    let apk = cx.new(|_| ApkPage::new(apk_backend.clone()));
+                    device.update(cx, |page, cx| page.on_activate(cx));
+                    apk.update(cx, |page, cx| page.open_path(example::PATH.into(), cx));
+                    cx.new(|cx| {
+                        cx.observe(&device, |this: &mut BrowserFrame, page, cx| {
+                            let serial = page.read(cx).selected_serial().map(str::to_owned);
+                            this.apk.update(cx, |page, cx| page.set_device(serial, cx));
+                            cx.notify();
+                        })
+                        .detach();
+                        BrowserFrame {
+                            page: Page::Device,
+                            device,
+                            repo,
+                            startup,
+                            apk,
+                            tools: LoadState::Ready(demo_tools()),
+                            tools_dialog: ToolsDialog::new(cx),
+                            rotation: ToolRotation::new(),
+                            _rotation_task: ToolRotation::start(|frame| &mut frame.rotation, cx),
+                            tools_task: None,
+                        }
+                    })
+                })
+                .expect("open preview window");
+            let pages = frame.read(cx);
+            PAGE.with_borrow_mut(|slot| {
+                *slot = Some(PreviewPages {
+                    window,
+                    frame: frame.clone(),
+                    device: (device_backend, pages.device.clone()),
+                    repo: (repo_backend, pages.repo.clone()),
+                    startup: (startup_backend, pages.startup.clone()),
+                    apk: (apk_backend, pages.apk.clone()),
+                })
+            });
+        });
+    APP.with_borrow_mut(|slot| *slot = Some(handle));
+}
+
+#[wasm_bindgen]
+pub fn ready() -> bool {
+    PAGE.with_borrow(Option::is_some)
+}
+
+#[wasm_bindgen]
+pub fn set_device_scenario(scope: &str, state: &str) {
+    let scenario = match state {
+        "normal" | "nomatch" => Scenario::Normal,
+        "loading" | "connecting" => Scenario::Loading,
+        "empty" => Scenario::Empty,
+        "error" => Scenario::Error,
+        _ => return,
+    };
+    with_preview(|pages, cx| {
+        let (backend, page) = &pages.device;
+        if scope == "device" {
+            *backend.devices.lock().unwrap() = scenario;
+            page.update(cx, |page, cx| page.refresh_devices(cx));
+            return;
+        }
+        if scope == "wifi" {
+            *backend.wifi.lock().unwrap() = scenario;
+            pages
+                .frame
+                .update(cx, |frame, cx| frame.switch_page(Page::Device, cx));
+            let _ = cx.update_window(pages.window, |_, window, cx| {
+                page.update(cx, |page, cx| {
+                    page.open_wifi(window, cx);
+                    if state != "normal" {
+                        page.connect_wifi("192.168.1.36:5555".into(), window, cx);
+                    }
+                });
+            });
+            return;
+        }
+        let (state_slot, tab) = match scope {
+            "props" => (&backend.props, Tab::Props),
+            "disk" => (&backend.disks, Tab::Disk),
+            "runtime" => (&backend.runtime, Tab::Perf),
+            _ => return,
+        };
+        *state_slot.lock().unwrap() = scenario;
+        let visible = pages.frame.read(cx).page == Page::Device;
+        let _ = cx.update_window(pages.window, |_, window, cx| {
+            page.update(cx, |page, cx| {
+                if tab == Tab::Props {
+                    page.set_preview_property_search(
+                        if state == "nomatch" {
+                            "不存在的属性"
+                        } else {
+                            ""
+                        },
+                        window,
+                        cx,
+                    );
+                }
+                if visible {
+                    page.refresh_preview_tab(tab, cx);
+                }
+            });
+        });
+    });
+}
+
+#[wasm_bindgen]
+pub fn set_startup_populated(populated: bool) {
+    with_preview(|pages, cx| {
+        let (backend, page) = &pages.startup;
+        backend.set_populated(populated);
+        page.update(cx, |page, cx| page.on_activate(cx));
+    });
+}
+
+#[wasm_bindgen]
+pub fn set_apk(scenario: &str) {
+    let scenario = match scenario {
+        "normal" => ApkScenario::Normal,
+        "loading" => ApkScenario::Loading,
+        "error" => ApkScenario::Error,
+        _ => return,
+    };
+    with_preview(|pages, cx| {
+        let (backend, page) = &pages.apk;
+        backend.set_scenario(scenario);
+        page.update(cx, |page, cx| page.open_path(example::PATH.into(), cx));
+    });
+}
+
+#[wasm_bindgen]
+pub fn set_populated(populated: bool) {
+    update_page(|backend, page, cx| {
+        backend.set_populated(populated);
+        page.on_activate(cx);
+    });
+}
+
+#[wasm_bindgen]
+pub fn set_manifest(scenario: &str) {
+    let scenario = match scenario {
+        "normal" => Manifest::Normal,
+        "loading" => Manifest::Loading,
+        "scan" => Manifest::Scanning,
+        "missing" => Manifest::Missing,
+        "error" => Manifest::Failed,
+        _ => return,
+    };
+    update_page(|backend, page, cx| {
+        backend.set_manifest(scenario);
+        page.refresh_manifest(cx);
+    });
+}
+
+#[wasm_bindgen]
+pub fn set_git(scenario: &str) {
+    let scenario = match scenario {
+        "loading" => Git::Loading,
+        "clean" => Git::Clean,
+        "dirty" => Git::Dirty,
+        _ => return,
+    };
+    update_page(|backend, page, cx| {
+        backend.set_git(scenario);
+        page.refresh_git_status(cx);
+    });
+}
+
+fn update_page(update: impl FnOnce(&DemoRepoBackend, &mut RepoPage, &mut Context<RepoPage>)) {
+    with_preview(|pages, cx| {
+        let (backend, page) = &pages.repo;
+        page.update(cx, |page, cx| update(backend, page, cx));
+    });
+}
+
+fn with_preview(update: impl FnOnce(&PreviewPages, &mut gpui::App)) {
+    PAGE.with_borrow(|slot| {
+        if let Some(pages) = slot {
+            APP.with_borrow(|app| {
+                app.as_ref().unwrap().update(|cx| update(pages, cx));
+            });
+        }
+    });
+}

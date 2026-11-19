@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::AppContext;
 use gpui_kit::TestSupportExt;
@@ -10,8 +10,9 @@ use gpui_kit::gpui::{
     Window, px,
 };
 
-use crate::platform;
-use crate::platform::{ApkComponent, ApkManifest, PackagePermissionStatus};
+use crate::apk::{ApkBackend, ApkComponent, ApkManifest, PackagePermissionStatus, Signature};
+#[cfg(feature = "ui-test")]
+use crate::apk::example;
 use crate::resource::icons::Icon;
 use crate::resource::strings;
 use crate::resource::text::{self, ApkText, CommonText};
@@ -33,10 +34,10 @@ enum GrantState {
 }
 
 /// APK 页：选择 APK + 签名信息 + 组件与入口 + 声明权限。
-#[derive(Default)]
 pub struct ApkPage {
+    backend: Arc<dyn ApkBackend>,
     apk_path: Option<String>,
-    signature: LoadState<(String, String)>,
+    signature: LoadState<Signature>,
     manifest: LoadState<ApkManifest>,
     grants: GrantState,
     device: Option<String>,
@@ -55,12 +56,31 @@ pub struct ApkPage {
 }
 
 impl ApkPage {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(backend: Arc<dyn ApkBackend>) -> Self {
+        Self {
+            backend,
+            apk_path: None,
+            signature: LoadState::Idle,
+            manifest: LoadState::Idle,
+            grants: GrantState::Idle,
+            device: None,
+            generation: 0,
+            task: None,
+            grants_generation: 0,
+            grants_task: None,
+            scroll: ScrollHandle::default(),
+            scroll_drag: scrollbar::DragState::default(),
+            scroll_overflow: false,
+        }
     }
 
     pub fn on_activate(&mut self, cx: &mut Context<Self>) {
         log::info!("apk: activate");
+        if self.task.is_none() && matches!(self.signature, LoadState::Loading) {
+            self.retry(cx);
+        } else if self.grants_task.is_none() && self.grants == GrantState::Loading {
+            self.refresh_grants(cx);
+        }
         cx.notify();
     }
 
@@ -80,8 +100,6 @@ impl ApkPage {
         cx.notify();
     }
 
-    /// ui-test 专用：跳过系统文件对话框直接读取指定路径。
-    #[cfg(feature = "ui-test")]
     pub fn open_path(&mut self, path: String, cx: &mut Context<Self>) {
         self.apk_path = Some(path.clone());
         self.read_file(path, cx);
@@ -90,87 +108,24 @@ impl ApkPage {
     /// ui-test 专用：注入清单与授予状态展示数据，用于真窗口核对面板排版。
     #[cfg(feature = "ui-test")]
     pub fn load_fixture(&mut self, cx: &mut Context<Self>) {
-        self.apk_path = Some("E:\\FkaSamples\\demo-app-release.apk".into());
-        self.signature = LoadState::Ready((
-            "3f2c9a1d8b7e6f5a4c3d2e1f0a9b8c7d6e5f4a3b".into(),
-            "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b".into(),
-        ));
-        self.manifest = LoadState::Ready(ApkManifest {
-            package: "com.example.demo".into(),
-            application: Some("com.example.demo.DemoApp".into()),
-            components: vec![
-                ApkComponent {
-                    kind: platform::ComponentKind::Activity,
-                    name: "com.example.demo.MainActivity".into(),
-                    exported: true,
-                    entry: true,
-                },
-                ApkComponent {
-                    kind: platform::ComponentKind::Activity,
-                    name: "com.example.demo.SettingsActivity".into(),
-                    exported: false,
-                    entry: false,
-                },
-                ApkComponent {
-                    kind: platform::ComponentKind::Service,
-                    name: "com.example.demo.SyncService".into(),
-                    exported: false,
-                    entry: false,
-                },
-                ApkComponent {
-                    kind: platform::ComponentKind::Receiver,
-                    name: "com.example.demo.BootReceiver".into(),
-                    exported: true,
-                    entry: false,
-                },
-                ApkComponent {
-                    kind: platform::ComponentKind::Provider,
-                    name: "com.example.demo.DataProvider".into(),
-                    exported: false,
-                    entry: false,
-                },
-            ],
-            permissions: {
-                let mut permissions: Vec<String> = vec![
-                    "android.permission.INTERNET".into(),
-                    "android.permission.CAMERA".into(),
-                    "android.permission.READ_PHONE_STATE".into(),
-                    "com.example.demo.permission.SYNC".into(),
-                ];
-                // 真实 APK 的权限列表通常长于一屏，fixture 也铺这么长，才能核对竖向滚动条。
-                permissions.extend(
-                    (0..26).map(|index| format!("android.permission.EXTRA_{index:02}")),
-                );
-                permissions
-            },
-        });
-        self.device = Some("emulator-5554".into());
-        self.grants = GrantState::Ready(HashMap::from([
-            ("android.permission.INTERNET".to_string(), true),
-            ("android.permission.CAMERA".to_string(), false),
-            ("android.permission.READ_PHONE_STATE".to_string(), true),
-        ]));
+        self.apk_path = Some(example::PATH.into());
+        self.signature = LoadState::Ready(example::signature());
+        self.manifest = LoadState::Ready(example::manifest());
+        self.device = Some(example::DEVICE.into());
+        self.grants = GrantState::Ready(example::permissions());
         cx.notify();
     }
 
     fn pick_file(&mut self, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let picked = cx
-                .background_spawn(async {
-                    rfd::FileDialog::new()
-                        .set_title(text::text(ApkText::SelectApkFile))
-                        .add_filter(text::text(ApkText::FileFilterApk), &["apk"])
-                        .pick_file()
-                        .map(|path| path.to_string_lossy().to_string())
-                })
+                .background_spawn(async move { backend.pick_file() })
                 .await;
             let Some(path) = picked else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| {
-                this.apk_path = Some(path.clone());
-                this.read_file(path, cx);
-            });
+            let _ = this.update(cx, |this, cx| this.open_path(path, cx));
         })
         .detach();
     }
@@ -185,17 +140,12 @@ impl ApkPage {
         self.grants_task = None;
         cx.notify();
 
+        let backend = self.backend.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            let apk = Path::new(&path).to_path_buf();
-            let signature = cx
-                .background_spawn({
-                    let apk = apk.clone();
-                    async move { platform::get_apk_signature(&apk).map_err(|e| e.to_string()) }
-                })
-                .await;
-            let manifest = cx
+            let (signature, manifest) = cx
                 .background_spawn(async move {
-                    platform::read_apk_manifest(&apk).map_err(|e| e.to_string())
+                    let signature = backend.signature(&path).await;
+                    (signature, backend.manifest(&path))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -231,10 +181,11 @@ impl ApkPage {
         };
         let package = manifest.package.clone();
         self.grants = GrantState::Loading;
+        let backend = self.backend.clone();
         self.grants_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    platform::fetch_package_permissions(&device, &package).map_err(|e| e.to_string())
+                    backend.permissions(&device, &package)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -952,12 +903,19 @@ fn probe(id: &'static str, element: impl IntoElement) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::{ApkPage, GrantState, file_name};
-    use crate::platform::{ApkComponent, ApkManifest, ComponentKind};
+    use crate::apk::{ApkComponent, ApkManifest, ComponentKind, NativeApkBackend};
     use crate::ui::state::LoadState;
     use gpui_kit::TestAppContext;
     use gpui_kit::gpui::{point, px};
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use std::collections::HashMap;
+    use std::sync::Arc;
+
+    impl Default for ApkPage {
+        fn default() -> Self {
+            Self::new(Arc::new(NativeApkBackend))
+        }
+    }
 
     #[test]
     fn file_name_from_windows_and_posix_paths() {

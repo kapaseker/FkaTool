@@ -59,6 +59,14 @@ cargo build --release
 
 ## 测试与 UI 验证
 
+日常 UI 评审使用 GPUI 浏览器预览。它从同一份 Rust 源码构建界面，由 Dock 切换演示状态。保存源码后会重建 WASM，构建成功后浏览器自动刷新。 [浏览器预览说明](ue/preview/README.md)
+
+```powershell
+node ue/preview/serve.mjs
+```
+
+启动后打开 [本机预览](http://127.0.0.1:18332/)。
+
 ```powershell
 # 单元测试（adb / git 解析、页面逻辑等离屏用例）
 cargo test
@@ -86,13 +94,15 @@ src/
 ├── ui/              # 自绘组件与设计 token（按钮、表格、弹窗、toast 等）
 ├── resource/        # 文案、图标、内嵌资源
 └── ui_test.rs       # --ui-test 场景与事件注入
-ue/                  # 高保真原型与设计规范（app.html / design-spec.md）
+ue/preview/          # 浏览器预览入口、演示数据和 Dock
+ue/design-spec.md    # 视觉规范
+ue/app.html          # 历史 HTML 对照稿
 docs/agents/         # 面向 agent 的工作流约定
 assets/image/        # SVG 图标与位图，build.rs 自动生成资源常量
 ```
 
 ## 开发约定
 
-- **UI 以原型为准**：`ue/app.html` 是可交互高保真原型，`ue/design-spec.md` 是视觉规范。实现页面前先对照原型；用户说「在原型里改」时只改 `ue/`，不动 Rust 实现。
+- **界面和交互共用一份实现**。修改 `src/` 中的 GPUI 页面，用浏览器预览评审。设计约定维护在 [视觉规范](ue/design-spec.md)，旧 HTML 保留作历史对照。
 - 验证方式、点击注入、原型维护等约定见 [AGENTS.md](AGENTS.md)。
 - Issue 以 Markdown 形式记录在 `.scratch/<feature>/` 下，约定见 [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)。

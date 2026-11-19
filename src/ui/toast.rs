@@ -86,6 +86,7 @@ fn toast_row(message: &Message, t: &AppTokens) -> gpui::Div {
         .child(
             gpui::div()
                 .flex_1()
+                .min_w(px(0.))
                 .text_size(px(TEXT_SM))
                 .font_family(t.sans.clone())
                 .text_color(t.text_secondary)

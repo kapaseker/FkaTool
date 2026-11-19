@@ -15,6 +15,7 @@ pub mod table;
 pub mod theme;
 pub mod title_bar;
 pub mod toast;
+pub mod tools;
 
 use gpui_kit::gpui::App;
 

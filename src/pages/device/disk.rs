@@ -1,14 +1,37 @@
+use std::sync::Arc;
+
 use gpui_kit::AppContext;
 use gpui_kit::gpui::{
     self, AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Task, Window, px,
 };
 
-use crate::platform::{self, DiskInfo};
+use crate::device::{DeviceBackend, DiskInfo};
 use crate::resource::text::{self, DeviceText};
 use crate::resource::icons::Icon;
 use crate::ui::state::LoadState;
 use crate::ui::{button, metrics, panel, progress, table, theme};
+
+const STORAGE_COLUMN_W: f32 = 88.;
+const PERCENT_COLUMN_W: f32 = 220.;
+const MOUNT_COLUMN_W: f32 = 196.;
+const FILESYSTEM_COLUMN_W: f32 = 144.;
+
+fn column_scale(viewport: f32) -> f32 {
+    let available = viewport - metrics::RAIL_W - metrics::DEVICE_COL_W - 2. * metrics::PAGE_PX - 2.;
+    let columns = 3. * STORAGE_COLUMN_W + PERCENT_COLUMN_W + MOUNT_COLUMN_W;
+    ((available - FILESYSTEM_COLUMN_W) / columns).clamp(0.55, 1.)
+}
+
+#[cfg(test)]
+#[test]
+fn disk_columns_leave_space_for_filesystem_at_minimum_width() {
+    let scale = column_scale(960.);
+    let used = (3. * STORAGE_COLUMN_W + PERCENT_COLUMN_W + MOUNT_COLUMN_W) * scale;
+    let available = 960. - metrics::RAIL_W - metrics::DEVICE_COL_W - 2. * metrics::PAGE_PX - 2.;
+    assert!((available - used - FILESYSTEM_COLUMN_W).abs() < 0.1);
+    assert_eq!(column_scale(1180.), 1.);
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SortKey {
@@ -43,12 +66,12 @@ impl SortKey {
         }
     }
 
-    fn width(self) -> Option<f32> {
+    fn width(self, scale: f32) -> Option<f32> {
         match self {
             SortKey::Filesystem => None,
-            SortKey::Size | SortKey::Used | SortKey::Available => Some(88.),
-            SortKey::Percent => Some(220.),
-            SortKey::MountedOn => Some(196.),
+            SortKey::Size | SortKey::Used | SortKey::Available => Some(STORAGE_COLUMN_W * scale),
+            SortKey::Percent => Some(PERCENT_COLUMN_W * scale),
+            SortKey::MountedOn => Some(MOUNT_COLUMN_W * scale),
         }
     }
 
@@ -62,6 +85,7 @@ impl SortKey {
 
 /// 磁盘 Tab：df -h 六列 + 全列排序 + 使用率条。
 pub struct DiskTab {
+    backend: Arc<dyn DeviceBackend>,
     serial: Option<String>,
     disks: LoadState<Vec<DiskInfo>>,
     sort: Option<(SortKey, bool)>,
@@ -76,8 +100,9 @@ impl DiskTab {
         self.disks = LoadState::Ready(disks);
     }
 
-    pub fn new() -> Self {
+    pub fn new(backend: Arc<dyn DeviceBackend>) -> Self {
         Self {
+            backend,
             serial: None,
             disks: LoadState::Idle,
             sort: None,
@@ -105,11 +130,10 @@ impl DiskTab {
         self.disks = LoadState::Loading;
         cx.notify();
 
+        let backend = self.backend.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    platform::list_disk_info(&serial).map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.disks(&serial).await })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
@@ -194,13 +218,14 @@ fn percent_color(percent: f64, t: &theme::AppTokens) -> gpui::Hsla {
 }
 
 impl Render for DiskTab {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
         if self.serial.is_none() {
             return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
         }
 
         let reload = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
+        let scale = column_scale(f32::from(window.viewport_size().width));
         let mut head = table::head(&t);
         for key in [
             SortKey::Filesystem,
@@ -221,7 +246,7 @@ impl Render for DiskTab {
             head = head.child(table::sort_th(
                 key.id(),
                 key.label(),
-                key.width(),
+                key.width(scale),
                 key.right(),
                 true,
                 sorted,
@@ -251,28 +276,28 @@ impl Render for DiskTab {
                     body.push(
                         table::row(&t)
                             .child(table::td(
-                                SortKey::Filesystem.width(),
+                                SortKey::Filesystem.width(scale),
                                 false,
                                 true,
                                 disk.filesystem.clone(),
                                 &t,
                             ))
                             .child(table::td(
-                                SortKey::Size.width(),
+                                SortKey::Size.width(scale),
                                 true,
                                 true,
                                 disk.size.clone(),
                                 &t,
                             ))
                             .child(table::td(
-                                SortKey::Used.width(),
+                                SortKey::Used.width(scale),
                                 true,
                                 true,
                                 disk.used.clone(),
                                 &t,
                             ))
                             .child(table::td(
-                                SortKey::Available.width(),
+                                SortKey::Available.width(scale),
                                 true,
                                 true,
                                 disk.available.clone(),
@@ -280,7 +305,7 @@ impl Render for DiskTab {
                             ))
                             .child(
                                 gpui::div()
-                                    .w(px(220.))
+                                    .w(px(PERCENT_COLUMN_W * scale))
                                     .h_full()
                                     .px(px(12.))
                                     .flex()
@@ -301,7 +326,7 @@ impl Render for DiskTab {
                                     ),
                             )
                             .child(table::td(
-                                SortKey::MountedOn.width(),
+                                SortKey::MountedOn.width(scale),
                                 false,
                                 true,
                                 disk.mounted_on.clone(),

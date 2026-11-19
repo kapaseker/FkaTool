@@ -1,25 +1,25 @@
 use std::sync::Arc;
-use std::cell::Cell;
-use std::rc::Rc;
-use std::time::Duration;
 
 use gpui_kit::AppContext;
-use gpui_kit::TestSupportExt;
-use gpui_kit::base::DialogChangeReason;
 use gpui_kit::gpui::{
-    self, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement,
-    IntoElement, ParentElement, Pixels, ScrollHandle, StatefulInteractiveElement, Styled, Task,
-    Window, px, relative,
+    self, AnyElement, Context, Entity,
+    IntoElement, ParentElement, Styled, Task,
+    Window, px,
 };
-use gpui_kit::gpui::prelude::FluentBuilder;
 
+use crate::apk::NativeApkBackend;
 use crate::db::Db;
+use crate::device::NativeDeviceBackend;
+use crate::launcher::NativeLauncherBackend;
 use crate::pages::{apk::ApkPage, device::DevicePage, repo::RepoPage, startup::StartupPage};
 use crate::platform;
-use crate::resource::text::{self, CommonText, ShellText};
+use crate::repository::NativeRepoBackend;
+use crate::resource::text::{self, ShellText};
 use crate::resource::{icons::Icon, strings};
 use crate::ui::state::LoadState;
-use crate::ui::{button, dialog, rail, scrollbar, status_bar, theme, title_bar, toast};
+use crate::ui::{rail, status_bar, theme, title_bar, toast};
+pub use crate::ui::tools::{ToolReport, ToolStatus};
+use crate::ui::tools::{ToolRotation, ToolsDialog};
 
 /// 常驻页面路由。无 NavStack，页内结构全部由各页面实体自己持有。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,31 +59,6 @@ impl Page {
             Page::Repo => "rail-repo",
         }
     }
-}
-
-pub struct ToolStatus {
-    pub name: &'static str,
-    pub ok: bool,
-    pub path: String,
-    /// 工具自报的版本号，探测不到时为 `None`（界面上显示 `-`）。
-    pub version: Option<String>,
-}
-
-impl ToolStatus {
-    /// 状态栏轮播用的一行文案：`adb 1.0.41`、缺失时 `git -`。
-    fn label(&self) -> String {
-        match &self.version {
-            Some(version) => text::format(
-                ShellText::ToolVersion,
-                &[("tool", self.name), ("version", version)],
-            ),
-            None => text::format(ShellText::ToolUnknown, &[("tool", self.name)]),
-        }
-    }
-}
-
-pub struct ToolReport {
-    pub items: Vec<ToolStatus>,
 }
 
 impl ToolReport {
@@ -188,31 +163,19 @@ fn parse_version(output: &str) -> Option<String> {
     })
 }
 
-enum DialogKind {
-    Tools,
-}
-
 pub struct AppShell {
     page: Page,
     tools: LoadState<ToolReport>,
     tools_generation: u64,
     missing_adb_notified: bool,
-    dialog: Option<DialogKind>,
-    dialog_focus: FocusHandle,
+    tools_dialog: ToolsDialog,
     device_page: Entity<DevicePage>,
     startup_page: Entity<StartupPage>,
     apk_page: Entity<ApkPage>,
     repo_page: Entity<RepoPage>,
     tools_task: Option<Task<()>>,
-    /// 状态栏工具轮播的当前下标，每 3.2s 前进一格。
-    rot_index: usize,
-    /// 轮播过渡阶段：原型 180ms 淡出、换项、180ms 淡入。
-    rot_phase: status_bar::RotPhase,
+    rotation: ToolRotation,
     _rot_task: Option<Task<()>>,
-    /// 工具可用性弹窗的横向滚动条句柄。
-    tools_scroll: ScrollHandle,
-    /// 自绘滚动条滑块拖拽：`Some(抓取点在滑块内的横向偏移，窗口像素)`。
-    tools_drag: scrollbar::DragState,
     /// `--ui-test` 注入脚本句柄，丢弃即取消。
     _ui_test_task: Option<Task<()>>,
     _db: Arc<Db>,
@@ -231,18 +194,19 @@ impl AppShell {
             tools: LoadState::Idle,
             tools_generation: 0,
             missing_adb_notified: false,
-            dialog: None,
-            dialog_focus: cx.focus_handle(),
-            device_page: cx.new(|cx| DevicePage::new(db.clone(), window, cx)),
-            startup_page: cx.new(|cx| StartupPage::new(db.clone(), window, cx)),
-            apk_page: cx.new(|_| ApkPage::new()),
-            repo_page: cx.new(|cx| RepoPage::new(db.clone(), window, cx)),
+            tools_dialog: ToolsDialog::new(cx),
+            device_page: cx.new(|cx| {
+                DevicePage::new(Arc::new(NativeDeviceBackend::new(db.clone())), window, cx)
+            }),
+            startup_page: cx.new(|cx| {
+                StartupPage::new(Arc::new(NativeLauncherBackend::new(db.clone())), window, cx)
+            }),
+            apk_page: cx.new(|_| ApkPage::new(Arc::new(NativeApkBackend))),
+            repo_page: cx
+                .new(|cx| RepoPage::new(Arc::new(NativeRepoBackend::new(db.clone())), window, cx)),
             tools_task: None,
-            rot_index: 0,
-            rot_phase: status_bar::RotPhase::Idle,
+            rotation: ToolRotation::new(),
             _rot_task: None,
-            tools_scroll: ScrollHandle::new(),
-            tools_drag: Rc::new(Cell::new(None)),
             _ui_test_task,
             _db: db,
         };
@@ -262,36 +226,7 @@ impl AppShell {
         })
         .detach();
         this.refresh_tools(false, cx);
-        // 轮播按原型的 3.2s 周期：先 180ms 淡出，换项后再留 3.02s 淡入态。
-        this._rot_task = Some(cx.spawn(async move |this, cx| {
-            let mut delay = Duration::from_millis(3200);
-            loop {
-                cx.background_executor().timer(delay).await;
-                if this
-                    .update(cx, |this, cx| {
-                        this.rot_phase = status_bar::RotPhase::FadingOut;
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_millis(180))
-                    .await;
-                if this
-                    .update(cx, |this, cx| {
-                        this.rot_index += 1;
-                        this.rot_phase = status_bar::RotPhase::FadingIn;
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                delay = Duration::from_millis(3020);
-            }
-        }));
+        this._rot_task = Some(ToolRotation::start(|shell| &mut shell.rotation, cx));
         this
     }
 
@@ -300,7 +235,7 @@ impl AppShell {
             return;
         }
         match self.page {
-            Page::Device => self.device_page.update(cx, |page, _| page.on_deactivate()),
+            Page::Device => self.device_page.update(cx, |page, cx| page.on_deactivate(cx)),
             Page::Startup => self.startup_page.update(cx, |page, _| page.on_deactivate()),
             Page::Apk => self.apk_page.update(cx, |page, _| page.on_deactivate()),
             Page::Repo => self.repo_page.update(cx, |page, _| page.on_deactivate()),
@@ -333,7 +268,7 @@ impl AppShell {
     /// ui-test 专用：直接打开工具可用性弹窗（不经过焦点宿主）。
     #[cfg(feature = "ui-test")]
     pub fn open_tools_for_test(&mut self, cx: &mut Context<Self>) {
-        self.dialog = Some(DialogKind::Tools);
+        self.tools_dialog.open = true;
         cx.notify();
     }
 
@@ -359,23 +294,7 @@ impl AppShell {
                     return;
                 }
                 let adb_missing = !report.adb_ok();
-                let joined = report
-                    .items
-                    .iter()
-                    .map(|item| {
-                        format!(
-                            "{}{}",
-                            item.name,
-                            text::text(if item.ok {
-                                ShellText::Installed
-                            } else {
-                                ShellText::NotInstalled
-                            })
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                let summary = text::format(ShellText::ToolsDetected, &[("summary", &joined)]);
+                let summary = report.summary();
                 this.tools = LoadState::Ready(report);
                 cx.notify();
                 if notify {
@@ -389,238 +308,7 @@ impl AppShell {
         }));
     }
 
-    /// 打开弹窗并把焦点交给弹窗宿主，否则 Esc 无法路由到 Dialog 上下文。
-    fn open_tools_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dialog = Some(DialogKind::Tools);
-        window.focus(&self.dialog_focus, cx);
-        cx.notify();
-    }
 
-    fn close_tools_listener(
-        cx: &Context<Self>,
-    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-        cx.listener(|this, _, _, cx| {
-            this.dialog = None;
-            this.tools_drag.set(None);
-            cx.notify();
-        })
-    }
-
-    fn render_tools_dialog(&self, cx: &mut Context<Self>, t: &theme::AppTokens) -> AnyElement {
-        let weak = cx.entity().downgrade();
-        let on_open_change =
-            move |open: bool, _reason: DialogChangeReason, _window: &mut Window, cx: &mut App| {
-                if !open {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.dialog = None;
-                        this.tools_drag.set(None);
-                        cx.notify();
-                    });
-                }
-            };
-        let refresh = cx.listener(|this, _, _window, cx| {
-            this.refresh_tools(true, cx);
-        });
-
-        let close = Self::close_tools_listener(cx);
-        let footer = gpui::div()
-            .flex()
-            .gap(px(8.))
-            .child(probe(
-                "tools-refresh",
-                button::secondary_icon(
-                    "tools-refresh-button",
-                    Icon::Refresh,
-                    text::text(CommonText::Refresh),
-                    t,
-                    refresh,
-                ),
-            ))
-            .child(probe(
-                "tools-close",
-                button::secondary(
-                    "tools-close-button",
-                    text::text(CommonText::Close),
-                    t,
-                    Self::close_tools_listener(cx),
-                ),
-            ));
-
-        let body = self.tools_body(cx, t);
-        dialog::modal(
-            cx,
-            text::text(ShellText::ToolsTitle),
-            body,
-            Some(footer),
-            t,
-            self.dialog_focus.clone(),
-            close,
-            on_open_change,
-        )
-        .into_any_element()
-    }
-
-    fn tools_body(&self, cx: &mut Context<Self>, t: &theme::AppTokens) -> AnyElement {
-        let content = match &self.tools {
-            // 原型：#toolRows 宽 max-content、最小撑满弹窗；列宽随该列最宽的内容增长。
-            LoadState::Ready(report) => tool_columns(report, t),
-            LoadState::Loading | LoadState::Idle => hint(text::text(ShellText::ToolsLoading), t),
-            LoadState::Failed(message) => hint(message, t),
-        };
-
-        // 溢出判定：`max_offset` 是非负的「可滚动距离」（gpui-fast 语义），> 0 即内容宽于视口。
-        // 读取会注册响应式依赖，布局完成后自动触发二次渲染补出条带。
-        let overflow =
-            matches!(self.tools, LoadState::Ready(_)) && self.tools_scroll.max_offset().x > px(0.);
-
-        let scroll = gpui::div()
-            .id("tools-scroll")
-            .flex()
-            .items_start()
-            .overflow_x_scroll()
-            .track_scroll(&self.tools_scroll)
-            .child(content);
-
-        let strip = overflow.then(|| {
-            let weak = cx.entity().downgrade();
-            let notify: Rc<dyn Fn(&mut App)> = Rc::new(move |cx: &mut App| {
-                let _ = weak.update(cx, |_, cx| cx.notify());
-            });
-            scrollbar::scrollbar(
-                scrollbar::ScrollbarIds {
-                    bar: "tools-scrollbar",
-                    track: "tools-track",
-                    thumb: "tools-thumb",
-                    start: "tools-scroll-left",
-                    end: "tools-scroll-right",
-                },
-                scrollbar::Axis::Horizontal,
-                &self.tools_scroll,
-                self.tools_drag.clone(),
-                notify,
-                t,
-            )
-        });
-
-        gpui::div()
-            .relative()
-            .flex()
-            .flex_col()
-            .when(overflow, |d| d.pb(scrollbar::STRIP + SCROLL_GAP))
-            .child(scroll)
-            .children(strip)
-            .into_any_element()
-    }
-
-}
-
-/// 原型 `.tool-scroll` 的 padding-bottom：末行与条带之间的间隙。
-const SCROLL_GAP: Pixels = px(4.);
-
-/// 三列各自纵向排列：列宽随该列最宽的内容（标签 / 版本 / 路径），
-/// 行底边由各列同一行的单元格拼成，整行仍随滚动容器横向展开。
-fn tool_columns(report: &ToolReport, t: &theme::AppTokens) -> gpui::Div {
-    let last = report.items.len().saturating_sub(1);
-    let mut tags = gpui::div().flex().flex_col().flex_none();
-    let mut versions = gpui::div().flex().flex_col().flex_none();
-    let mut paths = gpui::div().flex().flex_col().flex_none();
-    for (index, item) in report.items.iter().enumerate() {
-        let bottom = index != last;
-        tags = tags.child(tag_cell(item, bottom, t));
-        versions = versions.child(version_cell(item, bottom, t));
-        paths = paths.child(path_cell(item, bottom, t));
-    }
-    gpui::div()
-        .flex()
-        .items_start()
-        .flex_none()
-        .min_w(relative(1.))
-        .child(tags)
-        .child(versions)
-        .child(paths)
-}
-
-/// 单元格：行高 28（含 1px 分隔线），最后一行不画线。
-fn tool_cell(bottom: bool, t: &theme::AppTokens) -> gpui::Div {
-    let cell = gpui::div()
-        .h(px(28.))
-        .flex()
-        .items_center()
-        .border_color(t.border_row);
-    if bottom { cell.border_b_1() } else { cell }
-}
-
-fn tag_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div {
-    let (chip_bg, chip_fg, mark) = if item.ok {
-        (
-            t.success_bg,
-            t.success,
-            text::text(ShellText::Installed),
-        )
-    } else {
-        (
-            t.error_bg,
-            t.error,
-            text::text(ShellText::NotInstalled),
-        )
-    };
-
-    tool_cell(bottom, t).pl(px(10.)).pr(px(10.)).child(
-        gpui::div()
-            .h(px(18.))
-            .px(px(6.))
-            .flex()
-            .items_center()
-            .rounded(px(3.))
-            .bg(chip_bg)
-            .text_size(px(10.))
-            .font_family(t.sans.clone())
-            .text_color(chip_fg)
-            .child(format!("{}{}", item.name, mark)),
-    )
-}
-
-fn version_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div {
-    tool_cell(bottom, t).pr(px(10.)).child(
-        gpui::div()
-            .whitespace_nowrap()
-            .text_size(px(11.))
-            .font_family(t.mono.clone())
-            .text_color(t.text_weak)
-            .child(match &item.version {
-                Some(version) => format!("v{version}"),
-                None => "—".to_string(),
-            }),
-    )
-}
-
-fn path_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div {
-    tool_cell(bottom, t).pr(px(10.)).child(
-        gpui::div()
-            .whitespace_nowrap()
-            .text_size(px(11.))
-            .font_family(t.mono.clone())
-            .text_color(t.text_faint)
-            .child(if item.ok {
-                item.path.clone()
-            } else {
-                "-".to_string()
-            }),
-    )
-}
-
-fn hint(text: &str, t: &theme::AppTokens) -> gpui::Div {
-    gpui::div()
-        .py(px(10.))
-        .text_size(px(11.))
-        .font_family(t.sans.clone())
-        .text_color(t.text_faint)
-        .child(text.to_string())
-}
-
-/// `Button` 不满足 `test_support` 的 Element 约束，用同尺寸容器包一层供 ui-test 定位。
-fn probe(id: &'static str, element: impl IntoElement) -> impl IntoElement {
-    gpui::div().id(id).child(element).test_support()
 }
 
 impl gpui::Render for AppShell {
@@ -652,17 +340,7 @@ impl gpui::Render for AppShell {
             &t,
         );
 
-        let badges: Vec<status_bar::ToolBadge> = match &self.tools {
-            LoadState::Ready(report) => report
-                .items
-                .iter()
-                .map(|item| status_bar::ToolBadge {
-                    label: item.label().into(),
-                    ok: item.ok,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        let badges = self.tools.ready().map(ToolReport::badges).unwrap_or_default();
 
         let device = self
             .device_page
@@ -670,10 +348,10 @@ impl gpui::Render for AppShell {
             .selected_serial()
             .map(str::to_string);
 
-        let tools_dialog = self
-            .dialog
-            .is_some()
-            .then(|| self.render_tools_dialog(cx, &t));
+        let refresh = cx.listener(|shell, _, _, cx| shell.refresh_tools(true, cx));
+        let tools_dialog = self.tools_dialog.render(
+            &self.tools, &t, cx, |shell| &mut shell.tools_dialog, refresh,
+        );
 
         gpui::div()
             .flex()
@@ -699,10 +377,10 @@ impl gpui::Render for AppShell {
             .child(status_bar::status_bar(
                 &t,
                 &badges,
-                self.rot_index,
-                self.rot_phase,
+                self.rotation.index,
+                self.rotation.phase,
                 device.as_deref(),
-                cx.listener(|this, _, window, cx| this.open_tools_dialog(window, cx)),
+                cx.listener(|this, _, window, cx| this.tools_dialog.open(window, cx)),
             ))
             .children(tools_dialog)
     }

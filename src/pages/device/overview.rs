@@ -1,10 +1,12 @@
+use std::sync::Arc;
+
 use gpui_kit::AppContext;
 use gpui_kit::gpui::{
     self, AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement, IntoElement,
     ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, px,
 };
 
-use crate::platform::{self, DeviceProp, SignatureInfo};
+use crate::device::{DeviceBackend, DeviceProp, SignatureInfo};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
@@ -12,6 +14,7 @@ use crate::ui::{button, metrics, panel, table, theme, toast};
 
 /// 概览 Tab：设备信息（getprop 节选）+ 系统签名。
 pub struct OverviewTab {
+    backend: Arc<dyn DeviceBackend>,
     serial: Option<String>,
     props: LoadState<Vec<DeviceProp>>,
     signature: LoadState<SignatureInfo>,
@@ -21,8 +24,9 @@ pub struct OverviewTab {
 }
 
 impl OverviewTab {
-    pub fn new() -> Self {
+    pub fn new(backend: Arc<dyn DeviceBackend>) -> Self {
         Self {
+            backend,
             serial: None,
             props: LoadState::Idle,
             signature: LoadState::Idle,
@@ -52,11 +56,10 @@ impl OverviewTab {
         self.props = LoadState::Loading;
         cx.notify();
 
+        let backend = self.backend.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    platform::list_device_props(&serial).map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.overview_props(&serial).await })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
@@ -81,11 +84,10 @@ impl OverviewTab {
         self.signature = LoadState::Loading;
         cx.notify();
 
+        let backend = self.backend.clone();
         self.signature_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    platform::fetch_framework_signature(&serial).map_err(|e| e.to_string())
-                })
+                .background_spawn(async move { backend.framework_signature(&serial) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.signature = match result {

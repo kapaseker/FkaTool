@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FkaTool · GPUI 预览</title>
+<style>
+  html, body { width: 100%; height: 100%; margin: 0; background: #202630; color: #e8eaed; font: 14px system-ui, sans-serif; overflow: hidden; }
+  body > canvas[tabindex="-1"] { position: absolute; inset: 46px 18px 62px; width: calc(100% - 36px) !important; height: calc(100% - 108px) !important; border: 1px solid #343c47; border-radius: 7px; }
+  body.maximized > canvas[tabindex="-1"] { inset: 40px 0 48px; width: 100% !important; height: calc(100% - 88px) !important; border-radius: 0; }
+  body.hidden > canvas[tabindex="-1"] { visibility: hidden; }
+  button { font: inherit; color: inherit; background: #171b22; border: 1px solid #3a424f; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button:hover, button[aria-pressed="true"] { border-color: #f2a93b; }
+  header { position: absolute; top: 7px; left: 18px; right: 18px; display: flex; align-items: center; gap: 6px; }
+  header span { margin-right: auto; }
+  nav, #states { position: absolute; left: 50%; transform: translateX(-50%); z-index: 3; white-space: nowrap; padding: 5px; background: #11151b; border-radius: 8px; }
+  nav { bottom: 8px; }
+  #states { bottom: 53px; max-height: calc(100vh - 82px); overflow: auto; }
+  #states > div { display: flex; align-items: center; gap: 5px; padding: 3px; }
+  #states label { min-width: 72px; }
+  #status { position: absolute; z-index: 2; top: 15%; left: 8%; }
+</style>
+<header><span id="window-title">FkaTool · GPUI 预览 <small id="build-status" role="status"></small></span><button id="minimize">最小化</button><button id="maximize" aria-pressed="false">最大化</button><button id="close">关闭</button></header>
+<p id="status" role="status">正在启动 GPUI…</p>
+<div id="states" hidden>
+  <div aria-label="设备列表">
+    <label>设备列表</label>
+    <button id="device-normal" data-scope="device" data-state="normal" aria-pressed="true" disabled>正常</button>
+    <button id="device-loading" data-scope="device" data-state="loading" aria-pressed="false" disabled>加载中</button>
+    <button id="device-empty" data-scope="device" data-state="empty" aria-pressed="false" disabled>空</button>
+    <button id="device-error" data-scope="device" data-state="error" aria-pressed="false" disabled>错误</button>
+  </div>
+  <div aria-label="属性">
+    <label>属性</label>
+    <button id="props-normal" data-scope="props" data-state="normal" aria-pressed="true" disabled>正常</button>
+    <button id="props-loading" data-scope="props" data-state="loading" aria-pressed="false" disabled>加载中</button>
+    <button id="props-empty" data-scope="props" data-state="empty" aria-pressed="false" disabled>空</button>
+    <button id="props-nomatch" data-scope="props" data-state="nomatch" aria-pressed="false" disabled>无匹配</button>
+    <button id="props-error" data-scope="props" data-state="error" aria-pressed="false" disabled>错误</button>
+  </div>
+  <div aria-label="磁盘">
+    <label>磁盘</label>
+    <button id="disk-normal" data-scope="disk" data-state="normal" aria-pressed="true" disabled>正常</button>
+    <button id="disk-loading" data-scope="disk" data-state="loading" aria-pressed="false" disabled>加载中</button>
+    <button id="disk-empty" data-scope="disk" data-state="empty" aria-pressed="false" disabled>空</button>
+    <button id="disk-error" data-scope="disk" data-state="error" aria-pressed="false" disabled>错误</button>
+  </div>
+  <div aria-label="性能">
+    <label>性能</label>
+    <button id="runtime-normal" data-scope="runtime" data-state="normal" aria-pressed="true" disabled>正常</button>
+    <button id="runtime-loading" data-scope="runtime" data-state="loading" aria-pressed="false" disabled>加载中</button>
+    <button id="runtime-error" data-scope="runtime" data-state="error" aria-pressed="false" disabled>错误</button>
+  </div>
+  <div aria-label="启动器">
+    <label>启动器</label>
+    <button id="startup-filled" data-startup="filled" aria-pressed="true" disabled>正常</button>
+    <button id="startup-empty" data-startup="empty" aria-pressed="false" disabled>空</button>
+  </div>
+  <div aria-label="APK 签名">
+    <label>APK 签名</label>
+    <button id="apk-normal" data-apk="normal" aria-pressed="true" disabled>正常</button>
+    <button id="apk-loading" data-apk="loading" aria-pressed="false" disabled>加载中</button>
+    <button id="apk-error" data-apk="error" aria-pressed="false" disabled>错误</button>
+  </div>
+  <div aria-label="仓库列表">
+    <label>仓库列表</label>
+    <button id="filled" data-list="filled" aria-pressed="true" disabled>有仓库</button>
+    <button id="empty" data-list="empty" aria-pressed="false" disabled>空仓库</button>
+  </div>
+  <div aria-label="仓库详情">
+    <label>仓库详情</label>
+    <button id="manifest-normal" data-manifest="normal" aria-pressed="true" disabled>正常</button>
+    <button id="manifest-loading" data-manifest="loading" aria-pressed="false" disabled>解析中</button>
+    <button id="manifest-scan" data-manifest="scan" aria-pressed="false" disabled>扫描中</button>
+    <button id="manifest-missing" data-manifest="missing" aria-pressed="false" disabled>无 Manifest</button>
+    <button id="manifest-error" data-manifest="error" aria-pressed="false" disabled>解析失败</button>
+  </div>
+  <div aria-label="Git 状态">
+    <label>Git 状态</label>
+    <button id="git-loading" data-git="loading" aria-pressed="false" disabled>加载中</button>
+    <button id="git-clean" data-git="clean" aria-pressed="true" disabled>clean</button>
+    <button id="git-dirty" data-git="dirty" aria-pressed="false" disabled>dirty</button>
+  </div>
+  <div aria-label="WiFi 弹窗">
+    <label>WiFi 弹窗</label>
+    <button id="wifi-normal" data-scope="wifi" data-state="normal" aria-pressed="true" disabled>正常</button>
+    <button id="wifi-connecting" data-scope="wifi" data-state="connecting" aria-pressed="false" disabled>正在连接</button>
+    <button id="wifi-error" data-scope="wifi" data-state="error" aria-pressed="false" disabled>错误</button>
+  </div>
+</div>
+<nav aria-label="预览 Dock">
+  <button id="restore">FkaTool</button>
+  <button id="toggle-states" aria-expanded="false" aria-controls="states">数据状态演示</button>
+</nav>
+<script type="module">
+  const body = document.body;
+  const states = document.querySelector("#states");
+  const status = document.querySelector("#status");
+  const buildStatus = document.querySelector("#build-status");
+  const toggle = document.querySelector("#toggle-states");
+  const buttons = [...states.querySelectorAll("button")];
+  let preview;
+
+  const hide = () => body.classList.add("hidden");
+  document.querySelector("#minimize").onclick = hide;
+  document.querySelector("#close").onclick = hide;
+  const maximize = document.querySelector("#maximize");
+  const toggleMaximized = () => {
+    const active = body.classList.toggle("maximized");
+    maximize.textContent = active ? "还原" : "最大化";
+    maximize.setAttribute("aria-pressed", String(active));
+  };
+  maximize.onclick = toggleMaximized;
+  document.querySelector("#window-title").ondblclick = toggleMaximized;
+  document.querySelector("#restore").onclick = () => {
+    body.classList.remove("hidden");
+    body.querySelector("canvas[tabindex='-1']")?.focus();
+  };
+  toggle.onclick = () => {
+    states.hidden = !states.hidden;
+    toggle.setAttribute("aria-expanded", String(!states.hidden));
+  };
+  for (const button of buttons) {
+    button.onclick = () => {
+      const { list, manifest, git, startup, apk, scope, state } = button.dataset;
+      if (list) preview.set_populated(list === "filled");
+      if (manifest) preview.set_manifest(manifest);
+      if (git) preview.set_git(git);
+      if (startup) preview.set_startup_populated(startup === "filled");
+      if (apk) preview.set_apk(apk);
+      if (scope) preview.set_device_scenario(scope, state);
+      for (const option of button.parentElement.querySelectorAll("button")) {
+        option.setAttribute("aria-pressed", String(option === button));
+      }
+      toggle.click();
+    };
+  }
+
+  async function font(name) {
+    const response = await fetch(name);
+    if (!response.ok) throw Error("无法加载字体 " + name);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  try {
+    const build = () => fetch("/__preview").then(response => response.json());
+    const first = await build();
+    const { revision } = first;
+    const reportBuild = ({ buildStatus: state }) => {
+      buildStatus.textContent = state === "building" ? "正在重建…" :
+        state === "failed" ? "重建失败，见终端" : "";
+      if (!revision) {
+        status.textContent = state === "failed" ? "首次构建失败，请查看终端。" : "正在构建 GPUI 预览…";
+      }
+    };
+    reportBuild(first);
+    body.dataset.previewRevision = revision ?? "";
+    setInterval(async () => {
+      try {
+        const current = await build();
+        if (current.revision !== revision) location.reload();
+        else reportBuild(current);
+      } catch { /* The preview server may be restarting. */ }
+    }, 1000);
+    if (revision) {
+      preview = await import(`/pkg/${revision}/fkatool_preview.js`);
+      await preview.default();
+      preview.start(...await Promise.all(["plex.ttf", "chinese.ttc", "mono.ttf"].map(font)));
+      const deadline = Date.now() + 20000;
+      while (!preview.ready() && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      if (!preview.ready()) throw Error("GPUI 窗口未在 20 秒内启动");
+      status.hidden = true;
+      for (const button of buttons) button.disabled = false;
+    }
+  } catch (error) {
+    status.textContent = String(error);
+    console.error(error);
+  }
+</script>
+</html>
