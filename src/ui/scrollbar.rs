@@ -1,5 +1,6 @@
 //! 公共自绘滚动条：`[箭头][轨道+滑块][箭头]`，横竖两向同一实现。
-//! 1:1 对齐原型 `.hscroll` CSS 自绘规格：条带 10px、端头箭头 10px 见方、
+//! 横竖条带默认可见厚度 6px，悬停/拖拽时在 150ms 内扩展至 10px。
+//! 固定预留 10px，端头箭头点击区域 10px 见方，
 //! 轨道色 `t.hover`、滑块 4px 圆角且两端各留 1px、最短 24px、箭头步进 40px。
 //!
 //! 与 `track_scroll` 的 `ScrollHandle` 联动：滑块位置由 `offset / max_offset` 驱动，
@@ -8,20 +9,25 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
-use gpui_kit::gpui::{
-    self, AnyElement, App, ClickEvent, CursorStyle, DispatchPhase, Hsla, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    ScrollHandle, StatefulInteractiveElement, Styled, Window, point, px, rgb,
-};
-use gpui_kit::gpui::prelude::FluentBuilder;
+use gpui_kit::base::motion::{Easing, Transition, transition};
+
 use gpui_kit::TestSupportExt;
+use gpui_kit::gpui::prelude::FluentBuilder;
+use gpui_kit::gpui::{
+    self, AnyElement, App, ClickEvent, CursorStyle, DispatchPhase, Entity, Hsla,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, RenderOnce, ScrollHandle, StatefulInteractiveElement, Styled, Window,
+    point, px, rgb,
+};
 
 use crate::resource::icons::Icon;
 use crate::ui::theme::AppTokens;
 
-/// 条带厚度：横向即高、竖向即宽。
+/// 预留最大厚度，避免悬停时内容重新排版。
 pub const STRIP: Pixels = px(10.);
+const IDLE_THICKNESS: f32 = 6.;
 const ARROW: Pixels = px(10.);
 const INSET: Pixels = px(1.);
 const STEP: Pixels = px(40.);
@@ -62,6 +68,71 @@ pub fn scrollbar(
     notify: Rc<dyn Fn(&mut App)>,
     t: &AppTokens,
 ) -> AnyElement {
+    Scrollbar {
+        ids,
+        axis,
+        scroll: scroll.clone(),
+        drag,
+        notify,
+        tokens: t.clone(),
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct Scrollbar {
+    ids: ScrollbarIds,
+    axis: Axis,
+    scroll: ScrollHandle,
+    drag: DragState,
+    notify: Rc<dyn Fn(&mut App)>,
+    tokens: AppTokens,
+}
+
+impl RenderOnce for Scrollbar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let hovered = window.use_keyed_state(
+            (gpui::ElementId::from(self.ids.bar), "hovered"),
+            cx,
+            |_, _| false,
+        );
+        let expanded = *hovered.read(cx) || self.drag.get().is_some();
+        let thickness = transition(
+            (self.ids.bar, "thickness"),
+            if expanded {
+                f32::from(STRIP)
+            } else {
+                IDLE_THICKNESS
+            },
+            Transition::new(Duration::from_millis(150)).easing(Easing::Ease),
+            window,
+            cx,
+        );
+        render_scrollbar(
+            self.ids,
+            self.axis,
+            &self.scroll,
+            self.drag,
+            self.notify,
+            &self.tokens,
+            thickness,
+            hovered,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_scrollbar(
+    ids: ScrollbarIds,
+    axis: Axis,
+    scroll: &ScrollHandle,
+    drag: DragState,
+    notify: Rc<dyn Fn(&mut App)>,
+    t: &AppTokens,
+    thickness: f32,
+    hovered: Entity<bool>,
+) -> AnyElement {
+    let inset = px((f32::from(STRIP) - thickness) / 2.);
     // 转成拥有值：事件闭包要求 `'static`，不能捕获借用。
     let scroll = scroll.clone();
     let (_track_start, _track_len, thumb_len, thumb_pos) = geom(&scroll, axis);
@@ -148,16 +219,34 @@ pub fn scrollbar(
         .relative()
         .when(axis == Axis::Horizontal, |d| d.h(STRIP))
         .when(axis == Axis::Vertical, |d| d.w(STRIP))
-        .bg(t.hover)
+        .child(
+            gpui::div()
+                .id((gpui::ElementId::from(ids.track), "visual"))
+                .absolute()
+                .when(axis == Axis::Horizontal, |d| {
+                    d.left_0().right_0().top(inset).h(px(thickness))
+                })
+                .when(axis == Axis::Vertical, |d| {
+                    d.top_0().bottom_0().left(inset).w(px(thickness))
+                })
+                .bg(t.hover)
+                .test_support(),
+        )
         .child(
             gpui::div()
                 .id(ids.thumb)
                 .absolute()
                 .when(axis == Axis::Horizontal, |d| {
-                    d.top(INSET).bottom(INSET).left(px(thumb_pos)).w(px(thumb_len))
+                    d.top(inset + INSET)
+                        .bottom(inset + INSET)
+                        .left(px(thumb_pos))
+                        .w(px(thumb_len))
                 })
                 .when(axis == Axis::Vertical, |d| {
-                    d.left(INSET).right(INSET).top(px(thumb_pos)).h(px(thumb_len))
+                    d.left(inset + INSET)
+                        .right(inset + INSET)
+                        .top(px(thumb_pos))
+                        .h(px(thumb_len))
                 })
                 .rounded(px(4.))
                 .bg(Hsla::from(rgb(0x39434d)))
@@ -184,9 +273,19 @@ pub fn scrollbar(
         Axis::Vertical => gpui::div().flex_none().w(STRIP).ml(GAP).flex().flex_col(),
     };
     bar.id(ids.bar)
-        .child(scroll_arrow(ids.start, icon_start, at_start, on_start, t))
+        .on_hover(move |entered, _, cx| {
+            hovered.update(cx, |value, cx| {
+                *value = *entered;
+                cx.notify();
+            });
+        })
+        .child(scroll_arrow(
+            ids.start, icon_start, at_start, on_start, t, thickness,
+        ))
         .child(track)
-        .child(scroll_arrow(ids.end, icon_end, at_end, on_end, t))
+        .child(scroll_arrow(
+            ids.end, icon_end, at_end, on_end, t, thickness,
+        ))
         .child(drag_listeners)
         .test_support()
         .into_any_element()
@@ -273,6 +372,7 @@ fn scroll_arrow(
     disabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     t: &AppTokens,
+    thickness: f32,
 ) -> AnyElement {
     let color = if disabled { t.text_dim } else { t.text_faint };
     let base = gpui::div()
@@ -284,8 +384,8 @@ fn scroll_arrow(
         .items_center()
         .justify_center()
         .bg(t.panel)
-        // 图标盒 10px = 箭头格宽，三角墨迹约占盒内 5×5.6px，对齐原型实测墨迹。
-        .child(crate::ui::button::svg_icon(icon, 10., color));
+        // 图标与条带同步缩放，点击区域固定为 10×10px。
+        .child(crate::ui::button::svg_icon(icon, thickness, color));
     if disabled {
         base.test_support().into_any_element()
     } else {
@@ -300,6 +400,101 @@ fn scroll_arrow(
 #[cfg(test)]
 mod tests {
     use super::thumb_geom;
+
+    use super::*;
+    use gpui_kit::AppContext;
+    use gpui_kit::gpui::{Context, Render, WindowOptions};
+    use gpui_kit::test::TestWindowExt;
+
+    struct Harness(Axis);
+    impl Render for Harness {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = crate::ui::theme::app(cx);
+            gpui::div()
+                .size_full()
+                .child(
+                    gpui::div()
+                        .relative()
+                        .flex()
+                        .w(px(200.))
+                        .h(px(200.))
+                        .child(scrollbar(
+                            ScrollbarIds {
+                                bar: "test-bar",
+                                track: "test-track",
+                                thumb: "test-thumb",
+                                start: "test-start",
+                                end: "test-end",
+                            },
+                            self.0,
+                            &ScrollHandle::default(),
+                            DragState::default(),
+                            Rc::new(|_| {}),
+                            &t,
+                        )),
+                )
+                .child(gpui::div().id("outside").size(px(40.)).test_support())
+        }
+    }
+
+    fn thickness(window: &Window, axis: Axis) -> f32 {
+        let bounds = window
+            .find((gpui::ElementId::from("test-track"), "visual"))
+            .bounds();
+        match axis {
+            Axis::Horizontal => f32::from(bounds.size.height),
+            Axis::Vertical => f32::from(bounds.size.width),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn scrollbar_thickness_animates_on_hover(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            let (window, _) = cx.update(|cx| {
+                gpui_kit::open_window(
+                    WindowOptions {
+                        show: false,
+                        ..Default::default()
+                    },
+                    cx,
+                    |_, cx| cx.new(|_| Harness(axis)),
+                )
+                .unwrap()
+            });
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(thickness(window, axis), 6.);
+                window.hover("test-bar", cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            cx.executor().advance_clock(Duration::from_millis(75));
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let value = thickness(window, axis);
+                assert!(value > 6. && value < 10., "{value}");
+            })
+            .unwrap();
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(thickness(window, axis), 10.);
+                window.hover("outside", cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert_eq!(thickness(window, axis), 6.);
+            })
+            .unwrap();
+        }
+    }
 
     #[test]
     fn thumb_geom_tracks_scroll_position() {

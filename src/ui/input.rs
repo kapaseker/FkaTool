@@ -53,6 +53,7 @@ pub fn field(
         .border_1()
         .border_color(t.input_border)
         .bg(t.input_bg)
+        .text_color(t.text)
         .children(icon.map(|icon| svg_icon(icon, 13., t.text_faint)))
         .child(gpui::div().flex_1().min_w(px(0.)).child(Input::new(input)))
         .test_support()

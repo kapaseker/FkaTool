@@ -2,27 +2,64 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::AppContext;
-use gpui_kit::base::input::{InputEvent, InputState};
-use gpui_kit::base::{DialogChangeReason, v_virtual_list};
+use gpui_kit::base::input::{Input, InputEvent, InputState};
+use gpui_kit::base::{DialogChangeReason, VirtualListScrollHandle, v_virtual_list};
+use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
-    self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, IntoElement,
-    ParentElement, Pixels, Render, SharedString, Size, Styled, Task, Window, px, size,
+    self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString, Size,
+    StatefulInteractiveElement, Styled, Task, Window, px, size,
 };
+use gpui_kit::{AppContext, TestSupportExt};
 
 use crate::device::{DeviceBackend, ProcessInfo, RuntimeInfo};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
 use crate::ui::theme::{self, AppTokens};
-use crate::ui::{button, dialog, input, list_row, metrics, panel, progress, select, table, toast};
+use crate::ui::{
+    button, dialog, input, list_row, metrics, panel, progress, scrollbar, select, table, toast,
+};
 
-const INTERVALS: [u64; 3] = [1, 2, 5];
-
+const INTERVALS: [u64; 5] = [1, 5, 10, 20, 50];
+fn interval_value(value: u64) -> String {
+    if value % 10 == 0 {
+        (value / 10).to_string()
+    } else {
+        format!("{}.{}", value / 10, value % 10)
+    }
+}
+fn parse_interval(value: &str) -> Option<u64> {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if whole.is_empty()
+        || !whole.bytes().all(|c| c.is_ascii_digit())
+        || fraction.len() > 1
+        || !fraction.bytes().all(|c| c.is_ascii_digit())
+        || (value.contains('.') && fraction.is_empty())
+    {
+        return None;
+    }
+    let value =
+        whole
+            .parse::<u64>()
+            .ok()?
+            .checked_mul(10)?
+            .checked_add(if fraction.is_empty() {
+                0
+            } else {
+                fraction.parse().ok()?
+            })?;
+    (1..=600).contains(&value).then_some(value)
+}
 fn interval_labels() -> Vec<SharedString> {
     INTERVALS
         .iter()
-        .map(|secs| SharedString::from(text::format(DeviceText::SecondsFmt, &[("secs", &secs.to_string())])))
+        .map(|value| {
+            SharedString::from(text::format(
+                DeviceText::SecondsFmt,
+                &[("secs", &interval_value(*value))],
+            ))
+        })
         .collect()
 }
 
@@ -98,12 +135,18 @@ pub struct PerfTab {
     info: LoadState<RuntimeInfo>,
     interval: u64,
     interval_open: bool,
+    interval_input: Entity<InputState>,
+    interval_error: bool,
+    sync_interval_input: bool,
     sort: (SortKey, bool),
     search: Entity<InputState>,
     query: String,
     processes: Vec<ProcessInfo>,
     filtered: Vec<usize>,
     row_sizes: Rc<Vec<Size<Pixels>>>,
+    scroll: VirtualListScrollHandle,
+    scroll_drag: scrollbar::DragState,
+    scroll_overflow: bool,
     packages_loading: bool,
     kill_target: Option<ProcessInfo>,
     dialog_focus: FocusHandle,
@@ -114,7 +157,11 @@ pub struct PerfTab {
 }
 
 impl PerfTab {
-    pub fn new(backend: Arc<dyn DeviceBackend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        backend: Arc<dyn DeviceBackend>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let search =
             cx.new(|cx| input::state(window, cx, text::text(DeviceText::ProcSearchPlaceholder)));
         input::style(&search, cx);
@@ -127,18 +174,47 @@ impl PerfTab {
         })
         .detach();
 
+        let interval_input = cx.new(|cx| {
+            input::state(window, cx, "")
+                .validate(|value, _| value.bytes().all(|c| c.is_ascii_digit() || c == b'.'))
+        });
+        input::style(&interval_input, cx);
+        cx.subscribe_in(
+            &interval_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    this.interval_error =
+                        parse_interval(&this.interval_input.read(cx).value()).is_none();
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    this.commit_interval(true, window, cx);
+                    window.blur(cx);
+                }
+                InputEvent::Blur => this.commit_interval(true, window, cx),
+                _ => {}
+            },
+        )
+        .detach();
         Self {
             serial: None,
             backend,
             info: LoadState::Idle,
-            interval: INTERVALS[0],
+            interval: 10,
             interval_open: false,
+            interval_input,
+            interval_error: false,
+            sync_interval_input: true,
             sort: (SortKey::Pid, true),
             search,
             query: String::new(),
             processes: Vec::new(),
             filtered: Vec::new(),
             row_sizes: Rc::new(Vec::new()),
+            scroll: VirtualListScrollHandle::new(),
+            scroll_drag: scrollbar::DragState::default(),
+            scroll_overflow: false,
             packages_loading: false,
             kill_target: None,
             dialog_focus: cx.focus_handle(),
@@ -156,12 +232,14 @@ impl PerfTab {
         self.kill_target = None;
         self.interval_open = false;
         self.load_prefs();
-        self.start_polling(cx);
+        self.sync_interval_input = true;
+        self.start_polling(false, cx);
         self.load_packages(cx);
         cx.notify();
     }
 
     pub fn on_deactivate(&mut self) {
+        self.serial = None;
         self.session += 1;
         self.poll_task = None;
         self.manual_task = None;
@@ -197,8 +275,7 @@ impl PerfTab {
 
     fn load_prefs(&mut self) {
         if let Some(value) = self.backend.setting("runtime_refresh_interval")
-            && let Ok(secs) = value.parse::<u64>()
-            && INTERVALS.contains(&secs)
+            && let Some(secs) = parse_interval(&value)
         {
             self.interval = secs;
         }
@@ -214,13 +291,19 @@ impl PerfTab {
     }
 
     /// `top` 轮询：每轮后台抓取 → 更新 → 等待刷新间隔；会话失效即退出。
-    fn start_polling(&mut self, cx: &mut Context<Self>) {
+    fn start_polling(&mut self, delay_first: bool, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
         };
         let session = self.session;
         let backend = self.backend.clone();
+        let initial_interval = self.interval;
         self.poll_task = Some(cx.spawn(async move |this, cx| {
+            if delay_first {
+                cx.background_executor()
+                    .timer(Duration::from_millis(initial_interval * 100))
+                    .await;
+            }
             loop {
                 let target = serial.clone();
                 let backend = backend.clone();
@@ -244,12 +327,42 @@ impl PerfTab {
                 if !alive {
                     break;
                 }
-                let interval = this.update(cx, |this, _| this.interval).unwrap_or(1);
+                let interval = this.update(cx, |this, _| this.interval).unwrap_or(10);
                 cx.background_executor()
-                    .timer(Duration::from_secs(interval))
+                    .timer(Duration::from_millis(interval * 100))
                     .await;
             }
         }));
+    }
+
+    fn set_interval(&mut self, value: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let changed = self.interval != value;
+        self.interval = value;
+        self.interval_error = false;
+        self.interval_input.update(cx, |input, cx| {
+            input.set_value(interval_value(value), window, cx)
+        });
+        self.backend
+            .save_setting("runtime_refresh_interval", &interval_value(value));
+        if changed && self.serial.is_some() {
+            self.start_polling(true, cx);
+        }
+        cx.notify();
+    }
+    fn commit_interval(&mut self, blur: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let value = self.interval_input.read(cx).value();
+        if let Some(value) = parse_interval(&value) {
+            self.set_interval(value, window, cx);
+        } else if blur {
+            self.interval_error = false;
+            self.interval_input.update(cx, |input, cx| {
+                input.set_value(interval_value(self.interval), window, cx)
+            });
+            cx.notify();
+        } else {
+            self.interval_error = true;
+            cx.notify();
+        }
     }
 
     /// 包列表仅用于加载提示条（R8），结束进程对所有行开放（R7）。
@@ -505,13 +618,10 @@ impl PerfTab {
         ));
 
         let weak = cx.entity().downgrade();
-        let pick: select::Picker = Rc::new(move |index, _window, cx| {
+        let pick: select::Picker = Rc::new(move |index, window, cx| {
             let _ = weak.update(cx, |this, cx| {
-                this.interval = INTERVALS[index];
                 this.interval_open = false;
-                this.backend
-                    .save_setting("runtime_refresh_interval", &this.interval.to_string());
-                cx.notify();
+                this.set_interval(INTERVALS[index], window, cx);
             });
         });
         let toggle = cx.listener(|this, _: &ClickEvent, _window, cx| {
@@ -520,10 +630,55 @@ impl PerfTab {
         });
         let selected = INTERVALS
             .iter()
-            .position(|secs| *secs == self.interval)
-            .unwrap_or(0);
-
-        let options = interval_labels();
+            .position(|value| *value == self.interval)
+            .unwrap_or(usize::MAX);
+        let trigger = gpui::div()
+            .flex()
+            .items_center()
+            .h(px(26.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(if self.interval_error {
+                t.error
+            } else {
+                t.input_border
+            })
+            .bg(t.input_bg)
+            .child(
+                gpui::div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .pl(px(8.))
+                    .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                        if this
+                            .interval_input
+                            .read(cx)
+                            .focus_handle(cx)
+                            .is_focused(window)
+                        {
+                            this.commit_interval(true, window, cx);
+                            window.blur(cx);
+                        }
+                    }))
+                    .text_color(t.text)
+                    .child(Input::new(&self.interval_input)),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(11.))
+                    .text_color(t.text_faint)
+                    .child("s"),
+            )
+            .child(
+                gpui::div()
+                    .id("interval-arrow")
+                    .px(px(8.))
+                    .cursor_pointer()
+                    .on_click(toggle)
+                    .text_color(t.text_faint)
+                    .child("▾")
+                    .test_support(),
+            );
         let right = gpui::div()
             .flex()
             .items_center()
@@ -535,17 +690,24 @@ impl PerfTab {
                     .text_color(t.text_weak)
                     .child(text::text(DeviceText::RefreshInterval)),
             )
-            .child(select::dropdown(
+            .child(select::dropdown_with_trigger(
                 "proc-interval",
-                options[selected].clone(),
+                trigger.into_any_element(),
                 self.interval_open,
                 selected,
-                options,
+                interval_labels(),
                 84.,
                 t,
-                toggle,
                 pick,
             ))
+            .when(self.interval_error, |d| {
+                d.child(
+                    gpui::div()
+                        .text_size(px(11.))
+                        .text_color(t.error)
+                        .child("0.1–60，步长 0.1"),
+                )
+            })
             .child(
                 gpui::div()
                     .text_size(px(10.))
@@ -564,7 +726,7 @@ impl PerfTab {
             .child(panel::title(text::text(DeviceText::ProcessListTitle), t))
             .child(search);
 
-        let mut head = table::head(t);
+        let mut head = table::head(t).when(self.scroll_overflow, |head| head.pr(px(14.)));
         for key in SortKey::ALL {
             let listener = cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.toggle_sort(key, cx);
@@ -584,7 +746,13 @@ impl PerfTab {
                 listener,
             ));
         }
-        head = head.child(table::th(text::text(DeviceText::ProcArgs), None, false, true, t));
+        head = head.child(table::th(
+            text::text(DeviceText::ProcArgs),
+            None,
+            false,
+            true,
+            t,
+        ));
         head = head.child(table::th("", Some(44.), false, false, t));
 
         let hint = if self.filtered.is_empty() {
@@ -608,7 +776,8 @@ impl PerfTab {
                     .map(|index| this.process_row(index, &t, cx))
                     .collect::<Vec<_>>()
             },
-        );
+        )
+        .track_scroll(&self.scroll);
 
         let mut body = gpui::div()
             .flex()
@@ -616,7 +785,51 @@ impl PerfTab {
             .flex_1()
             .min_h(px(0.))
             .children(hint);
-        body = body.child(gpui::div().flex_1().min_h(px(0.)).child(list));
+        let weak = cx.entity().downgrade();
+        let notify: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+            let _ = weak.update(cx, |_, cx| cx.notify());
+        });
+        body = body.child(
+            gpui::div()
+                .flex()
+                .flex_1()
+                .min_h(px(0.))
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .min_h(px(0.))
+                        .on_children_prepainted({
+                            let weak = cx.entity().downgrade();
+                            move |_, _, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    let overflow = this.scroll.max_offset().y > px(0.5);
+                                    if this.scroll_overflow != overflow {
+                                        this.scroll_overflow = overflow;
+                                        cx.notify();
+                                    }
+                                });
+                            }
+                        })
+                        .child(list),
+                )
+                .children(self.scroll_overflow.then(|| {
+                    scrollbar::scrollbar(
+                        scrollbar::ScrollbarIds {
+                            bar: "proc-scrollbar",
+                            track: "proc-scroll-track",
+                            thumb: "proc-scroll-thumb",
+                            start: "proc-scroll-up",
+                            end: "proc-scroll-down",
+                        },
+                        scrollbar::Axis::Vertical,
+                        self.scroll.base_handle(),
+                        self.scroll_drag.clone(),
+                        notify,
+                        t,
+                    )
+                })),
+        );
 
         let mut content = panel::panel(t)
             .flex_1()
@@ -665,7 +878,12 @@ impl PerfTab {
         let footer = gpui::div()
             .flex()
             .gap(px(8.))
-            .child(button::secondary("kill-cancel", text::text(CommonText::Cancel), t, cancel))
+            .child(button::secondary(
+                "kill-cancel",
+                text::text(CommonText::Cancel),
+                t,
+                cancel,
+            ))
             .child(button::primary(
                 "kill-confirm",
                 text::text(DeviceText::KillConfirmAction),
@@ -861,10 +1079,17 @@ fn sorted_processes(processes: &[ProcessInfo], sort: (SortKey, bool)) -> Vec<Pro
 }
 
 impl Render for PerfTab {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.sync_interval_input {
+            self.sync_interval_input = false;
+            self.interval_input.update(cx, |input, cx| {
+                input.set_value(interval_value(self.interval), window, cx)
+            });
+        }
         let t = theme::app(cx);
         if self.serial.is_none() {
-            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
+            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst))
+                .into_any_element();
         }
 
         let content: AnyElement = match &self.info {
@@ -943,5 +1168,228 @@ impl Render for PerfTab {
             .child(content)
             .children(self.kill_dialog(&t, cx))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod interval_tests {
+    use super::{interval_value, parse_interval};
+    use gpui_kit::gpui::WindowOptions;
+    #[gpui_kit::test]
+    fn commits_and_restores_interval(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext;
+        use std::sync::Arc;
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let (window, tab) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| {
+                    let db = Arc::new(crate::db::Db::in_memory().unwrap());
+                    cx.new(|cx| {
+                        super::PerfTab::new(
+                            Arc::new(crate::device::NativeDeviceBackend::new(db)),
+                            window,
+                            cx,
+                        )
+                    })
+                },
+            )
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            tab.update(cx, |tab, cx| {
+                tab.interval_input
+                    .update(cx, |input, cx| input.set_value("0.5", window, cx));
+                tab.commit_interval(false, window, cx);
+                assert_eq!(tab.interval, 5);
+                tab.interval_input
+                    .update(cx, |input, cx| input.set_value("61", window, cx));
+                tab.commit_interval(false, window, cx);
+                assert!(tab.interval_error);
+                assert_eq!(tab.interval, 5);
+                tab.commit_interval(true, window, cx);
+                assert!(!tab.interval_error);
+                assert_eq!(tab.interval_input.read(cx).value(), "0.5");
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn process_scrollbar_tracks_overflow(cx: &mut gpui_kit::TestAppContext) {
+        use super::*;
+        use gpui_kit::AppContext;
+        use gpui_kit::test::TestWindowExt;
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let (window, tab) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| {
+                    let db = Arc::new(crate::db::Db::in_memory().unwrap());
+                    cx.new(|cx| {
+                        PerfTab::new(
+                            Arc::new(crate::device::NativeDeviceBackend::new(db)),
+                            window,
+                            cx,
+                        )
+                    })
+                },
+            )
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            tab.update(cx, |tab, cx| {
+                tab.serial = Some("fixture".into());
+                tab.info = LoadState::Ready(RuntimeInfo {
+                    processes: (0..100)
+                        .map(|index| ProcessInfo {
+                            pid: index.to_string(),
+                            ..Default::default()
+                        })
+                        .collect(),
+                    ..Default::default()
+                });
+                tab.refresh_rows();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("proc-scrollbar").is_some());
+            assert!(window.try_find("proc-scroll-thumb").is_some());
+            window.click("proc-scroll-down", cx);
+            assert!(tab.read(cx).scroll.offset().y < px(0.));
+            tab.update(cx, |tab, cx| {
+                tab.query = "no-matching-process".into();
+                tab.apply_filter();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("proc-scrollbar").is_none());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn interval_blurs_on_enter_and_outside_click(cx: &mut gpui_kit::TestAppContext) {
+        use super::*;
+        use gpui_kit::AppContext;
+        use gpui_kit::test::TestWindowExt;
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let (window, tab) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| {
+                    let db = Arc::new(crate::db::Db::in_memory().unwrap());
+                    cx.new(|cx| {
+                        PerfTab::new(
+                            Arc::new(crate::device::NativeDeviceBackend::new(db)),
+                            window,
+                            cx,
+                        )
+                    })
+                },
+            )
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            tab.update(cx, |tab, _cx| {
+                tab.serial = Some("fixture".into());
+                tab.info = LoadState::Ready(RuntimeInfo::default());
+            });
+            window.render_frame(cx);
+            tab.update(cx, |tab, cx| {
+                tab.interval_input.update(cx, |input, cx| {
+                    input.set_value("61", window, cx);
+                    input.focus(window, cx);
+                })
+            });
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            window.press("enter", cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            tab.update(cx, |tab, cx| {
+                assert!(
+                    !tab.interval_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                );
+                assert_eq!(tab.interval_input.read(cx).value(), "1");
+                tab.interval_input.update(cx, |input, cx| {
+                    input.set_value("0", window, cx);
+                    input.focus(window, cx);
+                });
+            });
+            window.render_frame(cx);
+            window.click("interval-arrow", cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, cx| {
+            tab.update(cx, |tab, cx| {
+                assert!(
+                    !tab.interval_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                );
+                assert_eq!(tab.interval_input.read(cx).value(), "1");
+                assert!(tab.interval_open);
+            });
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn validates_refresh_intervals() {
+        for (input, expected) in [
+            ("0.1", Some(1)),
+            ("0.5", Some(5)),
+            ("1", Some(10)),
+            ("60", Some(600)),
+            ("0", None),
+            ("60.1", None),
+            ("0.15", None),
+            ("1..2", None),
+            ("", None),
+            ("-1", None),
+            ("1.", None),
+        ] {
+            assert_eq!(parse_interval(input), expected, "{input}");
+        }
+        assert_eq!(interval_value(5), "0.5");
+        assert_eq!(interval_value(10), "1");
     }
 }

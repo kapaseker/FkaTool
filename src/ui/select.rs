@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
-    self, App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, deferred, px,
+    self, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, deferred, px,
 };
 
 use super::metrics::{CONTROL_H_SM, GAP, GAP_XS, RADIUS, RADIUS_SM, TEXT_SM};
@@ -56,6 +56,29 @@ pub fn dropdown(
                 .child("▾"),
         );
 
+    dropdown_with_trigger(
+        id,
+        trigger.into_any_element(),
+        open,
+        selected,
+        options,
+        width,
+        t,
+        on_pick,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn dropdown_with_trigger(
+    id: &'static str,
+    trigger: gpui::AnyElement,
+    open: bool,
+    selected: usize,
+    options: Vec<SharedString>,
+    width: f32,
+    t: &AppTokens,
+    on_pick: Picker,
+) -> Div {
     let root = gpui::div().relative().w(px(width)).child(trigger);
     if !open {
         return root;
