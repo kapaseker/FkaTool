@@ -284,17 +284,20 @@ impl StartupPage {
                 }))
                 .child(probe(
                     "startup-add",
-                    button::primary(
+                    button::primary_icon(
                         "startup-add-button",
+                        Icon::Add,
                         text::text(StartupText::AddLauncher),
                         t,
                         cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.open_editor(None, window, cx)
                         }),
-                    )
-                    .child(button::svg_icon(Icon::Add, metrics::ICON_LG, t.primary_fg)),
+                    ),
                 )),
         )
+        .h(px(metrics::LIST_TOOLBAR_H))
+        .flex_shrink_0()
+        .px(px(metrics::PAD_X))
     }
 
     fn body(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -353,30 +356,22 @@ impl StartupPage {
             });
             actions
                 .child(
-                    button::tiny(
+                    button::tiny_icon(
                         format!("launcher-edit-{index}"),
+                        Icon::Edit,
                         text::text(CommonText::Edit),
                         t,
                         edit,
-                    )
-                    .child(button::svg_icon(
-                        Icon::Edit,
-                        metrics::ICON_SM,
-                        t.text_secondary,
-                    )),
+                    ),
                 )
                 .child(
-                    button::tiny_danger(
+                    button::tiny_danger_icon(
                         format!("launcher-delete-{index}"),
+                        Icon::Trash,
                         text::text(CommonText::Delete),
                         t,
                         delete,
-                    )
-                    .child(button::svg_icon(
-                        Icon::Trash,
-                        metrics::ICON_SM,
-                        t.error,
-                    )),
+                    ),
                 )
         } else {
             let launch_path = launcher.path.clone();
@@ -384,17 +379,13 @@ impl StartupPage {
                 this.launch(launch_path.clone(), cx)
             });
             actions.child(
-                button::tiny(
+                button::tiny_icon(
                     format!("launcher-launch-{index}"),
+                    Icon::Play,
                     text::text(StartupText::Launch),
                     t,
                     launch,
-                )
-                .child(button::svg_icon(
-                    Icon::Play,
-                    metrics::ICON_SM,
-                    t.text_secondary,
-                )),
+                ),
             )
         };
 

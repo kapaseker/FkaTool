@@ -53,6 +53,16 @@ pub struct DiskInfo {
     pub mounted_on: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceFile {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: i64,
+    pub modified_text: String,
+    pub permissions: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeInfo {
     pub cpu_user: f32,
@@ -85,6 +95,7 @@ pub trait DeviceBackend: Send + Sync {
     fn permissions(&self, serial: &str) -> Result<Vec<DevicePermission>, String>;
     fn framework_signature(&self, serial: &str) -> Result<SignatureInfo, String>;
     fn disks<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DiskInfo>>;
+    fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>>;
     fn runtime<'a>(&self, serial: &'a str) -> DeviceTask<'a, RuntimeInfo>;
     fn load_packages(&self, serial: &str) -> Result<(), String>;
     fn kill_process(&self, serial: &str, name: &str) -> Result<(), String>;
@@ -139,6 +150,12 @@ mod native {
             Box::pin(
                 async move { platform::fetch_runtime_info(serial).map_err(|err| err.to_string()) },
             )
+        }
+
+        fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
+            Box::pin(async move {
+                platform::list_device_files(serial, path).map_err(|err| err.to_string())
+            })
         }
 
         fn load_packages(&self, serial: &str) -> Result<(), String> {

@@ -13,6 +13,7 @@ pub const DEVICE_COL_W: f32 = 232.;
 pub const TAB_H: f32 = 30.;
 pub const DEVICE_ROW_H: f32 = 60.;
 pub const PANEL_HEADER_H: f32 = 38.;
+pub const LIST_TOOLBAR_H: f32 = 48.;
 pub const PAGE_HEADER_H: f32 = 76.;
 pub const PROGRESS_H: f32 = 4.;
 /// 仓库详情右栏宽（原型 `.inspector` 288，与 DEVICE_COL_W 同类结构宽）。

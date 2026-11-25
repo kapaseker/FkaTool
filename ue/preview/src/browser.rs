@@ -343,6 +343,7 @@ pub fn set_device_scenario(scope: &str, state: &str) {
         let (state_slot, tab) = match scope {
             "props" => (&backend.props, Tab::Props),
             "disk" => (&backend.disks, Tab::Disk),
+            "files" => (&backend.files, Tab::Files),
             "runtime" => (&backend.runtime, Tab::Perf),
             _ => return,
         };

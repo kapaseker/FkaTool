@@ -261,17 +261,13 @@ impl ApkPage {
                 )
                 .child(probe(
                     "apk-pick",
-                    button::secondary(
+                    button::secondary_icon(
                         "apk-pick-button",
-                        text::text(ApkText::SelectApkFile),
+                        Icon::Folder,
+                        text::text(ApkText::SelectApk),
                         t,
                         cx.listener(|this, _: &ClickEvent, _window, cx| this.pick_file(cx)),
-                    )
-                    .child(button::svg_icon(
-                        Icon::Folder,
-                        metrics::ICON_LG,
-                        t.text_secondary,
-                    )),
+                    ),
                 )),
         );
 

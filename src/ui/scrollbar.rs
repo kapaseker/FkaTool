@@ -57,6 +57,62 @@ pub struct ScrollbarIds {
 /// 由宿主实体与控件的事件闭包共享。
 pub type DragState = Rc<Cell<Option<f32>>>;
 
+/// 普通纵向滚动容器的滚动状态，复用公共条带并跟随布局更新显隐。
+#[derive(Default)]
+pub struct VerticalScroll {
+    pub handle: ScrollHandle,
+    drag: DragState,
+    overflow: Rc<Cell<bool>>,
+}
+
+impl VerticalScroll {
+    pub fn render<T: 'static>(
+        &self,
+        ids: ScrollbarIds,
+        viewport: gpui::Stateful<gpui::Div>,
+        t: &AppTokens,
+        cx: &mut gpui::Context<T>,
+    ) -> gpui::Div {
+        let weak = cx.entity().downgrade();
+        let notify: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+            let _ = weak.update(cx, |_, cx| cx.notify());
+        });
+        let scroll = self.handle.clone();
+        let overflow = self.overflow.clone();
+        let notify_layout = notify.clone();
+        gpui::div()
+            .flex()
+            .flex_1()
+            .min_h(px(0.))
+            .min_w(px(0.))
+            .on_children_prepainted(move |_, _, cx| {
+                let next = scroll.max_offset().y > px(0.5);
+                if overflow.replace(next) != next {
+                    notify_layout(cx);
+                }
+            })
+            .child(
+                viewport
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.handle)
+                    .test_support(),
+            )
+            .children(self.overflow.get().then(|| {
+                scrollbar(
+                    ids,
+                    Axis::Vertical,
+                    &self.handle,
+                    self.drag.clone(),
+                    notify,
+                    t,
+                )
+            }))
+    }
+}
+
 /// 构建与 `scroll` 联动的自绘滚动条。
 /// `notify` 在拖拽起止时触发宿主实体重绘；箭头步进直接走 `ScrollHandle`，
 /// 其读取会注册响应式依赖，布局完成后自动补出/收起条带。

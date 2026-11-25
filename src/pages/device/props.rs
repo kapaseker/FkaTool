@@ -13,7 +13,7 @@ use crate::device::{DeviceBackend, DevicePermission, DeviceProp};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
-use crate::ui::{input, metrics, panel, select, table, theme};
+use crate::ui::{input, metrics, panel, scrollbar, select, table, theme};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SubTab {
@@ -45,15 +45,24 @@ pub struct PropsTab {
     level_open: bool,
     generation: u64,
     task: Option<Task<()>>,
+    scroll: scrollbar::VerticalScroll,
 }
 
 impl PropsTab {
-    pub fn new(backend: Arc<dyn DeviceBackend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        backend: Arc<dyn DeviceBackend>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let props_search =
             cx.new(|cx| input::state(window, cx, text::text(DeviceText::PropSearchPlaceholder)));
         input::style(&props_search, cx);
         let permissions_search = cx.new(|cx| {
-            input::state(window, cx, text::text(DeviceText::PermissionSearchPlaceholder))
+            input::state(
+                window,
+                cx,
+                text::text(DeviceText::PermissionSearchPlaceholder),
+            )
         });
         input::style(&permissions_search, cx);
 
@@ -90,6 +99,7 @@ impl PropsTab {
             level_open: false,
             generation: 0,
             task: None,
+            scroll: scrollbar::VerticalScroll::default(),
         }
     }
 
@@ -148,8 +158,12 @@ impl PropsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.props_search.update(cx, |input, cx| input.set_value(query.to_string(), window, cx));
-        self.permissions_search.update(cx, |input, cx| input.set_value(query.to_string(), window, cx));
+        self.props_search.update(cx, |input, cx| {
+            input.set_value(query.to_string(), window, cx)
+        });
+        self.permissions_search.update(cx, |input, cx| {
+            input.set_value(query.to_string(), window, cx)
+        });
         self.props_query = query.to_lowercase();
         self.permissions_query = query.to_lowercase();
     }
@@ -460,14 +474,105 @@ impl Render for PropsTab {
                             )),
                     )
                     .child(
-                        gpui::div()
-                            .id("props-scroll")
-                            .flex_1()
-                            .min_h(px(0.))
-                            .overflow_y_scroll()
-                            .children(rows),
+                        self.scroll.render(
+                            scrollbar::ScrollbarIds {
+                                bar: "props-scrollbar",
+                                track: "props-scroll-track",
+                                thumb: "props-scroll-thumb",
+                                start: "props-scroll-up",
+                                end: "props-scroll-down",
+                            },
+                            gpui::div()
+                                .id("props-scroll")
+                                .child(gpui::div().children(rows)),
+                            &t,
+                            cx,
+                        ),
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+    use gpui_kit::gpui::{Bounds, WindowBounds, WindowOptions, point, size};
+    use gpui_kit::test::TestWindowExt;
+
+    #[gpui_kit::test]
+    fn vertical_scrollbar_tracks_content(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let (window, tab) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    show: false,
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: point(px(0.), px(0.)),
+                        size: size(px(1200.), px(260.)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                |window, cx| {
+                    let backend = Arc::new(crate::device::NativeDeviceBackend::new(Arc::new(
+                        crate::db::Db::in_memory().unwrap(),
+                    )));
+                    cx.new(|cx| PropsTab::new(backend, window, cx))
+                },
+            )
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            tab.update(cx, |tab, cx| {
+                tab.serial = Some("fixture".into());
+                tab.props = LoadState::Ready(
+                    (0..100)
+                        .map(|i| DeviceProp {
+                            key: format!("prop.{i}"),
+                            value: "value".into(),
+                        })
+                        .collect(),
+                );
+                tab.permissions = LoadState::Ready(
+                    (0..100)
+                        .map(|i| DevicePermission {
+                            name: format!("permission.{i}"),
+                            package: "android".into(),
+                            label: None,
+                            description: None,
+                            protection_level: None,
+                        })
+                        .collect(),
+                );
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("props-scrollbar").is_some());
+            window.click("props-scroll-down", cx);
+            assert!(tab.read(cx).scroll.handle.offset().y < px(0.));
+
+            tab.update(cx, |tab, cx| {
+                tab.sub = SubTab::Permissions;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("props-scrollbar").is_some());
+
+            tab.update(cx, |tab, cx| {
+                tab.props = LoadState::Ready(vec![]);
+                tab.permissions = LoadState::Ready(vec![]);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("props-scrollbar").is_none());
+        })
+        .unwrap();
     }
 }

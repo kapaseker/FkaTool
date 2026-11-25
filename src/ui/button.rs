@@ -27,6 +27,32 @@ pub fn primary(
 ) -> Button {
     // test_text 在 test-support 关闭时为空操作，开启时让离屏测试可查按钮标签文字。
     let label: SharedString = label.into();
+    primary_base(id, t, on_click).child(label.clone().test_text(label))
+}
+
+/// 列表工具栏主操作：前置图标，32px 高、14px 横向内边距、8px 图文间距。
+pub fn primary_icon(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    label: impl Into<SharedString>,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    let label: SharedString = label.into();
+    primary_base(id, t, on_click)
+        .h(px(32.))
+        .px(px(super::metrics::PAD_X))
+        .text_size(px(13.))
+        .gap(px(GAP))
+        .child(svg_icon(icon, ICON_LG, t.primary_fg))
+        .child(label.clone().test_text(label))
+}
+
+fn primary_base(
+    id: impl Into<ElementId>,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
     Button::new(id)
         .h(px(CONTROL_H))
         .px(px(PAD))
@@ -39,7 +65,6 @@ pub fn primary(
         .cursor_pointer()
         .hover(|s| s.bg(t.primary_hover))
         .on_click(on_click)
-        .child(label.clone().test_text(label))
 }
 
 /// 自绘次级按钮：`#171c21` 底 + 控件描边。
@@ -139,7 +164,6 @@ enum TinyTone {
 /// （h24 / padding 0 8px / font-size 11 / radius 3），修正尺寸只改这里。
 fn tiny_base(
     id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
     tone: TinyTone,
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -171,9 +195,37 @@ fn tiny_base(
             .text_color(t.error)
             .hover(|s| s.bg(t.error_bg).border_color(t.error_border)),
     };
-    // test_text 在 test-support 关闭时为空操作，开启时让离屏测试可查标签文字 bounds。
+    b.on_click(on_click)
+}
+
+/// 带前置图标的 24px 行操作按钮，图文间距 4px。
+pub fn tiny_icon(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    label: impl Into<SharedString>,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
     let label: SharedString = label.into();
-    b.on_click(on_click).child(label.clone().test_text(label))
+    tiny_base(id, TinyTone::Neutral, t, on_click)
+        .gap(px(super::metrics::GAP_XS))
+        .child(svg_icon(icon, super::metrics::ICON_SM, t.text_secondary))
+        .child(label.clone().test_text(label))
+}
+
+/// 带前置图标的 24px 行操作按钮，图文间距 4px。
+pub fn tiny_danger_icon(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    label: impl Into<SharedString>,
+    t: &AppTokens,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
+    let label: SharedString = label.into();
+    tiny_base(id, TinyTone::Danger, t, on_click)
+        .gap(px(super::metrics::GAP_XS))
+        .child(svg_icon(icon, super::metrics::ICON_SM, t.error))
+        .child(label.clone().test_text(label))
 }
 
 /// 24px 小按钮：表内重试、Tab 条快捷操作。
@@ -183,7 +235,8 @@ pub fn tiny(
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    tiny_base(id, label, TinyTone::Neutral, t, on_click)
+    let label: SharedString = label.into();
+    tiny_base(id, TinyTone::Neutral, t, on_click).child(label.clone().test_text(label))
 }
 
 /// 24px 主色小按钮（原型 `.btn.tiny.primary`）：琥珀底、深色文字、半粗。
@@ -193,7 +246,8 @@ pub fn tiny_primary(
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    tiny_base(id, label, TinyTone::Primary, t, on_click)
+    let label: SharedString = label.into();
+    tiny_base(id, TinyTone::Primary, t, on_click).child(label.clone().test_text(label))
 }
 
 /// 30px 危险按钮：错误色描边与文字（删除确认）。
@@ -226,7 +280,8 @@ pub fn tiny_danger(
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    tiny_base(id, label, TinyTone::Danger, t, on_click)
+    let label: SharedString = label.into();
+    tiny_base(id, TinyTone::Danger, t, on_click).child(label.clone().test_text(label))
 }
 
 /// 22px 图标按钮，图标 13px（表内复制 / 结束进程）。
@@ -262,7 +317,7 @@ mod tests {
     use super::*;
     use gpui_kit::gpui::{Context, Render, div, px};
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
-    use gpui_kit::TestAppContext;
+    use gpui_kit::{AppContext, TestAppContext};
 
     struct Probe;
     impl Render for Probe {
@@ -273,6 +328,8 @@ mod tests {
                 .gap(px(8.))
                 .child(tiny("probe-tiny", "获取设备签名", &t, |_, _, _| {}))
                 .child(tiny_primary("probe-primary", "获取设备签名", &t, |_, _, _| {}))
+                .child(primary_icon("probe-add-launcher", Icon::Add, "添加启动器", &t, |_, _, _| {}))
+                .child(primary_icon("probe-add-repo", Icon::Add, "添加仓库", &t, |_, _, _| {}))
         }
     }
 
@@ -301,5 +358,36 @@ mod tests {
                 assert!(lh > 13.0, "{tone}: line_height 覆盖未生效，文字盒高 {lh}");
             }
         });
+    }
+
+    #[gpui_kit::test]
+    fn primary_icon_spacing(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::open_window(
+                gpui::WindowOptions { show: false, ..Default::default() },
+                cx,
+                |_, cx| cx.new(|_| Probe),
+            ).unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let texts = gpui_kit::base::test_support::texts(window);
+            for (id, label) in [
+                ("probe-add-launcher", "添加启动器"),
+                ("probe-add-repo", "添加仓库"),
+            ] {
+                let button = window.find(id).bounds();
+                let label = texts.iter().find(|text| text.text() == label).unwrap().bounds();
+                assert_eq!(f32::from(button.size.height), 32.);
+                // 左侧 14px 内边距 + 16px 图标 + 8px 间距。
+                assert!((f32::from(label.origin.x - button.origin.x) - 38.).abs() <= 1.);
+                assert!((f32::from(button.right() - label.right()) - 14.).abs() <= 1.);
+                assert!(f32::from(label.center().y - button.center().y).abs() <= 1.);
+            }
+        }).unwrap();
     }
 }

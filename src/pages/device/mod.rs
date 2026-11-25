@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use gpui_kit::AppContext;
-use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::TestSupportExt;
+use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::base::{Button, DialogChangeReason, TestTextExt};
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString, Stateful,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Task, Window, px, relative,
 };
 
@@ -15,14 +15,16 @@ use crate::device::{DeviceBackend, DeviceInfo, DeviceState};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
-use crate::ui::{button, dialog, input, list_row, metrics, panel, table, theme, toast};
+use crate::ui::{button, dialog, input, list_row, metrics, panel, scrollbar, table, theme, toast};
 
 mod disk;
+mod files;
 mod overview;
 mod perf;
 mod props;
 
 use disk::DiskTab;
+use files::FilesTab;
 use overview::OverviewTab;
 use perf::PerfTab;
 use props::PropsTab;
@@ -32,6 +34,7 @@ pub enum Tab {
     Overview,
     Props,
     Disk,
+    Files,
     Perf,
 }
 
@@ -41,6 +44,7 @@ impl Tab {
             Tab::Overview => text::text(DeviceText::TabOverview),
             Tab::Props => text::text(DeviceText::TabProps),
             Tab::Disk => text::text(DeviceText::TabDisk),
+            Tab::Files => text::text(DeviceText::TabFiles),
             Tab::Perf => text::text(DeviceText::TabPerf),
         }
     }
@@ -50,12 +54,13 @@ impl Tab {
             Tab::Overview => "tab-overview",
             Tab::Props => "tab-props",
             Tab::Disk => "tab-disk",
+            Tab::Files => "tab-files",
             Tab::Perf => "tab-perf",
         }
     }
 }
 
-/// 设备页：232px 设备列 + 概览 / 属性 / 磁盘 / 性能 四个 Tab。
+/// 设备页：232px 设备列 + 概览 / 属性 / 磁盘 / 文件 / 性能 五个 Tab。
 pub struct DevicePage {
     backend: Arc<dyn DeviceBackend>,
     devices: LoadState<Vec<DeviceInfo>>,
@@ -68,6 +73,7 @@ pub struct DevicePage {
     overview: Entity<OverviewTab>,
     props: Entity<PropsTab>,
     disk: Entity<DiskTab>,
+    files: Entity<FilesTab>,
     perf: Entity<PerfTab>,
     wifi_open: bool,
     wifi_input: Entity<InputState>,
@@ -77,11 +83,17 @@ pub struct DevicePage {
     wifi_error: Option<String>,
     wifi_task: Option<Task<()>>,
     dialog_focus: FocusHandle,
+    scroll: scrollbar::VerticalScroll,
 }
 
 impl DevicePage {
-    pub fn new(backend: Arc<dyn DeviceBackend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| input::state(window, cx, text::text(DeviceText::SearchPlaceholder)));
+    pub fn new(
+        backend: Arc<dyn DeviceBackend>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search =
+            cx.new(|cx| input::state(window, cx, text::text(DeviceText::SearchPlaceholder)));
         input::style(&search, cx);
         cx.subscribe(&search, |this, _input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -91,14 +103,14 @@ impl DevicePage {
         })
         .detach();
 
-        let wifi_input = cx.new(|cx| {
-            input::state(window, cx, text::text(DeviceText::WifiIpPlaceholder))
-        });
+        let wifi_input =
+            cx.new(|cx| input::state(window, cx, text::text(DeviceText::WifiIpPlaceholder)));
         input::style(&wifi_input, cx);
         Self {
             overview: cx.new(|_| OverviewTab::new(backend.clone())),
             props: cx.new(|cx| PropsTab::new(backend.clone(), window, cx)),
             disk: cx.new(|_| DiskTab::new(backend.clone())),
+            files: cx.new(|cx| FilesTab::new(backend.clone(), window, cx)),
             perf: cx.new(|cx| PerfTab::new(backend.clone(), window, cx)),
             backend,
             devices: LoadState::Idle,
@@ -116,6 +128,7 @@ impl DevicePage {
             wifi_error: None,
             wifi_task: None,
             dialog_focus: cx.focus_handle(),
+            scroll: scrollbar::VerticalScroll::default(),
         }
     }
 
@@ -138,6 +151,7 @@ impl DevicePage {
             Tab::Overview => self.overview.update(cx, |tab, _| tab.on_deactivate()),
             Tab::Props => self.props.update(cx, |tab, _| tab.on_deactivate()),
             Tab::Disk => self.disk.update(cx, |tab, _| tab.on_deactivate()),
+            Tab::Files => self.files.update(cx, |tab, _| tab.on_deactivate()),
             Tab::Perf => self.perf.update(cx, |tab, _| tab.on_deactivate()),
         }
     }
@@ -152,6 +166,7 @@ impl DevicePage {
                 .update(cx, |tab, cx| tab.on_activate(serial, cx)),
             Tab::Props => self.props.update(cx, |tab, cx| tab.on_activate(serial, cx)),
             Tab::Disk => self.disk.update(cx, |tab, cx| tab.on_activate(serial, cx)),
+            Tab::Files => self.files.update(cx, |tab, cx| tab.on_activate(serial, cx)),
             Tab::Perf => self.perf.update(cx, |tab, cx| tab.on_activate(serial, cx)),
         }
     }
@@ -164,6 +179,11 @@ impl DevicePage {
         self.tab = tab;
         self.activate_tab(cx);
         cx.notify();
+    }
+
+    #[cfg(feature = "ui-test")]
+    pub fn show_files_loading_for_test(&mut self, cx: &mut Context<Self>) {
+        self.files.update(cx, |tab, cx| tab.show_loading_for_test(cx));
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -181,7 +201,8 @@ impl DevicePage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.props.update(cx, |tab, cx| tab.set_preview_search(query, window, cx));
+        self.props
+            .update(cx, |tab, cx| tab.set_preview_search(query, window, cx));
     }
 
     /// 当前选中的设备序列号；未选择时为 None。
@@ -317,16 +338,8 @@ impl DevicePage {
             ))
     }
 
-    fn device_list(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Stateful<Div> {
-        let mut list = gpui::div()
-            .id("device-list")
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .px(px(6.))
-            .flex()
-            .flex_col()
-            .gap(px(2.));
+    fn device_list(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        let mut list = gpui::div().px(px(6.)).flex().flex_col().gap(px(2.));
 
         match &self.devices {
             LoadState::Idle | LoadState::Loading => {
@@ -354,19 +367,15 @@ impl DevicePage {
                 if rows.is_empty() {
                     if devices.is_empty() && query.is_empty() {
                         // 原型 .ph 空态：未检测到设备 + 重新加载按钮。
-                        let reload =
-                            cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                this.refresh_devices(cx)
-                            });
+                        let reload = cx
+                            .listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
                         let mut empty = gpui::div()
                             .flex()
                             .flex_col()
                             .items_center()
                             .gap(px(metrics::GAP));
-                        empty = empty.child(table::hint(
-                            t,
-                            text::text(DeviceText::NoConnectedDevice),
-                        ));
+                        empty =
+                            empty.child(table::hint(t, text::text(DeviceText::NoConnectedDevice)));
                         empty = empty.child(button::tiny(
                             "device-reload",
                             text::text(DeviceText::ReloadDevices),
@@ -375,7 +384,8 @@ impl DevicePage {
                         ));
                         list = list.child(empty);
                     } else {
-                        list = list.child(table::hint(t, text::text(DeviceText::NoMatchingDevices)));
+                        list =
+                            list.child(table::hint(t, text::text(DeviceText::NoMatchingDevices)));
                     }
                 }
                 for device in rows {
@@ -384,7 +394,18 @@ impl DevicePage {
             }
         }
 
-        list
+        self.scroll.render(
+            scrollbar::ScrollbarIds {
+                bar: "device-scrollbar",
+                track: "device-scroll-track",
+                thumb: "device-scroll-thumb",
+                start: "device-scroll-up",
+                end: "device-scroll-down",
+            },
+            gpui::div().id("device-list").child(list),
+            t,
+            cx,
+        )
     }
 
     fn device_row(
@@ -556,6 +577,7 @@ impl DevicePage {
             Tab::Overview => self.overview.clone().into_any_element(),
             Tab::Props => self.props.clone().into_any_element(),
             Tab::Disk => self.disk.clone().into_any_element(),
+            Tab::Files => self.files.clone().into_any_element(),
             Tab::Perf => self.perf.clone().into_any_element(),
         };
         Some(
@@ -581,7 +603,7 @@ impl DevicePage {
             .border_b_1()
             .border_color(t.border);
 
-        for tab in [Tab::Overview, Tab::Props, Tab::Disk, Tab::Perf] {
+        for tab in [Tab::Overview, Tab::Props, Tab::Disk, Tab::Files, Tab::Perf] {
             bar = bar.child(self.tab_button(tab, t, cx));
         }
 
@@ -593,9 +615,10 @@ impl DevicePage {
             Tab::Disk => self.tab_refresh("tab-refresh-disk", t, cx, |this, cx| {
                 this.disk.update(cx, |tab, cx| tab.reload(cx))
             }),
-            Tab::Perf => self.tab_refresh("tab-refresh-perf", t, cx, |this, cx| {
-                this.perf.update(cx, |tab, cx| tab.reload(cx))
+            Tab::Files => self.tab_refresh("tab-refresh-files", t, cx, |this, cx| {
+                this.files.update(cx, |tab, cx| tab.reload(cx))
             }),
+            Tab::Perf => return bar,
         };
 
         bar.child(gpui::div().flex_1()).child(actions)
@@ -677,8 +700,18 @@ impl DevicePage {
         };
 
         row = row
-            .child(button::tiny("device-home", text::text(DeviceText::HomeKey), t, home))
-            .child(button::tiny("device-back", text::text(DeviceText::BackKey), t, back))
+            .child(button::tiny(
+                "device-home",
+                text::text(DeviceText::HomeKey),
+                t,
+                home,
+            ))
+            .child(button::tiny(
+                "device-back",
+                text::text(DeviceText::BackKey),
+                t,
+                back,
+            ))
             .child(button::tiny(
                 "device-settings",
                 text::text(DeviceText::OpenSystemSettings),
@@ -805,12 +838,12 @@ impl DevicePage {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(
-                        gpui::div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(input::field("wifi-ip", &self.wifi_input, None, t)),
-                    )
+                    .child(gpui::div().flex_1().min_w(px(0.)).child(input::field(
+                        "wifi-ip",
+                        &self.wifi_input,
+                        None,
+                        t,
+                    )))
                     .child(button::secondary(
                         "wifi-connect",
                         text::text(DeviceText::Connect),
@@ -818,10 +851,7 @@ impl DevicePage {
                         connect,
                     )),
             )
-            .child(field_label(
-                text::text(DeviceText::WifiHistoryTitle),
-                t,
-            ));
+            .child(field_label(text::text(DeviceText::WifiHistoryTitle), t));
         if self.wifi_history.is_empty() {
             let empty_text = text::text(DeviceText::WifiHistoryEmpty);
             body = body.child(
@@ -1047,6 +1077,7 @@ mod tests {
         cx.update(|cx| {
             let (window, page) = gpui_kit::open_window(
                 WindowOptions {
+                    show: false,
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
                         size: Size {
@@ -1103,13 +1134,9 @@ mod tests {
 
         // 点击选中，再次点击保持选中。
         cx.update(|window, cx| window.click("device-emulator-5554", cx));
-        cx.update(|_, cx| {
-            assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554"))
-        });
+        cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554")));
         cx.update(|window, cx| window.click("device-emulator-5554", cx));
-        cx.update(|_, cx| {
-            assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554"))
-        });
+        cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554")));
 
         // 选中后设备从列表消失 → 清空，不自动切到其它设备。
         cx.update(|window, cx| window.click("device-emulator-5554", cx));
@@ -1139,6 +1166,7 @@ mod tests {
             text::text(DeviceText::TabOverview),
             text::text(DeviceText::TabProps),
             text::text(DeviceText::TabDisk),
+            text::text(DeviceText::TabFiles),
             text::text(DeviceText::TabPerf),
         ] {
             assert!(has(&texts, want), "缺少 Tab 文字 {want:?}：{texts:?}");
@@ -1285,5 +1313,31 @@ mod tests {
             text::format(DeviceText::SecondsFmt, &[("secs", "1")]),
             "1 秒"
         );
+    }
+
+    #[gpui_kit::test]
+    fn device_list_scrollbar_tracks_filtered_rows(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        drive(cx, window, |window, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(
+                    0,
+                    Ok((0..100).map(|i| device(&format!("fixture-{i}"))).collect()),
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("device-scrollbar").is_some());
+            window.click("device-scroll-down", cx);
+            assert!(page.read(cx).scroll.handle.offset().y < px(0.));
+            page.update(cx, |page, cx| {
+                page.query = "fixture-99".into();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("device-scrollbar").is_none());
+        });
     }
 }

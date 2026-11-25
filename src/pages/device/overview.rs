@@ -3,14 +3,14 @@ use std::sync::Arc;
 use gpui_kit::AppContext;
 use gpui_kit::gpui::{
     self, AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Task, Window, px,
+    ParentElement, Render, Styled, Task, Window, px,
 };
 
 use crate::device::{DeviceBackend, DeviceProp, SignatureInfo};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
-use crate::ui::{button, metrics, panel, table, theme, toast};
+use crate::ui::{button, metrics, panel, scrollbar, table, theme, toast};
 
 /// 概览 Tab：设备信息（getprop 节选）+ 系统签名。
 pub struct OverviewTab {
@@ -21,6 +21,7 @@ pub struct OverviewTab {
     generation: u64,
     task: Option<Task<()>>,
     signature_task: Option<Task<()>>,
+    scroll: scrollbar::VerticalScroll,
 }
 
 impl OverviewTab {
@@ -33,6 +34,7 @@ impl OverviewTab {
             generation: 0,
             task: None,
             signature_task: None,
+            scroll: scrollbar::VerticalScroll::default(),
         }
     }
 
@@ -299,23 +301,88 @@ impl Render for OverviewTab {
         if self.serial.is_none() {
             return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
         }
-        gpui::div()
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .id("overview-scroll")
-            .overflow_y_scroll()
-            .child(
-                gpui::div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .pt(px(metrics::PAGE_PT))
-                    .px(px(metrics::PAGE_PX))
-                    .pb(px(metrics::PAGE_PX))
-                    .child(self.info_panel(&t, cx))
-                    .child(self.signature_panel(&t, cx)),
+        let viewport = gpui::div().id("overview-scroll").child(
+            gpui::div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .pt(px(metrics::PAGE_PT))
+                .px(px(metrics::PAGE_PX))
+                .pb(px(metrics::PAGE_PX))
+                .child(self.info_panel(&t, cx))
+                .child(self.signature_panel(&t, cx)),
+        );
+        self.scroll
+            .render(
+                scrollbar::ScrollbarIds {
+                    bar: "overview-scrollbar",
+                    track: "overview-scroll-track",
+                    thumb: "overview-scroll-thumb",
+                    start: "overview-scroll-up",
+                    end: "overview-scroll-down",
+                },
+                viewport,
+                &t,
+                cx,
             )
+            .h_full()
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+    use gpui_kit::gpui::{Bounds, WindowBounds, WindowOptions, point, size};
+    use gpui_kit::test::TestWindowExt;
+
+    #[gpui_kit::test]
+    fn vertical_scrollbar_tracks_content(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let (window, tab) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    show: false,
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: point(px(0.), px(0.)),
+                        size: size(px(1200.), px(260.)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                |_window, cx| {
+                    let backend = Arc::new(crate::device::NativeDeviceBackend::new(Arc::new(
+                        crate::db::Db::in_memory().unwrap(),
+                    )));
+                    cx.new(|_cx| OverviewTab::new(backend))
+                },
+            )
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            tab.update(cx, |tab, cx| {
+                tab.serial = Some("fixture".into());
+                tab.props = LoadState::Ready(vec![]);
+                tab.signature = LoadState::Idle;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("overview-scrollbar").is_some());
+            window.click("overview-scroll-down", cx);
+            assert!(tab.read(cx).scroll.handle.offset().y < px(0.));
+
+            tab.update(cx, |tab, cx| {
+                tab.serial = None;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("overview-scrollbar").is_none());
+        })
+        .unwrap();
     }
 }

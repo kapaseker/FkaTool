@@ -22,6 +22,11 @@ enum Step {
     Wait(u64),
     /// 点击目标元素中心。
     Click(&'static str),
+    /// 选择 FKA_TEST_DEVICE 指定的设备，未指定时选择第一台在线设备。
+    SelectDevice,
+    /// 进程内合成双击，不移动真实光标。
+    DoubleClick(&'static str),
+    Press(&'static str),
     /// 悬停到目标元素中心，触发 hover 态。
     Hover(&'static str),
     /// 从目标元素中心按下，按 (dx, dy) 窗口像素拖拽后松开（8 步插值）。
@@ -32,6 +37,8 @@ enum Step {
     OpenApk(&'static str),
     /// ui-test 专用：往 APK 页注入清单与授予状态展示数据（不读真实 APK）。
     LoadApkFixture,
+    /// 固定文件页加载态，便于截图复核居中圆环。
+    LoadFilesLoadingFixture,
     /// ui-test 专用：直接进入仓库详情壳（名称, 路径）。
     OpenRepo(&'static str, &'static str),
     /// ui-test 专用：直接打开工具可用性弹窗。
@@ -82,13 +89,74 @@ const SCENARIOS: &[&Scenario] = &[
     &REPO_DETAIL_GIT,
     &DEVICE,
     &DEVICE_WIFI,
+    &DEVICE_FILES,
+    &DEVICE_FILES_ERROR,
+    &DEVICE_FILES_LOADING,
 ];
 
 /// 设备页脚本：切到设备页停留（真实 adb devices），截图核对设备列/Tab 条/空态。
 const DEVICE: Scenario = Scenario {
     name: "device",
-    steps: &[Step::Wait(800), Step::Click("rail-device"), Step::Wait(2500)],
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-device"),
+        Step::Wait(2500),
+    ],
     hold: Duration::from_secs(6),
+};
+
+const DEVICE_FILES: Scenario = Scenario {
+    name: "device-files",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-device"),
+        Step::Wait(1500),
+        Step::SelectDevice,
+        Step::Wait(500),
+        Step::Click("tab-files"),
+        Step::Wait(2000),
+        Step::DoubleClick("files-entry-sdcard"),
+        Step::Wait(2000),
+        Step::Click("files-sort-size"),
+        Step::Click("tab-refresh-files"),
+        Step::Wait(2000),
+    ],
+    hold: Duration::from_secs(10),
+};
+
+const DEVICE_FILES_LOADING: Scenario = Scenario {
+    name: "device-files-loading",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-device"),
+        Step::Wait(1500),
+        Step::SelectDevice,
+        Step::Wait(500),
+        Step::Click("tab-files"),
+        Step::Wait(2000),
+        Step::LoadFilesLoadingFixture,
+        Step::Wait(300),
+    ],
+    hold: Duration::from_secs(10),
+};
+
+const DEVICE_FILES_ERROR: Scenario = Scenario {
+    name: "device-files-error",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-device"),
+        Step::Wait(1500),
+        Step::SelectDevice,
+        Step::Wait(500),
+        Step::Click("tab-files"),
+        Step::Wait(2000),
+        Step::Click("files-path"),
+        Step::Press("ctrl-a"),
+        Step::Type("/fka-directory-does-not-exist"),
+        Step::Press("enter"),
+        Step::Wait(1000),
+    ],
+    hold: Duration::from_secs(10),
 };
 
 /// 设备页 WiFi ADB 弹窗：打开弹窗停留，截图核对弹窗文案。
@@ -414,6 +482,9 @@ pub fn run(
                             shell.open_apk_path(path.to_string(), cx);
                         });
                     }
+                    Step::LoadFilesLoadingFixture => {
+                        let _ = this.update(cx, |shell, cx| shell.show_files_loading_for_test(cx));
+                    }
                     Step::LoadApkFixture => {
                         log(&format!(
                             "{}/{} load apk fixture",
@@ -435,7 +506,11 @@ pub fn run(
                         });
                     }
                     Step::OpenTools => {
-                        log(&format!("{}/{} open tools dialog", index + 1, scenario.steps.len()));
+                        log(&format!(
+                            "{}/{} open tools dialog",
+                            index + 1,
+                            scenario.steps.len()
+                        ));
                         let _ = this.update(cx, |shell, cx| {
                             shell.open_tools_for_test(cx);
                         });
@@ -450,6 +525,78 @@ pub fn run(
                             }
                             log(&label);
                             window.click(*id, cx);
+                        });
+                    }
+                    Step::SelectDevice => {
+                        let _ = cx.update(|window, _| window.activate_window());
+                        let serial = cx
+                            .background_executor()
+                            .spawn(async {
+                                std::env::var("FKA_TEST_DEVICE").ok().or_else(|| {
+                                    crate::platform::list_adb_devices()
+                                        .ok()?
+                                        .into_iter()
+                                        .find(|device| {
+                                            device.state == crate::device::DeviceState::Online
+                                        })
+                                        .map(|device| device.serial)
+                                })
+                            })
+                            .await;
+                        let _ = cx.update(|window, cx| {
+                            window.render_frame(cx);
+                            if let Some(serial) = serial {
+                                let id =
+                                    gpui_kit::gpui::SharedString::from(format!("device-{serial}"));
+                                if window.try_find(id.clone()).is_some() {
+                                    log(&format!("select device {serial}"));
+                                    window.click(id, cx);
+                                } else {
+                                    log("select device: element missing");
+                                }
+                            } else {
+                                log("select device: no online device");
+                            }
+                        });
+                    }
+                    Step::DoubleClick(id) => {
+                        use gpui_kit::gpui::{
+                            InputEvent, MouseButton, MouseDownEvent, MouseUpEvent,
+                        };
+                        let _ = cx.update(|window, cx| {
+                            window.render_frame(cx);
+                            let Some(element) = window.try_find(*id) else {
+                                log(&format!("double click {id}: element missing"));
+                                return;
+                            };
+                            let position = element.bounds().center();
+                            log(&format!("double click {id}"));
+                            window.dispatch_event(
+                                MouseDownEvent {
+                                    position,
+                                    button: MouseButton::Left,
+                                    click_count: 2,
+                                    ..Default::default()
+                                }
+                                .to_platform_input(),
+                                cx,
+                            );
+                            window.dispatch_event(
+                                MouseUpEvent {
+                                    position,
+                                    button: MouseButton::Left,
+                                    click_count: 2,
+                                    ..Default::default()
+                                }
+                                .to_platform_input(),
+                                cx,
+                            );
+                            window.render_frame(cx);
+                        });
+                    }
+                    Step::Press(key) => {
+                        let _ = cx.update(|window, cx| {
+                            window.press(key, cx);
                         });
                     }
                     Step::Hover(id) => {
@@ -467,8 +614,11 @@ pub fn run(
                         });
                     }
                     Step::DragBy(id, dx, dy) => {
-                        let label =
-                            format!("{}/{} drag {id} ({dx},{dy})", index + 1, scenario.steps.len());
+                        let label = format!(
+                            "{}/{} drag {id} ({dx},{dy})",
+                            index + 1,
+                            scenario.steps.len()
+                        );
                         let _ = cx.update(|window, cx| {
                             window.render_frame(cx);
                             let Some(snap) = window.try_find(*id) else {

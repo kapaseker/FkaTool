@@ -3,8 +3,8 @@ use std::{collections::HashMap, future::pending, sync::Mutex};
 use crate::{
     apk::example,
     device::{
-        DeviceBackend, DeviceInfo, DevicePermission, DeviceProp, DeviceState, DeviceTask, DiskInfo,
-        ProcessInfo, RuntimeInfo, SignatureInfo,
+        DeviceBackend, DeviceFile, DeviceInfo, DevicePermission, DeviceProp, DeviceState,
+        DeviceTask, DiskInfo, ProcessInfo, RuntimeInfo, SignatureInfo,
     },
 };
 
@@ -22,6 +22,7 @@ pub struct DemoDeviceBackend {
     pub devices: Mutex<Scenario>,
     pub props: Mutex<Scenario>,
     pub disks: Mutex<Scenario>,
+    pub files: Mutex<Scenario>,
     pub runtime: Mutex<Scenario>,
     pub wifi: Mutex<Scenario>,
     settings: Mutex<HashMap<String, String>>,
@@ -126,6 +127,58 @@ impl DeviceBackend for DemoDeviceBackend {
                 Scenario::Empty => Ok(Vec::new()),
                 Scenario::Error => Err("df -h 返回失败".into()),
             }
+        })
+    }
+
+    fn files<'a>(&self, _: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
+        let scenario = *self.files.lock().unwrap();
+        Box::pin(async move {
+            match scenario {
+                Scenario::Loading => return pending().await,
+                Scenario::Error => return Err("读取目录失败：权限不足".into()),
+                Scenario::Empty => return Ok(Vec::new()),
+                Scenario::Normal => {}
+            }
+            let entries: &[(&str, bool, u64)] = match path {
+                "/" => &[
+                    ("sdcard", true, 0),
+                    ("data", true, 0),
+                    ("system", true, 0),
+                    (".hidden", false, 128),
+                ],
+                "/sdcard" => &[
+                    ("Download", true, 0),
+                    ("DCIM", true, 0),
+                    ("Documents", true, 0),
+                    ("说明.txt", false, 2048),
+                ],
+                "/sdcard/Download" => &[
+                    ("demo.apk", false, 14_680_064),
+                    ("文件 名称.txt", false, 256),
+                ],
+                "/sdcard/DCIM" => &[("Camera", true, 0)],
+                "/system" => &[("build.prop", false, 8765), ("app", true, 0)],
+                "/data" => return Err("无法访问 /data：权限不足".into()),
+                "/sdcard/Documents" | "/sdcard/DCIM/Camera" | "/system/app" => &[],
+                "/sdcard/说明.txt"
+                | "/sdcard/Download/demo.apk"
+                | "/system/build.prop"
+                | "/.hidden"
+                | "/sdcard/Download/文件 名称.txt" => return Err("目标不是目录".into()),
+                _ => return Err("目录不存在".into()),
+            };
+            Ok(entries
+                .iter()
+                .enumerate()
+                .map(|(index, &(name, is_dir, size))| DeviceFile {
+                    name: name.into(),
+                    is_dir,
+                    size,
+                    modified: 1_795_551_000 + index as i64 * 60,
+                    modified_text: format!("2026-11-24 10:{index:02}:00"),
+                    permissions: if is_dir { "drwxr-xr-x" } else { "-rw-r--r--" }.into(),
+                })
+                .collect())
         })
     }
 

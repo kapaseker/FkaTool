@@ -1,3 +1,4 @@
+use gpui_kit::TestSupportExt;
 use gpui_kit::base::TestTextExt;
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
@@ -64,7 +65,7 @@ pub fn sort_th(
         )),
         None => cell,
     };
-    cell.into_any_element()
+    cell.test_support().into_any_element()
 }
 
 fn th_inner(

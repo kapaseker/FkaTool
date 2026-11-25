@@ -30,6 +30,8 @@ impl AssetSource for Assets {
             "icon_disk.svg" => Some(image::ICON_DISK),
             "icon_edit.svg" => Some(image::ICON_EDIT),
             "icon_folder.svg" => Some(image::ICON_FOLDER),
+            "icon_file.svg" => Some(image::ICON_FILE),
+            "icon_loading.svg" => Some(image::ICON_LOADING),
             "icon_forward.svg" => Some(image::ICON_FORWARD),
             "icon_git.svg" => Some(image::ICON_GIT),
             "icon_permissions.svg" => Some(image::ICON_PERMISSIONS),

@@ -3,14 +3,13 @@ use std::sync::Arc;
 use gpui_kit::AppContext;
 use gpui_kit::gpui::{
     self, AnyElement, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Task, Window, px,
+    Styled, Task, Window, px,
 };
 
 use crate::device::{DeviceBackend, DiskInfo};
 use crate::resource::text::{self, DeviceText};
-use crate::resource::icons::Icon;
 use crate::ui::state::LoadState;
-use crate::ui::{button, metrics, panel, progress, table, theme};
+use crate::ui::{metrics, panel, progress, scrollbar, table, theme};
 
 const STORAGE_COLUMN_W: f32 = 88.;
 const PERCENT_COLUMN_W: f32 = 220.;
@@ -91,6 +90,7 @@ pub struct DiskTab {
     sort: Option<(SortKey, bool)>,
     generation: u64,
     task: Option<Task<()>>,
+    scroll: scrollbar::VerticalScroll,
 }
 
 impl DiskTab {
@@ -108,6 +108,7 @@ impl DiskTab {
             sort: None,
             generation: 0,
             task: None,
+            scroll: scrollbar::VerticalScroll::default(),
         }
     }
 
@@ -224,7 +225,6 @@ impl Render for DiskTab {
             return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
         }
 
-        let reload = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
         let scale = column_scale(f32::from(window.viewport_size().width));
         let mut head = table::head(&t);
         for key in [
@@ -266,9 +266,7 @@ impl Render for DiskTab {
             }
             LoadState::Ready(disks) => {
                 if disks.is_empty() {
-                    body.push(
-                        table::hint(&t, text::text(DeviceText::NoDisk)).into_any_element(),
-                    );
+                    body.push(table::hint(&t, text::text(DeviceText::NoDisk)).into_any_element());
                 }
                 for disk in self.sorted(disks) {
                     let percent = parse_percent(&disk.use_percent);
@@ -349,24 +347,94 @@ impl Render for DiskTab {
                     .h_full()
                     .child(panel::head(
                         &t,
-                        gpui::div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(panel::title(text::text(DeviceText::DiskInfoTitle), &t))
-                            .child(panel::meta(text::text(DeviceText::DiskMeta), &t)),
-                        button::icon_button("disk-refresh", Icon::Refresh, &t, reload),
+                        panel::title(text::text(DeviceText::DiskInfoTitle), &t),
+                        gpui::div(),
                     ))
                     .child(head)
                     .child(
-                        gpui::div()
-                            .id("disk-scroll")
-                            .flex_1()
-                            .min_h(px(0.))
-                            .overflow_y_scroll()
-                            .children(body),
+                        self.scroll.render(
+                            scrollbar::ScrollbarIds {
+                                bar: "disk-scrollbar",
+                                track: "disk-scroll-track",
+                                thumb: "disk-scroll-thumb",
+                                start: "disk-scroll-up",
+                                end: "disk-scroll-down",
+                            },
+                            gpui::div()
+                                .id("disk-scroll")
+                                .child(gpui::div().children(body)),
+                            &t,
+                            cx,
+                        ),
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+    use gpui_kit::gpui::{Bounds, WindowBounds, WindowOptions, point, size};
+    use gpui_kit::test::TestWindowExt;
+
+    #[gpui_kit::test]
+    fn vertical_scrollbar_tracks_content(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let (window, tab) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    show: false,
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: point(px(0.), px(0.)),
+                        size: size(px(1200.), px(260.)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                |_window, cx| {
+                    let backend = Arc::new(crate::device::NativeDeviceBackend::new(Arc::new(
+                        crate::db::Db::in_memory().unwrap(),
+                    )));
+                    cx.new(|_cx| DiskTab::new(backend))
+                },
+            )
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            tab.update(cx, |tab, cx| {
+                tab.serial = Some("fixture".into());
+                tab.disks = LoadState::Ready(
+                    (0..100)
+                        .map(|i| DiskInfo {
+                            filesystem: format!("/dev/block/{i}"),
+                            size: "100G".into(),
+                            used: "40G".into(),
+                            available: "60G".into(),
+                            use_percent: "40%".into(),
+                            mounted_on: format!("/data/{i}"),
+                        })
+                        .collect(),
+                );
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("disk-scrollbar").is_some());
+            window.click("disk-scroll-down", cx);
+            assert!(tab.read(cx).scroll.handle.offset().y < px(0.));
+
+            tab.update(cx, |tab, cx| {
+                tab.disks = LoadState::Ready(vec![]);
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("disk-scrollbar").is_none());
+        })
+        .unwrap();
     }
 }

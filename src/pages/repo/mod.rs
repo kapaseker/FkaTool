@@ -516,21 +516,20 @@ impl RepoPage {
                 }))
                 .child(probe(
                     "repo-add",
-                    button::primary(
+                    button::primary_icon(
                         "repo-add-button",
+                        Icon::Add,
                         text::text(RepoText::AddRepo),
                         t,
                         cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.open_editor(None, window, cx)
                         }),
-                    )
-                    .child(button::svg_icon(
-                        Icon::Add,
-                        metrics::ICON_LG,
-                        t.primary_fg,
-                    )),
+                    ),
                 )),
         )
+        .h(px(metrics::LIST_TOOLBAR_H))
+        .flex_shrink_0()
+        .px(px(metrics::PAD_X))
     }
 
     fn body(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -601,30 +600,22 @@ impl RepoPage {
             });
             actions
                 .child(
-                    button::tiny(
+                    button::tiny_icon(
                         format!("repo-edit-{index}"),
+                        Icon::Edit,
                         text::text(CommonText::Edit),
                         t,
                         edit,
-                    )
-                    .child(button::svg_icon(
-                        Icon::Edit,
-                        metrics::ICON_SM,
-                        t.text_secondary,
-                    )),
+                    ),
                 )
                 .child(
-                    button::tiny_danger(
+                    button::tiny_danger_icon(
                         format!("repo-delete-{index}"),
+                        Icon::Trash,
                         text::text(CommonText::Delete),
                         t,
                         delete,
-                    )
-                    .child(button::svg_icon(
-                        Icon::Trash,
-                        metrics::ICON_SM,
-                        t.error,
-                    )),
+                    ),
                 )
         } else {
             let open_path = repo.path.clone();
@@ -644,17 +635,13 @@ impl RepoPage {
                     open,
                 ))
                 .child(
-                    button::tiny(
+                    button::tiny_icon(
                         format!("repo-enter-{index}"),
+                        Icon::Forward,
                         text::text(RepoText::EnterDetail),
                         t,
                         enter,
-                    )
-                    .child(button::svg_icon(
-                        Icon::Forward,
-                        metrics::ICON_SM,
-                        t.text_secondary,
-                    )),
+                    ),
                 )
         };
 

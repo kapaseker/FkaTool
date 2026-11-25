@@ -252,6 +252,11 @@ impl AppShell {
         cx.notify();
     }
 
+    #[cfg(feature = "ui-test")]
+    pub fn show_files_loading_for_test(&mut self, cx: &mut Context<Self>) {
+        self.device_page.update(cx, |page, cx| page.show_files_loading_for_test(cx));
+    }
+
     /// ui-test 专用：绕过系统文件对话框，直接让 APK 页读取指定路径。
     #[cfg(feature = "ui-test")]
     pub fn open_apk_path(&mut self, path: String, cx: &mut Context<Self>) {

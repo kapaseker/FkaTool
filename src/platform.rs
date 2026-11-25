@@ -24,6 +24,110 @@ pub fn is_repo_dir(path: &Path) -> bool {
 
 pub use crate::device::{DeviceInfo, DevicePermission, DeviceProp, DeviceState, DiskInfo, SignatureInfo};
 
+// Batch names separately from stat lines: Toybox stat does not expand NUL escapes.
+fn file_list_command(path: &str) -> String {
+    let path = path.replace('\'', "'\"'\"'");
+    let not_directory = text::text(DeviceText::FilesNotDirectory);
+    let denied = text::text(DeviceText::FilesDenied);
+    format!(
+        r#"export LC_ALL=C; path='{path}';
+if [ -e "$path" ] && [ ! -d "$path" ]; then echo '{not_directory}' >&2; exit 1; fi
+cd -- "$path" || exit 1
+if [ ! -r . ] || [ ! -x . ]; then echo '{denied}' >&2; exit 1; fi
+emit_batch() {{
+    [ "$#" -gt 0 ] || return 0
+    printf '%s\0' "$@" '' || exit 1
+    stat $follow -c '%A|%s|%Y|%y' -- "$@" || exit 1
+}}
+for follow in -L ''; do
+    set --
+    for entry in ./* ./.[!.]* ./..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        if [ -d "$entry" ]; then
+            [ -n "$follow" ] || continue
+        else
+            [ -z "$follow" ] || continue
+        fi
+        set -- "$@" "$entry"
+        if [ "$#" -ge 128 ]; then
+            emit_batch "$@"
+            set --
+        fi
+    done
+    emit_batch "$@"
+done"#
+    )
+}
+
+pub fn list_device_files(serial: &str, path: &str) -> Result<Vec<crate::device::DeviceFile>> {
+    if !path.starts_with('/') || path.contains('\0') {
+        bail!(text::text(DeviceText::FilesInvalidPath));
+    }
+    let output = new_command("adb")
+        .args(["-s", serial, "shell", "-T", &file_list_command(path)])
+        .output()
+        .context(text::text(DeviceText::FilesReadFailed))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("{}: {}", text::text(DeviceText::FilesReadFailed), file_list_error(stderr.trim()));
+    }
+    parse_device_files(&output.stdout)
+}
+
+fn file_list_error(stderr: &str) -> &str {
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("permission denied") {
+        text::text(DeviceText::FilesDenied)
+    } else if lower.contains("no such file or directory") {
+        text::text(DeviceText::FilesMissing)
+    } else if lower.contains("not a directory") {
+        text::text(DeviceText::FilesNotDirectory)
+    } else {
+        stderr
+    }
+}
+
+fn parse_device_files(bytes: &[u8]) -> Result<Vec<crate::device::DeviceFile>> {
+    let invalid = || anyhow!(text::text(DeviceText::FilesUnsupported));
+    let mut remaining = std::str::from_utf8(bytes).map_err(|_| invalid())?;
+    let mut files = Vec::new();
+    while !remaining.is_empty() {
+        let mut names = Vec::new();
+        loop {
+            let (name, rest) = remaining.split_once('\0').ok_or_else(invalid)?;
+            remaining = rest;
+            if name.is_empty() {
+                break;
+            }
+            let name = name
+                .strip_prefix("./")
+                .filter(|name| !name.is_empty())
+                .ok_or_else(invalid)?;
+            names.push(name);
+        }
+        if names.is_empty() {
+            return Err(invalid());
+        }
+        for name in names {
+            let (line, rest) = remaining.split_once('\n').ok_or_else(invalid)?;
+            remaining = rest;
+            let metadata: Vec<_> = line.trim_end_matches('\r').splitn(4, '|').collect();
+            if metadata.len() != 4 || metadata[0].is_empty() {
+                return Err(invalid());
+            }
+            files.push(crate::device::DeviceFile {
+                name: name.into(),
+                is_dir: metadata[0].starts_with('d'),
+                permissions: metadata[0].into(),
+                size: metadata[1].parse().map_err(|_| invalid())?,
+                modified: metadata[2].parse().map_err(|_| invalid())?,
+                modified_text: metadata[3].split('.').next().unwrap_or(metadata[3]).into(),
+            });
+        }
+    }
+    Ok(files)
+}
+
 pub fn list_adb_devices() -> Result<Vec<DeviceInfo>> {
     let output = new_command("adb")
         .args(["devices", "-l"])
@@ -1346,5 +1450,93 @@ mod tests {
         let _ = std::fs::remove_dir_all(&repo);
 
         assert!(error.contains("第 3 行"), "unexpected error: {error}");
+    }
+}
+
+#[cfg(test)]
+mod device_files_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires FKA_TEST_DEVICE and a connected Android device"]
+    fn reads_real_device_directories() {
+        let serial = std::env::var("FKA_TEST_DEVICE").expect("set FKA_TEST_DEVICE");
+        let root = list_device_files(&serial, "/").unwrap();
+        assert!(
+            root.iter()
+                .any(|entry| entry.name == "sdcard" && entry.is_dir)
+        );
+        let storage = list_device_files(&serial, "/sdcard").unwrap();
+        assert!(
+            storage
+                .iter()
+                .any(|entry| entry.name == "Download" && entry.is_dir)
+        );
+        assert!(root.iter().all(|entry| entry.permissions.len() >= 10));
+        assert!(
+            list_device_files(&serial, "/proc/version")
+                .unwrap_err()
+                .to_string()
+                .contains(text::text(DeviceText::FilesNotDirectory))
+        );
+        assert!(list_device_files(&serial, "/fka-missing-'$(echo unsafe)'").is_err());
+    }
+
+    #[test]
+    #[ignore = "requires FKA_TEST_DEVICE and a connected Android device"]
+    fn large_device_directory_loads_promptly() {
+        let serial = std::env::var("FKA_TEST_DEVICE").expect("set FKA_TEST_DEVICE");
+        let start = std::time::Instant::now();
+        let entries = list_device_files(&serial, "/dev").unwrap();
+        let elapsed = start.elapsed();
+        eprintln!("/dev: {} entries in {elapsed:?}", entries.len());
+        assert!(!entries.is_empty());
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "directory scan took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn parses_batched_names_without_splitting_whitespace_or_link_arrows() {
+        let bytes = "./ 文件 ' 名\n -> .txt \0./.hidden|file\0\0-rw-r--r--|2048|1730000000|2026-11-25 10:00:00.000000000 +0800\r\n-rw-------|1|1730000000|2026-11-25 10:00:00.000000000 +0800\r\n./sdcard\0./broken-link\0\0drwxrwxrwx|4096|1730000001|2026-11-25 10:01:00.000000000 +0800\nlrwxrwxrwx|21|1730000001|2026-11-25 10:01:00.000000000 +0800\n";
+        let files = parse_device_files(bytes.as_bytes()).unwrap();
+        assert_eq!(files.len(), 4);
+        assert_eq!(files[0].name, " 文件 ' 名\n -> .txt ");
+        assert_eq!(files[0].size, 2048);
+        assert_eq!(files[0].modified_text, "2026-11-25 10:00:00");
+        assert_eq!(files[1].name, ".hidden|file");
+        assert!(files[2].is_dir);
+        assert_eq!(files[2].permissions, "drwxrwxrwx");
+        assert!(!files[3].is_dir);
+        assert!(parse_device_files(b"").unwrap().is_empty());
+        for invalid in [
+            b"truncated".as_slice(),
+            b"\0",
+            b"./a\0",
+            b"./a\0\0bad\n",
+            b"./a\0./b\0\0-rw-r--r--|0|0|date\n",
+            b"./a\0\0-rw-r--r--|bad|0|date\n",
+            b"./a\0\0-rw-r--r--|0|0|date",
+            b"\xff\0\0x|0|0|date\n",
+        ] {
+            assert!(parse_device_files(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn directory_errors_keep_the_actual_reason() {
+        assert_eq!(file_list_error("sh: cd: /data/user/0: Permission denied"), text::text(DeviceText::FilesDenied));
+        assert_eq!(file_list_error("sh: cd: /missing: No such file or directory"), text::text(DeviceText::FilesMissing));
+        assert_eq!(file_list_error("sh: cd: /proc/version: Not a directory"), text::text(DeviceText::FilesNotDirectory));
+        assert_eq!(file_list_error("error: device offline"), "error: device offline");
+    }
+
+    #[test]
+    fn shell_paths_are_single_quoted() {
+        assert!(
+            file_list_command("/sdcard/it's $(touch nope); `id`")
+                .contains("path='/sdcard/it'\"'\"'s $(touch nope); `id`'")
+        );
     }
 }

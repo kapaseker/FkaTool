@@ -10,6 +10,7 @@ use super::TextEntry;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ApkText {
     SelectApkFile,
+    SelectApk,
     FileFilterApk,
     FilterHint,
     FilePlaceholder,
@@ -47,6 +48,7 @@ impl ApkText {
     /// 全部变体，供一致性单测遍历。
     pub const ALL: &[ApkText] = &[
         ApkText::SelectApkFile,
+        ApkText::SelectApk,
         ApkText::FileFilterApk,
         ApkText::FilterHint,
         ApkText::FilePlaceholder,
@@ -84,6 +86,7 @@ impl ApkText {
 impl TextEntry for ApkText {
     fn zh(self) -> &'static str {
         match self {
+            ApkText::SelectApk => "选择 APK",
             ApkText::SelectApkFile => "选择 APK 文件",
             ApkText::FileFilterApk => "APK 文件",
             ApkText::FilterHint => "文件过滤：APK 文件",
