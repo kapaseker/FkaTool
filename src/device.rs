@@ -43,6 +43,19 @@ pub struct SignatureInfo {
     pub pulled_apk_path: PathBuf,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SignatureProgress {
+    #[default]
+    Preparing,
+    Pulling {
+        copied: u64,
+        total: Option<u64>,
+    },
+    Parsing,
+}
+
+pub type SignatureReporter = Box<dyn Fn(SignatureProgress) + Send + Sync>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskInfo {
     pub filesystem: String,
@@ -93,7 +106,11 @@ pub trait DeviceBackend: Send + Sync {
     }
     fn props<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DeviceProp>>;
     fn permissions(&self, serial: &str) -> Result<Vec<DevicePermission>, String>;
-    fn framework_signature(&self, serial: &str) -> Result<SignatureInfo, String>;
+    fn framework_signature<'a>(
+        &self,
+        serial: &'a str,
+        progress: SignatureReporter,
+    ) -> DeviceTask<'a, SignatureInfo>;
     fn disks<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DiskInfo>>;
     fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>>;
     fn runtime<'a>(&self, serial: &'a str) -> DeviceTask<'a, RuntimeInfo>;
@@ -138,8 +155,15 @@ mod native {
             platform::list_device_permissions(serial).map_err(|err| err.to_string())
         }
 
-        fn framework_signature(&self, serial: &str) -> Result<SignatureInfo, String> {
-            platform::fetch_framework_signature(serial).map_err(|err| err.to_string())
+        fn framework_signature<'a>(
+            &self,
+            serial: &'a str,
+            progress: SignatureReporter,
+        ) -> DeviceTask<'a, SignatureInfo> {
+            Box::pin(async move {
+                platform::fetch_framework_signature(serial, progress.as_ref())
+                    .map_err(|err| err.to_string())
+            })
         }
 
         fn disks<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DiskInfo>> {

@@ -297,7 +297,11 @@ impl PropsTab {
         let mut rows: Vec<AnyElement> = Vec::new();
         match &self.props {
             LoadState::Idle | LoadState::Loading => {
-                rows.push(table::skeleton(t, &[0.3, 0.5, 0.35, 0.6, 0.3, 0.5]).into_any_element());
+                rows.push(
+                    table::skeleton(t, &[0.3, 0.5, 0.35, 0.6, 0.3, 0.5])
+                        .px(px(metrics::PAD_X))
+                        .into_any_element(),
+                );
             }
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
@@ -330,7 +334,11 @@ impl PropsTab {
         let mut rows: Vec<AnyElement> = Vec::new();
         match &self.permissions {
             LoadState::Idle | LoadState::Loading => {
-                rows.push(table::skeleton(t, &[0.35, 0.3, 0.4, 0.25, 0.45]).into_any_element());
+                rows.push(
+                    table::skeleton(t, &[0.35, 0.3, 0.4, 0.25, 0.45])
+                        .px(px(metrics::PAD_X))
+                        .into_any_element(),
+                );
             }
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));

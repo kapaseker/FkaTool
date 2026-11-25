@@ -258,7 +258,11 @@ impl Render for DiskTab {
         let mut body: Vec<AnyElement> = Vec::new();
         match &self.disks {
             LoadState::Idle | LoadState::Loading => {
-                body.push(table::skeleton(&t, &[0.8, 0.5, 0.7, 0.4, 0.9, 0.6]).into_any_element());
+                body.push(
+                    table::skeleton(&t, &[0.8, 0.5, 0.7, 0.4, 0.9, 0.6])
+                        .px(px(metrics::PAD_X))
+                        .into_any_element(),
+                );
             }
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));

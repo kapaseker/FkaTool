@@ -19,8 +19,10 @@ pub enum Scenario {
 
 #[derive(Default)]
 pub struct DemoDeviceBackend {
+    pub executor: Option<gpui_kit::gpui::BackgroundExecutor>,
     pub devices: Mutex<Scenario>,
     pub props: Mutex<Scenario>,
+    pub signature: Mutex<Scenario>,
     pub disks: Mutex<Scenario>,
     pub files: Mutex<Scenario>,
     pub runtime: Mutex<Scenario>,
@@ -93,12 +95,36 @@ impl DeviceBackend for DemoDeviceBackend {
         }
     }
 
-    fn framework_signature(&self, _: &str) -> Result<SignatureInfo, String> {
-        let (sha1, sha256) = example::signature();
-        Ok(SignatureInfo {
-            sha1,
-            sha256,
-            pulled_apk_path: "framework-res.apk".into(),
+    fn framework_signature<'a>(
+        &self,
+        _: &'a str,
+        progress: crate::device::SignatureReporter,
+    ) -> DeviceTask<'a, SignatureInfo> {
+        let executor = self.executor.clone().unwrap();
+        let scenario = *self.signature.lock().unwrap();
+        Box::pin(async move {
+            executor.timer(std::time::Duration::from_millis(400)).await;
+            for percent in (0..=100).step_by(5) {
+                progress(crate::device::SignatureProgress::Pulling {
+                    copied: percent * 400_000,
+                    total: Some(40_000_000),
+                });
+                if percent == 60 && matches!(scenario, Scenario::Loading) {
+                    return pending().await;
+                }
+                executor.timer(std::time::Duration::from_millis(100)).await;
+            }
+            progress(crate::device::SignatureProgress::Parsing);
+            executor.timer(std::time::Duration::from_millis(600)).await;
+            if matches!(scenario, Scenario::Error) {
+                return Err("获取系统签名失败".into());
+            }
+            let (sha1, sha256) = example::signature();
+            Ok(SignatureInfo {
+                sha1,
+                sha256,
+                pulled_apk_path: "framework-res.apk".into(),
+            })
         })
     }
 

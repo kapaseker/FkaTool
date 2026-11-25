@@ -370,15 +370,14 @@ impl ApkPage {
 
     /// 组件与入口：三列表格（组件 / 类型 / 导出）。
     fn components_panel(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let head = |meta: Div| {
+        let head = || {
             panel::head(
                 t,
                 gpui::div()
                     .flex()
                     .items_center()
                     .gap(px(metrics::GAP_SM))
-                    .child(panel::title(text::text(ApkText::ComponentsTitle), t))
-                    .child(meta),
+                    .child(panel::title(text::text(ApkText::ComponentsTitle), t)),
                 gpui::div(),
             )
         };
@@ -387,7 +386,7 @@ impl ApkPage {
             LoadState::Idle => None,
             LoadState::Loading => Some(
                 panel::panel(t)
-                    .child(head(panel::meta("AndroidManifest.xml", t)))
+                    .child(head())
                     .child(
                         gpui::div()
                             .flex()
@@ -409,7 +408,7 @@ impl ApkPage {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.retry(cx));
                 Some(
                     panel::panel(t)
-                        .child(head(panel::meta("AndroidManifest.xml", t)))
+                        .child(head())
                         .child(
                             gpui::div()
                                 .p(px(metrics::PAD_X))
@@ -485,8 +484,7 @@ impl ApkPage {
                                 .flex()
                                 .items_center()
                                 .gap(px(metrics::GAP_SM))
-                                .child(panel::title(text::text(ApkText::PermissionsTitle), t))
-                                .child(panel::meta("AndroidManifest.xml", t)),
+                                .child(panel::title(text::text(ApkText::PermissionsTitle), t)),
                             gpui::div(),
                         ))
                         .child(
@@ -521,8 +519,7 @@ impl ApkPage {
                                 .flex()
                                 .items_center()
                                 .gap(px(metrics::GAP_SM))
-                                .child(panel::title(text::text(ApkText::PermissionsTitle), t))
-                                .child(panel::meta("AndroidManifest.xml", t)),
+                                .child(panel::title(text::text(ApkText::PermissionsTitle), t)),
                             gpui::div(),
                         ))
                         .child(

@@ -665,7 +665,11 @@ mod tests {
         fn permissions(&self, _: &str) -> Result<Vec<DevicePermission>, String> {
             unimplemented!()
         }
-        fn framework_signature(&self, _: &str) -> Result<SignatureInfo, String> {
+        fn framework_signature<'a>(
+            &self,
+            _: &'a str,
+            _: crate::device::SignatureReporter,
+        ) -> DeviceTask<'a, SignatureInfo> {
             unimplemented!()
         }
         fn disks<'a>(&self, _: &'a str) -> DeviceTask<'a, Vec<DiskInfo>> {

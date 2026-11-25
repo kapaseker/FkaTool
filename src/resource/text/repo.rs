@@ -2,8 +2,6 @@
 //!
 //! 共享条目（SAVE/CANCEL/EDIT/DELETE/EDIT_MODE/CONFIRM_DELETE/ITEM_COUNT/FIELD_NAME/FIELD_DIR）
 //! 已收编至 `resource::text::common::CommonText`。
-//! `GIT_STATUS_COMMAND` 等命令回显按实现实际执行的 `git status -s` 保留（原型标注
-//! `--porcelain -z` 与实际命令不符，提示须真实）。
 
 use super::TextEntry;
 
@@ -46,7 +44,6 @@ pub enum RepoText {
     BranchRemoteXml,
     BranchUnknown,
     GitStatusTitle,
-    GitStatusCommand,
     GitStatusLoading,
     GitStatusClean,
     GitIgnoreSymlink,
@@ -92,7 +89,6 @@ impl RepoText {
         RepoText::BranchRemoteXml,
         RepoText::BranchUnknown,
         RepoText::GitStatusTitle,
-        RepoText::GitStatusCommand,
         RepoText::GitStatusLoading,
         RepoText::GitStatusClean,
         RepoText::GitIgnoreSymlink,
@@ -153,13 +149,12 @@ impl TextEntry for RepoText {
             RepoText::BranchRemoteActual => "R",
             RepoText::BranchRemoteXml => "W",
             RepoText::BranchUnknown => "-",
-            RepoText::GitStatusTitle => "git status",
-            RepoText::GitStatusCommand => "git status -s",
-            RepoText::GitStatusLoading => "Loading git status...",
-            RepoText::GitStatusClean => "Working tree clean",
-            RepoText::GitIgnoreSymlink => "忽略 symlink",
-            RepoText::ErrRunGitStatus => "执行 `git status` 失败",
-            RepoText::ErrGitStatusNonZero => "`git status` 返回失败：{error}",
+            RepoText::GitStatusTitle => "文件变更",
+            RepoText::GitStatusLoading => "正在读取文件变更...",
+            RepoText::GitStatusClean => "暂无文件变更",
+            RepoText::GitIgnoreSymlink => "忽略符号链接",
+            RepoText::ErrRunGitStatus => "读取文件变更失败，请在「工具可用性」中检查版本管理工具",
+            RepoText::ErrGitStatusNonZero => "读取文件变更失败：{error}",
         }
     }
 

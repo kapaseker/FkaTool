@@ -8,7 +8,7 @@ use gpui_kit::gpui::{
 
 use super::button::svg_icon;
 use super::metrics::{
-    GAP, GAP_LG, GAP_SM, PAD, RADIUS_SM, TABLE_ROW_H, TEXT_MD, TEXT_SM, TEXT_XS,
+    GAP, GAP_LG, GAP_SM, PAD, PAD_X, RADIUS_SM, TABLE_ROW_H, TEXT_MD, TEXT_SM, TEXT_XS,
 };
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
@@ -179,7 +179,7 @@ pub fn error(
 
 /// 骨架屏占位条，`widths` 为每行条宽占比。
 pub fn skeleton(t: &AppTokens, widths: &[f32]) -> Div {
-    let mut rows = gpui::div().flex().flex_col().gap(px(GAP_LG)).py(px(6.));
+    let mut rows = gpui::div().flex().flex_col().gap(px(GAP_LG)).py(px(PAD_X));
     for width in widths {
         rows = rows.child(
             gpui::div()

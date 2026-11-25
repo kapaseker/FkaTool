@@ -253,7 +253,9 @@ pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
             gpui_kit::init(cx);
             ui::init(cx);
             let repo_backend = Arc::new(DemoRepoBackend::default());
-            let device_backend = Arc::new(DemoDeviceBackend::default());
+            let mut device_backend = DemoDeviceBackend::default();
+            device_backend.executor = Some(cx.background_executor().clone());
+            let device_backend = Arc::new(device_backend);
             let startup_backend = Arc::new(DemoLauncherBackend::default());
             let apk_backend = Arc::new(DemoApkBackend::default());
             repo_backend.set_populated(true);
@@ -323,6 +325,14 @@ pub fn set_device_scenario(scope: &str, state: &str) {
         if scope == "device" {
             *backend.devices.lock().unwrap() = scenario;
             page.update(cx, |page, cx| page.refresh_devices(cx));
+            return;
+        }
+        if scope == "signature" {
+            *backend.signature.lock().unwrap() = scenario;
+            pages
+                .frame
+                .update(cx, |frame, cx| frame.switch_page(Page::Device, cx));
+            page.update(cx, |page, cx| page.preview_signature(cx));
             return;
         }
         if scope == "wifi" {

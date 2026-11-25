@@ -1,16 +1,20 @@
-use std::sync::Arc;
-
-use gpui_kit::AppContext;
-use gpui_kit::gpui::{
-    self, AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Task, Window, px,
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 
-use crate::device::{DeviceBackend, DeviceProp, SignatureInfo};
+use gpui_kit::base::TestTextExt;
+use gpui_kit::gpui::{
+    self, Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, ElementId,
+    InteractiveElement, IntoElement, ParentElement, Render, Styled, Task, Window, px,
+};
+use gpui_kit::{AppContext, TestSupportExt};
+
+use crate::device::{DeviceBackend, DeviceProp, SignatureInfo, SignatureProgress};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
-use crate::ui::{button, metrics, panel, scrollbar, table, theme, toast};
+use crate::ui::{button, metrics, panel, progress, scrollbar, table, theme, toast};
 
 /// 概览 Tab：设备信息（getprop 节选）+ 系统签名。
 pub struct OverviewTab {
@@ -21,6 +25,8 @@ pub struct OverviewTab {
     generation: u64,
     task: Option<Task<()>>,
     signature_task: Option<Task<()>>,
+    signature_progress: SignatureProgress,
+    progress_task: Option<Task<()>>,
     scroll: scrollbar::VerticalScroll,
 }
 
@@ -34,6 +40,8 @@ impl OverviewTab {
             generation: 0,
             task: None,
             signature_task: None,
+            signature_progress: SignatureProgress::Preparing,
+            progress_task: None,
             scroll: scrollbar::VerticalScroll::default(),
         }
     }
@@ -47,6 +55,8 @@ impl OverviewTab {
     pub fn on_deactivate(&mut self) {
         self.task = None;
         self.signature_task = None;
+        self.progress_task = None;
+        self.signature = LoadState::Idle;
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -76,7 +86,7 @@ impl OverviewTab {
         }));
     }
 
-    fn fetch_signature(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn fetch_signature(&mut self, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
         };
@@ -84,14 +94,46 @@ impl OverviewTab {
             return;
         }
         self.signature = LoadState::Loading;
+        self.signature_progress = SignatureProgress::Preparing;
+        let latest = Arc::new(Mutex::new(SignatureProgress::Preparing));
+        let updates = latest.clone();
+        self.progress_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(50))
+                    .await;
+                let progress = *updates.lock().unwrap();
+                if this
+                    .update(cx, |this, cx| {
+                        if this.signature_progress != progress {
+                            this.signature_progress = progress;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
         cx.notify();
 
         let backend = self.backend.clone();
         self.signature_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { backend.framework_signature(&serial) })
+                .background_spawn(async move {
+                    backend
+                        .framework_signature(
+                            &serial,
+                            Box::new(move |progress| {
+                                *latest.lock().unwrap() = progress;
+                            }),
+                        )
+                        .await
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.progress_task = None;
                 this.signature = match result {
                     Ok(info) => LoadState::Ready(info),
                     Err(error) => LoadState::Failed(error),
@@ -113,12 +155,7 @@ impl OverviewTab {
     fn info_panel(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
         let head = panel::head(
             t,
-            gpui::div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(panel::title(text::text(DeviceText::DeviceInfoTitle), t))
-                .child(panel::meta(text::text(DeviceText::DeviceInfoMeta), t)),
+            panel::title(text::text(DeviceText::DeviceInfoTitle), t),
             gpui::div(),
         );
 
@@ -147,12 +184,12 @@ impl OverviewTab {
                 // 原型 .kv 行直接铺满面板体（行自带 12px 左右内边距）。
                 let mut rows = gpui::div().flex().flex_col();
                 for (label, value, mono) in [
-                    ("model", self.value("ro.product.model"), false),
-                    ("serialno", self.value("ro.serialno"), true),
-                    ("release", self.value("ro.build.version.release"), false),
-                    ("abi", self.value("ro.product.cpu.abi"), false),
-                    ("build.type", self.value("ro.build.type"), false),
-                    ("fingerprint", self.value("ro.build.fingerprint"), true),
+                    ("型号", self.value("ro.product.model"), false),
+                    ("序列号", self.value("ro.serialno"), true),
+                    ("Android 版本", self.value("ro.build.version.release"), false),
+                    ("处理器架构", self.value("ro.product.cpu.abi"), false),
+                    ("系统版本类型", self.value("ro.build.type"), false),
+                    ("系统版本标识", self.value("ro.build.fingerprint"), true),
                 ] {
                     rows = rows.child(panel::kv(
                         label,
@@ -174,43 +211,114 @@ impl OverviewTab {
         panel::panel(t).child(head).child(body)
     }
 
+    fn signature_progress_view(&self, t: &theme::AppTokens) -> Div {
+        let (label, copied, total) = match self.signature_progress {
+            SignatureProgress::Preparing => (DeviceText::SignaturePreparing, None, None),
+            SignatureProgress::Pulling { copied, total } => {
+                (DeviceText::SignaturePulling, Some(copied), total)
+            }
+            SignatureProgress::Parsing => (DeviceText::SignatureParsing, None, None),
+        };
+        let ratio = copied
+            .zip(total)
+            .filter(|(_, total)| *total > 0)
+            .map(|(copied, total)| (copied as f64 / total as f64).clamp(0., 1.) as f32);
+        let text = text::text(label);
+        let mut heading = gpui::div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .child(gpui::div().child(text.test_text(text)));
+        if let Some(ratio) = ratio {
+            let percent = format!("{:.0}%", (ratio * 100.).floor());
+            heading = heading.child(
+                gpui::div()
+                    .font_family(t.mono.clone())
+                    .child(percent.clone().test_text(percent)),
+            );
+        }
+        let bar = if let Some(ratio) = ratio {
+            progress::bar(t, ratio, t.primary).into_any_element()
+        } else {
+            gpui::div()
+                .id("signature-progress-flow")
+                .h(px(metrics::PROGRESS_H))
+                .w_full()
+                .overflow_hidden()
+                .rounded(px(metrics::PROGRESS_H / 2.))
+                .bg(t.progress_track)
+                .child(
+                    gpui::div()
+                        .id("signature-progress-segment")
+                        .h_full()
+                        .w(gpui::relative(0.25))
+                        .rounded(px(metrics::PROGRESS_H / 2.))
+                        .bg(t.primary)
+                        .with_animation(
+                            "signature-flow",
+                            Animation::new(Duration::from_millis(1100)).repeat(),
+                            |bar, delta| bar.ml(gpui::relative(delta)),
+                        ),
+                )
+                .into_any_element()
+        };
+        let mut body = gpui::div()
+            .id("signature-progress")
+            .p(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .text_size(px(11.))
+            .text_color(t.text_weak)
+            .child(heading)
+            .child(bar);
+        if let Some(copied) = copied {
+            let copied = format!("{:.1}", copied as f64 / 1_000_000.);
+            let detail = match total {
+                Some(total) => text::format(
+                    DeviceText::SignatureBytes,
+                    &[
+                        ("copied", &copied),
+                        ("total", &format!("{:.1}", total as f64 / 1_000_000.)),
+                    ],
+                ),
+                None => text::format(DeviceText::SignatureBytesUnknown, &[("copied", &copied)]),
+            };
+            body = body.child(
+                gpui::div()
+                    .font_family(t.mono.clone())
+                    .child(detail.clone().test_text(detail)),
+            );
+        }
+        gpui::div().child(body.test_support())
+    }
+
     fn signature_panel(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
         let fetching = matches!(self.signature, LoadState::Loading);
         let fetch = cx.listener(|this, _: &ClickEvent, _window, cx| this.fetch_signature(cx));
         let action = button::tiny_primary(
             "signature-fetch",
-            if self.signature.ready().is_some() {
+            if fetching {
+                text::text(DeviceText::SignatureFetching)
+            } else if self.signature.ready().is_some() {
                 text::text(DeviceText::RefetchSignature)
             } else {
                 text::text(DeviceText::GetSignature)
             },
             t,
             fetch,
-        );
+        )
+        .disabled(fetching);
 
         let head = panel::head(
             t,
-            gpui::div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(panel::title(text::text(DeviceText::SignatureTitle), t))
-                .child(panel::meta(
-                    if fetching {
-                        text::text(DeviceText::RefreshingSignature)
-                    } else {
-                        text::text(DeviceText::SignatureMeta)
-                    },
-                    t,
-                )),
+            panel::title(text::text(DeviceText::SignatureTitle), t),
             action,
         );
 
         let body: Div = match &self.signature {
             LoadState::Idle => panel::empty(t, text::text(DeviceText::SignatureEmptyHint)),
-            LoadState::Loading => gpui::div()
-                .p(px(14.))
-                .child(table::skeleton(t, &[0.8, 0.6, 0.6])),
+            LoadState::Loading => self.signature_progress_view(t),
             LoadState::Failed(error) => {
                 let retry =
                     cx.listener(|this, _: &ClickEvent, _window, cx| this.fetch_signature(cx));
@@ -232,12 +340,6 @@ impl OverviewTab {
 
                 // 原型 .sig-row 直接铺满面板体（行自带 12px 左右内边距）。
                 let mut rows = gpui::div().flex().flex_col();
-                rows = rows.child(signature_row(
-                    text::text(DeviceText::PullPathLabel),
-                    info.pulled_apk_path.display().to_string(),
-                    t,
-                    None,
-                ));
                 rows = rows.child(signature_row(
                     text::text(CommonText::Sha1Label),
                     info.sha1.clone(),
@@ -299,7 +401,8 @@ impl Render for OverviewTab {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
         if self.serial.is_none() {
-            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
+            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst))
+                .into_any_element();
         }
         let viewport = gpui::div().id("overview-scroll").child(
             gpui::div()
@@ -335,6 +438,126 @@ mod scroll_tests {
     use super::*;
     use gpui_kit::gpui::{Bounds, WindowBounds, WindowOptions, point, size};
     use gpui_kit::test::TestWindowExt;
+
+    #[gpui_kit::test]
+    fn signature_progress_states(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let (window, tab) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    show: false,
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: point(px(0.), px(0.)),
+                        size: size(px(1000.), px(800.)),
+                    })),
+                    ..Default::default()
+                },
+                cx,
+                |_window, cx| {
+                    let backend = Arc::new(crate::device::NativeDeviceBackend::new(Arc::new(
+                        crate::db::Db::in_memory().unwrap(),
+                    )));
+                    cx.new(|_| OverviewTab::new(backend))
+                },
+            )
+            .unwrap()
+        });
+        cx.update_window(window, |_, window, cx| {
+            for (progress, label, percent) in [
+                (
+                    SignatureProgress::Preparing,
+                    DeviceText::SignaturePreparing,
+                    None,
+                ),
+                (
+                    SignatureProgress::Pulling {
+                        copied: 24_800_000,
+                        total: Some(40_000_000),
+                    },
+                    DeviceText::SignaturePulling,
+                    Some("62%"),
+                ),
+                (
+                    SignatureProgress::Pulling {
+                        copied: 1_000_000,
+                        total: None,
+                    },
+                    DeviceText::SignaturePulling,
+                    None,
+                ),
+                (
+                    SignatureProgress::Parsing,
+                    DeviceText::SignatureParsing,
+                    None,
+                ),
+            ] {
+                tab.update(cx, |tab, cx| {
+                    tab.serial = Some("fixture".into());
+                    tab.props = LoadState::Ready(vec![]);
+                    tab.signature = LoadState::Loading;
+                    tab.signature_progress = progress;
+                    cx.notify();
+                });
+                window.render_frame(cx);
+                window.render_frame(cx);
+                assert!(window.try_find("signature-progress").is_some());
+                assert!(
+                    gpui_kit::base::test_support::texts(window)
+                        .iter()
+                        .any(|t| t.text() == text::text(label))
+                );
+                assert!(
+                    gpui_kit::base::test_support::texts(window)
+                        .iter()
+                        .any(|t| t.text() == text::text(DeviceText::SignatureFetching))
+                );
+                if let Some(percent) = percent {
+                    assert!(
+                        gpui_kit::base::test_support::texts(window)
+                            .iter()
+                            .any(|t| t.text() == percent)
+                    );
+                    assert!(
+                        gpui_kit::base::test_support::texts(window)
+                            .iter()
+                            .any(|t| t.text() == "已传输 24.8 / 40.0 MB")
+                    );
+                }
+                window.click("signature-fetch", cx);
+                assert!(tab.read(cx).signature_task.is_none());
+            }
+            tab.update(cx, |tab, cx| {
+                tab.signature = LoadState::Ready(SignatureInfo {
+                    sha1: "sha1".into(),
+                    sha256: "sha256".into(),
+                    pulled_apk_path: "fixture.apk".into(),
+                });
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("signature-progress").is_none());
+            assert!(
+                gpui_kit::base::test_support::texts(window)
+                    .iter()
+                    .any(|t| t.text() == text::text(DeviceText::RefetchSignature))
+            );
+            tab.update(cx, |tab, cx| {
+                tab.signature = LoadState::Failed("fixture error".into());
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("signature-progress").is_none());
+            tab.update(cx, |tab, _| tab.on_deactivate());
+            assert!(matches!(tab.read(cx).signature, LoadState::Idle));
+            assert!(tab.read(cx).progress_task.is_none());
+        })
+        .unwrap();
+    }
 
     #[gpui_kit::test]
     fn vertical_scrollbar_tracks_content(cx: &mut gpui_kit::TestAppContext) {

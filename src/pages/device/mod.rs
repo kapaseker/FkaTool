@@ -79,7 +79,6 @@ pub struct DevicePage {
     wifi_input: Entity<InputState>,
     wifi_history: Vec<String>,
     wifi_connecting: bool,
-    wifi_output: Option<String>,
     wifi_error: Option<String>,
     wifi_task: Option<Task<()>>,
     dialog_focus: FocusHandle,
@@ -124,7 +123,6 @@ impl DevicePage {
             wifi_input,
             wifi_history: Vec::new(),
             wifi_connecting: false,
-            wifi_output: None,
             wifi_error: None,
             wifi_task: None,
             dialog_focus: cx.focus_handle(),
@@ -184,6 +182,15 @@ impl DevicePage {
     #[cfg(feature = "ui-test")]
     pub fn show_files_loading_for_test(&mut self, cx: &mut Context<Self>) {
         self.files.update(cx, |tab, cx| tab.show_loading_for_test(cx));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn preview_signature(&mut self, cx: &mut Context<Self>) {
+        self.set_tab(Tab::Overview, cx);
+        self.overview.update(cx, |tab, cx| {
+            tab.on_deactivate();
+            tab.fetch_signature(cx);
+        });
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -343,7 +350,10 @@ impl DevicePage {
 
         match &self.devices {
             LoadState::Idle | LoadState::Loading => {
-                list = list.child(table::skeleton(t, &[0.9, 0.6, 0.85, 0.5, 0.9, 0.65, 0.4]));
+                list = list.child(
+                    table::skeleton(t, &[0.9, 0.6, 0.85, 0.5, 0.9, 0.65, 0.4])
+                        .px(px(metrics::GAP)),
+                );
             }
             LoadState::Failed(error) => {
                 let retry =
@@ -733,7 +743,6 @@ impl DevicePage {
         self.wifi_task = None;
         self.wifi_open = true;
         self.wifi_error = None;
-        self.wifi_output = None;
         self.wifi_connecting = false;
         window.focus(&self.dialog_focus, cx);
         cx.notify();
@@ -791,24 +800,18 @@ impl DevicePage {
     }
 
     fn wifi_body(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
-        let input_value = self.wifi_input.read(cx).value().to_string();
-
         // 原型 .ph 连接中态：整个 body 换成居中占位。
         if self.wifi_connecting {
-            let command = self
-                .wifi_output
-                .clone()
-                .unwrap_or_else(|| format!("adb connect {}", input_value.trim()));
+            let address = self.wifi_input.read(cx).value().to_string();
             return wifi_placeholder(t)
                 .child(text::text(DeviceText::Connecting))
-                .child(wifi_placeholder_detail(t, t.text_dim).child(command));
+                .child(wifi_placeholder_detail(t, t.text_dim).child(address));
         }
 
         // 原型 .ph.err 错误态：alert 图标 + 标题 + 详情 + 重试回表单。
         if let Some(error) = self.wifi_error.clone() {
             let back = cx.listener(|this, _: &ClickEvent, _window, cx| {
                 this.wifi_error = None;
-                this.wifi_output = None;
                 cx.notify();
             });
             return wifi_placeholder(t)
@@ -825,7 +828,7 @@ impl DevicePage {
 
         // 原型正常态：设备 IP（输入框与「连接」同行）+ 历史 IP 描边条目。
         let connect = {
-            let ip = input_value.clone();
+            let ip = self.wifi_input.read(cx).value().to_string();
             cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.connect_wifi(ip.clone(), window, cx)
             })
@@ -916,7 +919,6 @@ impl DevicePage {
 
         self.wifi_connecting = true;
         self.wifi_error = None;
-        self.wifi_output = Some(format!("adb connect {}", ip.trim()));
         cx.notify();
         window.focus(&self.dialog_focus, cx);
 
@@ -931,7 +933,6 @@ impl DevicePage {
                 match result {
                     Ok(address) => {
                         this.wifi_open = false;
-                        this.wifi_output = None;
                         toast::success(
                             window,
                             cx,
@@ -940,8 +941,7 @@ impl DevicePage {
                         this.refresh_devices(cx);
                     }
                     Err(error) => {
-                        this.wifi_error = Some(error.clone());
-                        this.wifi_output = Some(error);
+                        this.wifi_error = Some(error);
                     }
                 }
                 cx.notify();

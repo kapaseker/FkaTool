@@ -67,9 +67,9 @@ impl TextEntry for StartupText {
             // OS 差异文字在定义处按 cfg 选择，调用方同一 ID。
             StartupText::FileFilterHint => {
                 if cfg!(target_os = "windows") {
-                    "文件过滤：可执行文件（*.exe）"
+                    "支持可执行文件（*.exe）"
                 } else {
-                    "文件过滤：可执行文件"
+                    "支持可执行文件"
                 }
             }
             StartupText::ListTitle => "启动器列表",
@@ -119,7 +119,7 @@ mod tests {
     #[test]
     #[cfg(target_os = "windows")]
     fn file_filter_hint_is_os_aware() {
-        assert_eq!(StartupText::FileFilterHint.zh(), "文件过滤：可执行文件（*.exe）");
+        assert_eq!(StartupText::FileFilterHint.zh(), "支持可执行文件（*.exe）");
     }
 
     /// 启动页的保存校验错误与启动反馈文案。

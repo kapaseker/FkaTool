@@ -1090,12 +1090,8 @@ impl RepoPage {
                             .min_h(px(0.))
                             .child(panel::head(
                                 t,
-                                // 原型标题为 `code`：11px mono text_secondary。
-                                gpui::div()
-                                    .text_size(px(metrics::TEXT_SM))
-                                    .font_family(t.mono.clone())
-                                    .text_color(t.text_secondary)
-                                    .child(text::text(RepoText::GitStatusTitle)),
+                                // 与其他面板统一使用产品标题。
+                                panel::title(text::text(RepoText::GitStatusTitle), t),
                                 gpui::div()
                                     .flex()
                                     .items_center()
@@ -1117,19 +1113,6 @@ impl RepoPage {
                                         ))
                                     }),
                             ))
-                            .child(
-                                // 原型 `.pmhint`：高 26、11px mono text_dim。
-                                gpui::div()
-                                    .flex()
-                                    .items_center()
-                                    .h(px(metrics::CONTROL_H_SM))
-                                    .px(px(metrics::PAD))
-                                    .flex_shrink_0()
-                                    .text_size(px(metrics::TEXT_SM))
-                                    .font_family(t.mono.clone())
-                                    .text_color(t.text_dim)
-                                    .child(text::text(RepoText::GitStatusCommand)),
-                            )
                             .child(body),
                     ),
             )

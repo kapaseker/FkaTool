@@ -67,7 +67,7 @@ impl TextEntry for ShellText {
             ShellText::Installed => " ✓",
             ShellText::NotInstalled => " ×",
             ShellText::NoDeviceConnected => "未连接设备",
-            ShellText::ErrAdbMissing => "未检测到 adb，请检查环境变量",
+            ShellText::ErrAdbMissing => "设备连接工具不可用，请在「工具可用性」中检查",
         }
     }
 

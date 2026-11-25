@@ -336,8 +336,12 @@ pub fn list_device_permissions(serial: &str) -> Result<Vec<DevicePermission>> {
     Ok(permissions)
 }
 
-pub fn fetch_framework_signature(serial: &str) -> Result<SignatureInfo> {
-    let apk_path = pull_framework_res(serial)?;
+pub fn fetch_framework_signature(
+    serial: &str,
+    progress: &(dyn Fn(crate::device::SignatureProgress) + Send + Sync),
+) -> Result<SignatureInfo> {
+    let apk_path = pull_framework_res(serial, progress)?;
+    progress(crate::device::SignatureProgress::Parsing);
     let (sha1, sha256) = read_apk_fingerprint(&apk_path)?;
     Ok(SignatureInfo {
         sha1,
@@ -346,7 +350,10 @@ pub fn fetch_framework_signature(serial: &str) -> Result<SignatureInfo> {
     })
 }
 
-fn pull_framework_res(serial: &str) -> Result<PathBuf> {
+fn pull_framework_res(
+    serial: &str,
+    progress: &(dyn Fn(crate::device::SignatureProgress) + Send + Sync),
+) -> Result<PathBuf> {
     let cwd = std::env::current_dir().context(text::text(DeviceText::ErrReadCurrentDirFailed))?;
     let device_dir = cwd.join("temp").join(sanitize_device_dir_name(serial));
     std::fs::create_dir_all(&device_dir).with_context(|| {
@@ -357,7 +364,31 @@ fn pull_framework_res(serial: &str) -> Result<PathBuf> {
     })?;
 
     let target_path = device_dir.join("framework-res.apk");
-    let output = new_command("adb")
+    // Measure bytes written instead of depending on adb's terminal-only progress output.
+    let total = new_command("adb")
+        .args([
+            "-s",
+            serial,
+            "shell",
+            "stat",
+            "-Lc",
+            "%s",
+            "/system/framework/framework-res.apk",
+        ])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .filter(|size| *size > 0);
+    // adb overwrites this cache too; truncate first so a previous pull cannot report 100%.
+    std::fs::File::create(&target_path)?;
+    progress(crate::device::SignatureProgress::Pulling { copied: 0, total });
+    let child = new_command("adb")
         .args([
             "-s",
             serial,
@@ -365,10 +396,29 @@ fn pull_framework_res(serial: &str) -> Result<PathBuf> {
             "/system/framework/framework-res.apk",
             target_path.to_string_lossy().as_ref(),
         ])
-        .output()
-        .with_context(|| {
-            text::format(DeviceText::ErrPullFrameworkFailed, &[("serial", serial)])
-        })?;
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .with_context(|| text::format(DeviceText::ErrPullFrameworkFailed, &[("serial", serial)]))?;
+    let output = std::thread::scope(|scope| {
+        let (send, recv) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = send.send(child.wait_with_output());
+        });
+        loop {
+            match recv.recv_timeout(std::time::Duration::from_millis(80)) {
+                Ok(result) => break result,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    let copied = std::fs::metadata(&target_path)
+                        .map(|m| m.len())
+                        .unwrap_or(0);
+                    progress(crate::device::SignatureProgress::Pulling { copied, total });
+                }
+                Err(_) => break Err(std::io::Error::other("adb worker disconnected")),
+            }
+        }
+    })
+    .with_context(|| text::format(DeviceText::ErrPullFrameworkFailed, &[("serial", serial)]))?;
 
     if !output.status.success() {
         let message = text::format(
@@ -1538,5 +1588,28 @@ mod device_files_tests {
             file_list_command("/sdcard/it's $(touch nope); `id`")
                 .contains("path='/sdcard/it'\"'\"'s $(touch nope); `id`'")
         );
+    }
+}
+
+#[cfg(test)]
+mod signature_progress_tests {
+    use super::*;
+    use crate::device::SignatureProgress;
+
+    #[test]
+    #[ignore = "requires FKA_TEST_DEVICE and an online Android device"]
+    fn signature_progress_on_device() {
+        let serial = std::env::var("FKA_TEST_DEVICE").expect("set FKA_TEST_DEVICE");
+        let events = std::sync::Mutex::new(Vec::new());
+        let info = fetch_framework_signature(&serial, &|progress| {
+            eprintln!("{progress:?}");
+            events.lock().unwrap().push(progress);
+        }).unwrap();
+        assert!(!info.sha1.is_empty());
+        assert!(!info.sha256.is_empty());
+        let events = events.into_inner().unwrap();
+        assert!(matches!(events.first(), Some(SignatureProgress::Pulling { copied: 0, total: Some(_) })));
+        assert!(matches!(events.last(), Some(SignatureProgress::Parsing)));
+        assert!(info.pulled_apk_path.metadata().unwrap().len() > 0);
     }
 }

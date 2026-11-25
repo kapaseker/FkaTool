@@ -37,7 +37,7 @@ impl ApkBackend for DemoApkBackend {
 
     fn manifest(&self, _: &str) -> Result<ApkManifest, String> {
         match *self.0.lock().unwrap() {
-            ApkScenario::Error => Err("无法读取 AndroidManifest.xml".into()),
+            ApkScenario::Error => Err("无法读取应用信息，请确认 APK 文件完整".into()),
             _ => Ok(example::manifest()),
         }
     }

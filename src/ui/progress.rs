@@ -1,6 +1,6 @@
 use gpui_kit::gpui::{self, Div, Hsla, ParentElement, Styled, px, relative};
 
-use super::metrics::{PROGRESS_H, RADIUS_XS};
+use super::metrics::PROGRESS_H;
 use super::theme::AppTokens;
 
 /// 单段进度条（4px 高，圆角 2px）。
@@ -8,13 +8,14 @@ pub fn bar(t: &AppTokens, ratio: f32, color: Hsla) -> Div {
     gpui::div()
         .h(px(PROGRESS_H))
         .w_full()
-        .rounded(px(RADIUS_XS))
+        .rounded(px(PROGRESS_H / 2.))
         .bg(t.progress_track)
         .overflow_hidden()
         .child(
             gpui::div()
                 .h_full()
                 .w(relative(ratio.clamp(0., 1.)))
+                .rounded(px(PROGRESS_H / 2.))
                 .bg(color),
         )
 }
@@ -28,16 +29,27 @@ pub fn stacked(t: &AppTokens, segments: &[(f32, Hsla)]) -> Div {
         .flex()
         .h(px(PROGRESS_H))
         .w_full()
-        .rounded(px(RADIUS_XS))
+        .rounded(px(PROGRESS_H / 2.))
         .bg(t.progress_track)
         .overflow_hidden();
-    for (ratio, color) in segments {
-        track = track.child(
-            gpui::div()
-                .h_full()
-                .w(relative((ratio.clamp(0., 1.)) * scale))
-                .bg(*color),
-        );
+    let first = segments.iter().position(|(ratio, _)| *ratio > 0.);
+    let last = segments.iter().rposition(|(ratio, _)| *ratio > 0.);
+    for (index, (ratio, color)) in segments.iter().enumerate() {
+        let mut segment = gpui::div()
+            .h_full()
+            .w(relative((ratio.clamp(0., 1.)) * scale))
+            .bg(*color);
+        if Some(index) == first {
+            segment = segment
+                .rounded_tl(px(PROGRESS_H / 2.))
+                .rounded_bl(px(PROGRESS_H / 2.));
+        }
+        if Some(index) == last {
+            segment = segment
+                .rounded_tr(px(PROGRESS_H / 2.))
+                .rounded_br(px(PROGRESS_H / 2.));
+        }
+        track = track.child(segment);
     }
     track
 }
