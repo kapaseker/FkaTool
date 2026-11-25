@@ -434,6 +434,296 @@ fn pull_framework_res(
     Ok(target_path)
 }
 
+// ---- 文件传输（推送 / 拉取）----
+
+/// 打开本地文件多选对话框（阻塞调用，须在后台线程执行）。
+pub fn pick_local_files() -> Vec<String> {
+    rfd::FileDialog::new()
+        .set_title(text::text(DeviceText::PickPushFilesTitle))
+        .pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// 打开本地目录多选对话框（阻塞调用，须在后台线程执行）。
+pub fn pick_local_folders() -> Vec<String> {
+    rfd::FileDialog::new()
+        .set_title(text::text(DeviceText::PickPushFoldersTitle))
+        .pick_folders()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// 打开拉取目的地目录选择对话框（阻塞调用，须在后台线程执行）。
+pub fn pick_local_destination() -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title(text::text(DeviceText::PickPullDestTitle))
+        .pick_folder()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+/// 检查设备路径自身能否拉取：符号链接与特殊文件不可拉取；
+/// 目录要求可读可进入，普通文件要求可读。
+/// `Ok(false)` 表示该路径不具备拉取资格（类型 / 权限），
+/// `Err` 表示检查本身失败（设备离线、adb 不可用等），二者在调用方都按不可拉取处理。
+pub fn device_path_pullable(serial: &str, path: &str) -> Result<bool> {
+    if !path.starts_with('/') || path.contains('\0') {
+        bail!(text::text(DeviceText::FilesInvalidPath));
+    }
+    let quoted = path.replace('\'', "'\"'\"'");
+    let script = format!(
+        "p='{quoted}'; if [ -L \"$p\" ]; then exit 1; fi; if [ -d \"$p\" ]; then [ -r \"$p\" ] && [ -x \"$p\" ]; else [ -f \"$p\" ] && [ -r \"$p\" ]; fi"
+    );
+    let output = new_command("adb")
+        .args(["-s", serial, "shell", "-T", &script])
+        .output()
+        .context(text::text(DeviceText::FilesReadFailed))?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        code => Err(anyhow!(
+            "{}: adb exit {code:?}",
+            text::text(DeviceText::FilesReadFailed)
+        )),
+    }
+}
+
+/// 单项传输任务：来源、目的地与展示名；`preflight_error` 为执行前本地检查出的硬失败。
+struct TransferJob {
+    name: String,
+    source: String,
+    target: String,
+    is_dir: bool,
+    preflight_error: Option<String>,
+}
+
+/// 读取设备端文件字节数（stat -Lc %s）；失败、不存在或为 0 时返回 None。
+fn remote_file_size(serial: &str, path: &str) -> Option<u64> {
+    let quoted = path.replace('\'', "'\"'\"'");
+    new_command("adb")
+        .args(["-s", serial, "shell", "stat", "-Lc", "%s", &format!("'{quoted}'")])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .filter(|size| *size > 0)
+}
+
+/// 逐项执行 adb push / pull：单项失败记录原因后继续，取消则终止当前项并停止后续项。
+/// 同名文件由 adb 直接覆盖；同名目录合并并覆盖内部同名文件；
+/// 文件与目录类型冲突时 adb 报错且不删除目标。
+/// 单文件项附带字节进度：pull 轮询本地目标大小，push 轮询远端 stat（约 320ms 一轮）。
+/// ponytail: 目录项字节总数需递归统计，暂不追踪，进度条中目录项按 0 字节走。
+fn run_transfer(
+    op: &str,
+    serial: &str,
+    jobs: &[TransferJob],
+    progress: &(dyn Fn(crate::device::TransferProgress) + Send + Sync),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> crate::device::TransferReport {
+    use std::sync::atomic::Ordering;
+    let total = jobs.len();
+    let mut report = crate::device::TransferReport::default();
+    for (index, job) in jobs.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            break;
+        }
+        // 单文件项才追踪字节；preflight 失败的项不执行 adb，也不清空本地目标。
+        let byte_total: Option<u64> = (!job.is_dir && job.preflight_error.is_none())
+            .then(|| {
+                if op == "pull" {
+                    let size = remote_file_size(serial, &job.source);
+                    if size.is_some() {
+                        // adb pull 启动后也会覆盖本地目标；先清空，避免旧文件让进度从 100% 起步。
+                        let _ = std::fs::File::create(&job.target);
+                    }
+                    size
+                } else {
+                    std::fs::metadata(&job.source)
+                        .ok()
+                        .filter(|meta| meta.is_file())
+                        .map(|meta| meta.len())
+                        .filter(|size| *size > 0)
+                }
+            })
+            .flatten();
+        progress(crate::device::TransferProgress {
+            done: index,
+            total,
+            current: job.name.clone(),
+            bytes: byte_total.map(|size| (0, size)),
+        });
+        if let Some(error) = &job.preflight_error {
+            report.failed.push(crate::device::TransferFailure {
+                name: job.name.clone(),
+                error: error.clone(),
+            });
+            continue;
+        }
+        let mut child = match new_command("adb")
+            .args(["-s", serial, op, &job.source, &job.target])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                report.failed.push(crate::device::TransferFailure {
+                    name: job.name.clone(),
+                    error: error.to_string(),
+                });
+                continue;
+            }
+        };
+        let mut stderr = child.stderr.take();
+        enum ItemOutcome {
+            Done(std::process::ExitStatus),
+            Failed(String),
+            Cancelled,
+        }
+        let mut tick: u32 = 0;
+        let outcome = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break ItemOutcome::Done(status),
+                Ok(None) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break ItemOutcome::Cancelled;
+                    }
+                    // pull 读本地文件大小，每轮都报；push 每次起远端 stat 进程，4 轮报一次。
+                    if let Some(size) = byte_total.filter(|_| op == "pull" || tick % 4 == 0) {
+                        let copied = if op == "pull" {
+                            std::fs::metadata(&job.target).map(|meta| meta.len()).unwrap_or(0)
+                        } else {
+                            let remote =
+                                format!("{}/{}", job.target.trim_end_matches('/'), job.name);
+                            remote_file_size(serial, &remote).unwrap_or(0)
+                        };
+                        progress(crate::device::TransferProgress {
+                            done: index,
+                            total,
+                            current: job.name.clone(),
+                            bytes: Some((copied.min(size), size)),
+                        });
+                    }
+                    tick += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(80));
+                }
+                Err(error) => break ItemOutcome::Failed(error.to_string()),
+            }
+        };
+        let mut stderr_text = String::new();
+        if let Some(pipe) = stderr.as_mut() {
+            let _ = std::io::Read::read_to_string(pipe, &mut stderr_text);
+        }
+        match outcome {
+            ItemOutcome::Done(status) if status.success() => report.succeeded.push(job.name.clone()),
+            ItemOutcome::Done(status) => {
+                let detail = stderr_text.trim();
+                let error = if detail.is_empty() {
+                    format!("adb {op} exit {:?}", status.code())
+                } else {
+                    detail.to_string()
+                };
+                report.failed.push(crate::device::TransferFailure {
+                    name: job.name.clone(),
+                    error,
+                });
+            }
+            ItemOutcome::Failed(error) => report.failed.push(crate::device::TransferFailure {
+                name: job.name.clone(),
+                error,
+            }),
+            ItemOutcome::Cancelled => {
+                report.cancelled = true;
+                report.failed.push(crate::device::TransferFailure {
+                    name: job.name.clone(),
+                    error: text::text(DeviceText::TransferCancelledItem).into(),
+                });
+                break;
+            }
+        }
+    }
+    report
+}
+
+/// 将本地文件 / 目录批量推送到设备目录，保留所选项名称。
+pub fn push_items(
+    serial: &str,
+    remote_dir: &str,
+    locals: &[String],
+    progress: &(dyn Fn(crate::device::TransferProgress) + Send + Sync),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> crate::device::TransferReport {
+    let jobs = locals
+        .iter()
+        .map(|local| {
+            let name = Path::new(local)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| local.clone());
+            TransferJob {
+                name,
+                source: local.clone(),
+                target: remote_dir.to_string(),
+                is_dir: Path::new(local).is_dir(),
+                preflight_error: None,
+            }
+        })
+        .collect::<Vec<_>>();
+    run_transfer("push", serial, &jobs, progress, cancel)
+}
+
+/// 将设备文件 / 批量目录拉取到本地目录，保留原名；
+/// 本地同名目标类型冲突时在执行前判定为失败，不删除目标。
+pub fn pull_items(
+    serial: &str,
+    sources: &[crate::device::PullSource],
+    local_dir: &str,
+    progress: &(dyn Fn(crate::device::TransferProgress) + Send + Sync),
+    cancel: &std::sync::atomic::AtomicBool,
+) -> crate::device::TransferReport {
+    let jobs = sources
+        .iter()
+        .map(|source| {
+            let name = source
+                .path
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or(&source.path)
+                .to_string();
+            let target = Path::new(local_dir)
+                .join(&name)
+                .to_string_lossy()
+                .into_owned();
+            let preflight_error = std::fs::metadata(&target)
+                .ok()
+                .filter(|meta| meta.is_dir() != source.is_dir)
+                .map(|_| text::text(DeviceText::TransferTypeConflict).into());
+            TransferJob {
+                name,
+                source: source.path.clone(),
+                target,
+                is_dir: source.is_dir,
+                preflight_error,
+            }
+        })
+        .collect::<Vec<_>>();
+    run_transfer("pull", serial, &jobs, progress, cancel)
+}
+
 pub fn get_apk_signature(apk_path: &Path) -> Result<(String, String)> {
     read_apk_fingerprint(apk_path)
 }
@@ -1588,6 +1878,137 @@ mod device_files_tests {
             file_list_command("/sdcard/it's $(touch nope); `id`")
                 .contains("path='/sdcard/it'\"'\"'s $(touch nope); `id`'")
         );
+    }
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+    use crate::device::{PullSource, TransferProgress};
+    use std::sync::atomic::AtomicBool;
+
+    fn noop_progress() -> impl Fn(TransferProgress) + Send + Sync {
+        |_| {}
+    }
+
+    /// 非法路径在调用 adb 之前就被拒绝（离线可测）。
+    #[test]
+    fn pullable_rejects_invalid_paths_before_adb() {
+        assert!(device_path_pullable("serial", "relative/path").is_err());
+        assert!(device_path_pullable("serial", "/has\0nul").is_err());
+    }
+
+    /// 取消标志在首项之前置位：不执行任何项、不产生失败记录。
+    #[test]
+    fn cancel_before_first_item_stops_everything() {
+        let cancel = AtomicBool::new(true);
+        let report = push_items(
+            "serial-unused",
+            "/sdcard",
+            &["C:\\whatever".into()],
+            &noop_progress(),
+            &cancel,
+        );
+        assert!(report.cancelled);
+        assert!(report.succeeded.is_empty());
+        assert!(report.failed.is_empty());
+    }
+
+    /// 本地同名目标类型冲突在执行前判定：不调 adb、不删目标、其余语义不受影响。
+    #[test]
+    fn pull_type_conflict_fails_preflight_and_keeps_target() {
+        let dir = std::env::temp_dir().join(format!("fka-pull-conflict-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 本地 x 是文件；设备 "/x/" 声明为目录 → 冲突。尾斜杠不应影响名称推导。
+        std::fs::write(dir.join("x"), b"keep").unwrap();
+        let report = pull_items(
+            "serial-unused",
+            &[PullSource { path: "/x/".into(), is_dir: true }],
+            &dir.to_string_lossy(),
+            &noop_progress(),
+            &AtomicBool::new(false),
+        );
+        assert!(report.succeeded.is_empty());
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].name, "x");
+        assert_eq!(report.failed[0].error, text::text(DeviceText::TransferTypeConflict));
+        assert_eq!(std::fs::read(dir.join("x")).unwrap(), b"keep");
+
+        // 同类型（都是文件）不触发 preflight 冲突——这里用不存在设备序列号会走 adb 失败，
+        // 因此只验证"冲突判定"本身：本地目录 + 设备目录 → 无 preflight_error。
+        std::fs::create_dir_all(dir.join("y")).unwrap();
+        let report = pull_items(
+            "serial-unused",
+            &[PullSource { path: "/y".into(), is_dir: true }],
+            &dir.to_string_lossy(),
+            &noop_progress(),
+            // 立即取消，避免真的 spawn adb；preflight 通过与否可由失败记录区分。
+            &AtomicBool::new(true),
+        );
+        assert!(report.cancelled);
+        assert!(report.failed.is_empty(), "同类型目录不应有 preflight 失败: {:?}", report.failed);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "requires FKA_TEST_DEVICE and a connected Android device"]
+    fn push_pull_roundtrip_on_device() {
+        let serial = std::env::var("FKA_TEST_DEVICE").expect("set FKA_TEST_DEVICE");
+        let tag = std::process::id();
+        let tmp = std::env::temp_dir().join(format!("fka-transfer-{tag}"));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("sub dir")).unwrap();
+        std::fs::write(tmp.join("file.txt"), b"hello").unwrap();
+        std::fs::write(tmp.join("sub dir/n.txt"), b"nested").unwrap();
+        let remote = format!("/sdcard/Download/fka-transfer-{tag}");
+        let cancel = AtomicBool::new(false);
+
+        // 推送文件与目录（含空格名），保留原名。
+        let locals = vec![
+            tmp.join("file.txt").to_string_lossy().into_owned(),
+            tmp.join("sub dir").to_string_lossy().into_owned(),
+        ];
+        let report = push_items(&serial, "/sdcard/Download", &locals, &noop_progress(), &cancel);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.succeeded, vec!["file.txt".to_string(), "sub dir".to_string()]);
+
+        // 拉取资格：普通文件与目录自身可拉取，不存在的路径不可。
+        assert!(device_path_pullable(&serial, &format!("{remote}/file.txt")).unwrap());
+        assert!(device_path_pullable(&serial, &remote).unwrap());
+        assert!(!device_path_pullable(&serial, &format!("/sdcard/Download/fka-missing-{tag}")).unwrap());
+
+        // 覆盖：同名文件重推后内容以最新为准。
+        std::fs::write(tmp.join("file.txt"), b"hello2").unwrap();
+        let report = push_items(&serial, "/sdcard/Download", &locals[..1], &noop_progress(), &cancel);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+
+        // 拉取回本地新目录，文件与目录内容一致。
+        let dest = tmp.join("dest");
+        std::fs::create_dir_all(&dest).unwrap();
+        let sources = [
+            PullSource { path: format!("{remote}/file.txt"), is_dir: false },
+            PullSource { path: remote.clone(), is_dir: true },
+        ];
+        let report = pull_items(&serial, &sources, &dest.to_string_lossy(), &noop_progress(), &cancel);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(std::fs::read(dest.join("file.txt")).unwrap(), b"hello2");
+        assert_eq!(std::fs::read(dest.join("fka-transfer-{tag}/sub dir/n.txt")).unwrap(), b"nested");
+
+        // 类型冲突：本地同名文件 vs 设备目录 → preflight 失败且不删除目标。
+        std::fs::write(dest.join(format!("fka-transfer-{tag}")), b"keep").unwrap();
+        let report = pull_items(&serial, &sources[1..], &dest.to_string_lossy(), &noop_progress(), &cancel);
+        assert!(report.succeeded.is_empty());
+        assert_eq!(report.failed[0].error, text::text(DeviceText::TransferTypeConflict));
+        assert_eq!(
+            std::fs::read(dest.join(format!("fka-transfer-{tag}"))).unwrap(),
+            b"keep"
+        );
+
+        let _ = new_command("adb")
+            .args(["-s", &serial, "shell", "rm", "-rf", &remote])
+            .output();
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
 

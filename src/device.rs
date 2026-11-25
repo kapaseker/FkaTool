@@ -1,4 +1,10 @@
-use std::{fmt, future::Future, path::PathBuf, pin::Pin};
+use std::{
+    fmt,
+    future::Future,
+    path::PathBuf,
+    pin::Pin,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceState {
@@ -99,6 +105,50 @@ pub struct ProcessInfo {
 
 pub type DeviceTask<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
+/// 传输方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferDirection {
+    Push,
+    Pull,
+}
+
+/// 传输进度：按项计数；`bytes` 为当前单文件项的 (已传字节, 总字节)，
+/// 目录项或拿不到大小的项为 None。
+#[derive(Debug, Clone)]
+pub struct TransferProgress {
+    pub done: usize,
+    pub total: usize,
+    pub current: String,
+    pub bytes: Option<(u64, u64)>,
+}
+
+pub type TransferReporter = Box<dyn Fn(TransferProgress) + Send + Sync>;
+
+/// 取消标志：UI 设置 true，后端在每项开始前和 adb 子进程等待期间轮询。
+pub type TransferCancel = Arc<AtomicBool>;
+
+/// 单项失败记录。
+#[derive(Debug, Clone)]
+pub struct TransferFailure {
+    pub name: String,
+    pub error: String,
+}
+
+/// 拉取来源：设备路径 + 列表中标记的目录属性（不重新预扫）。
+#[derive(Debug, Clone)]
+pub struct PullSource {
+    pub path: String,
+    pub is_dir: bool,
+}
+
+/// 一次批量传输的汇总结果。
+#[derive(Debug, Clone, Default)]
+pub struct TransferReport {
+    pub succeeded: Vec<String>,
+    pub failed: Vec<TransferFailure>,
+    pub cancelled: bool,
+}
+
 pub trait DeviceBackend: Send + Sync {
     fn devices(&self) -> DeviceTask<'_, Vec<DeviceInfo>>;
     fn overview_props<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DeviceProp>> {
@@ -113,6 +163,32 @@ pub trait DeviceBackend: Send + Sync {
     ) -> DeviceTask<'a, SignatureInfo>;
     fn disks<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DiskInfo>>;
     fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>>;
+    /// 打开本地文件多选对话框；取消返回空 Vec（阻塞调用，须在后台线程执行）。
+    fn pick_local_files(&self) -> Vec<String>;
+    /// 打开本地目录多选对话框；取消返回空 Vec（阻塞调用，须在后台线程执行）。
+    fn pick_local_folders(&self) -> Vec<String>;
+    /// 打开本地目录单选对话框（拉取目的地）；取消返回 None（阻塞调用）。
+    fn pick_local_destination(&self) -> Option<String>;
+    /// 检查设备上指定路径能否拉取（不递归预扫目录内部）。
+    fn pullable<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, bool>;
+    /// 将本地文件/目录批量推送到设备目录，逐项执行、单项失败继续其余项。
+    fn push_files<'a>(
+        &self,
+        serial: &'a str,
+        remote_dir: &'a str,
+        local_paths: Vec<String>,
+        progress: TransferReporter,
+        cancel: TransferCancel,
+    ) -> DeviceTask<'a, TransferReport>;
+    /// 将设备文件/目录批量拉取到本地目录，逐项执行、单项失败继续其余项。
+    fn pull_files<'a>(
+        &self,
+        serial: &'a str,
+        sources: Vec<PullSource>,
+        local_dir: &'a str,
+        progress: TransferReporter,
+        cancel: TransferCancel,
+    ) -> DeviceTask<'a, TransferReport>;
     fn runtime<'a>(&self, serial: &'a str) -> DeviceTask<'a, RuntimeInfo>;
     fn load_packages(&self, serial: &str) -> Result<(), String>;
     fn kill_process(&self, serial: &str, name: &str) -> Result<(), String>;
@@ -179,6 +255,62 @@ mod native {
         fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
             Box::pin(async move {
                 platform::list_device_files(serial, path).map_err(|err| err.to_string())
+            })
+        }
+
+        fn pick_local_files(&self) -> Vec<String> {
+            platform::pick_local_files()
+        }
+
+        fn pick_local_folders(&self) -> Vec<String> {
+            platform::pick_local_folders()
+        }
+
+        fn pick_local_destination(&self) -> Option<String> {
+            platform::pick_local_destination()
+        }
+
+        fn pullable<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, bool> {
+            Box::pin(async move {
+                platform::device_path_pullable(serial, path).map_err(|err| err.to_string())
+            })
+        }
+
+        fn push_files<'a>(
+            &self,
+            serial: &'a str,
+            remote_dir: &'a str,
+            local_paths: Vec<String>,
+            progress: TransferReporter,
+            cancel: TransferCancel,
+        ) -> DeviceTask<'a, TransferReport> {
+            Box::pin(async move {
+                Ok(platform::push_items(
+                    serial,
+                    remote_dir,
+                    &local_paths,
+                    progress.as_ref(),
+                    &cancel,
+                ))
+            })
+        }
+
+        fn pull_files<'a>(
+            &self,
+            serial: &'a str,
+            sources: Vec<PullSource>,
+            local_dir: &'a str,
+            progress: TransferReporter,
+            cancel: TransferCancel,
+        ) -> DeviceTask<'a, TransferReport> {
+            Box::pin(async move {
+                Ok(platform::pull_items(
+                    serial,
+                    &sources,
+                    local_dir,
+                    progress.as_ref(),
+                    &cancel,
+                ))
             })
         }
 

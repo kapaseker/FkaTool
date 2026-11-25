@@ -4,7 +4,8 @@ use crate::{
     apk::example,
     device::{
         DeviceBackend, DeviceFile, DeviceInfo, DevicePermission, DeviceProp, DeviceState,
-        DeviceTask, DiskInfo, ProcessInfo, RuntimeInfo, SignatureInfo,
+        DeviceTask, DiskInfo, ProcessInfo, PullSource, RuntimeInfo, SignatureInfo, TransferCancel,
+        TransferFailure, TransferProgress, TransferReport, TransferReporter,
     },
 };
 
@@ -29,6 +30,53 @@ pub struct DemoDeviceBackend {
     pub wifi: Mutex<Scenario>,
     settings: Mutex<HashMap<String, String>>,
     stopped: Mutex<Vec<(String, String)>>,
+}
+
+impl DemoDeviceBackend {
+    /// 演示传输：逐项模拟耗时并上报进度，Scenario::Error 时全部失败，支持取消。
+    fn simulate_transfer(
+        &self,
+        op: &'static str,
+        names: Vec<String>,
+        progress: TransferReporter,
+        cancel: TransferCancel,
+    ) -> DeviceTask<'static, TransferReport> {
+        let executor = self.executor.clone().unwrap();
+        let scenario = *self.files.lock().unwrap();
+        Box::pin(async move {
+            let total = names.len();
+            let mut report = TransferReport::default();
+            for (index, name) in names.into_iter().enumerate() {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    report.cancelled = true;
+                    break;
+                }
+                progress(TransferProgress {
+                    done: index,
+                    total,
+                    current: name.clone(),
+                });
+                executor.timer(std::time::Duration::from_millis(400)).await;
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    report.cancelled = true;
+                    report.failed.push(TransferFailure {
+                        name,
+                        error: "已取消".into(),
+                    });
+                    break;
+                }
+                if matches!(scenario, Scenario::Error) {
+                    report.failed.push(TransferFailure {
+                        name,
+                        error: format!("adb {op} 失败：设备离线"),
+                    });
+                } else {
+                    report.succeeded.push(name);
+                }
+            }
+            Ok(report)
+        })
+    }
 }
 
 impl DeviceBackend for DemoDeviceBackend {
@@ -206,6 +254,64 @@ impl DeviceBackend for DemoDeviceBackend {
                 })
                 .collect())
         })
+    }
+
+    fn pick_local_files(&self) -> Vec<String> {
+        vec!["C:\\Demo\\report.pdf".into(), "C:\\Demo\\notes.txt".into()]
+    }
+
+    fn pick_local_folders(&self) -> Vec<String> {
+        vec!["C:\\Demo\\photos".into()]
+    }
+
+    fn pick_local_destination(&self) -> Option<String> {
+        Some("C:\\Demo\\Downloads".into())
+    }
+
+    fn pullable<'a>(&self, _: &'a str, path: &'a str) -> DeviceTask<'a, bool> {
+        let scenario = *self.files.lock().unwrap();
+        Box::pin(async move {
+            match scenario {
+                Scenario::Loading => pending().await,
+                Scenario::Error => Err("设备连接中断，无法确认拉取资格".into()),
+                // 演示规则：/data 下的路径无拉取权限，其余可拉取。
+                _ => Ok(!path.starts_with("/data")),
+            }
+        })
+    }
+
+    fn push_files<'a>(
+        &self,
+        _: &'a str,
+        _: &'a str,
+        local_paths: Vec<String>,
+        progress: TransferReporter,
+        cancel: TransferCancel,
+    ) -> DeviceTask<'a, TransferReport> {
+        self.simulate_transfer("push", local_paths, progress, cancel)
+    }
+
+    fn pull_files<'a>(
+        &self,
+        _: &'a str,
+        sources: Vec<PullSource>,
+        _: &'a str,
+        progress: TransferReporter,
+        cancel: TransferCancel,
+    ) -> DeviceTask<'a, TransferReport> {
+        let names = sources
+            .into_iter()
+            .map(|source| {
+                source
+                    .path
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&source.path)
+                    .to_string()
+            })
+            .collect();
+        self.simulate_transfer("pull", names, progress, cancel)
     }
 
     fn runtime<'a>(&self, serial: &'a str) -> DeviceTask<'a, RuntimeInfo> {

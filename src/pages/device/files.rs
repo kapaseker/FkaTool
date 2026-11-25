@@ -1,23 +1,30 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, atomic::AtomicBool},
+    time::Duration,
+};
 
 use gpui_kit::base::{
+    Popup,
     TestTextExt,
     input::{InputEvent, InputState},
 };
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
-    self, Animation, AnimationExt, AnyElement, ClickEvent, Context, Entity, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task,
-    Transformation, Window, percentage, px,
+    self, AnyElement, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, px,
 };
 use gpui_kit::{AppContext, TestSupportExt};
 
-use crate::device::{DeviceBackend, DeviceFile};
+use crate::device::{
+    DeviceBackend, DeviceFile, DeviceTask, PullSource, TransferCancel, TransferDirection,
+    TransferFailure, TransferProgress, TransferReport, TransferReporter,
+};
 use crate::resource::{
     icons::Icon,
     text::{self, DeviceText},
 };
-use crate::ui::{button, input, metrics, panel, scrollbar, table, theme};
+use crate::ui::{button, input, metrics, panel, progress, scrollbar, table, theme};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SortKey {
@@ -53,6 +60,50 @@ struct DirectorySession {
     ancestors: Vec<DirectoryFrame>,
 }
 
+/// 正在执行的传输（绑定发起时的设备与目录；切换 Tab / 设备不中断）。
+struct ActiveTransfer {
+    serial: String,
+    direction: TransferDirection,
+    done: usize,
+    total: usize,
+    current: String,
+    bytes: Option<(u64, u64)>,
+    cancel: TransferCancel,
+}
+
+/// 进度条比例：已完成项数叠加当前项字节占比；拿不到字节时退化为纯项数。
+fn transfer_ratio(done: usize, total: usize, bytes: Option<(u64, u64)>) -> f32 {
+    if total == 0 {
+        return 0.;
+    }
+    let frac = bytes
+        .map(|(copied, size)| {
+            if size > 0 {
+                copied as f32 / size as f32
+            } else {
+                0.
+            }
+        })
+        .unwrap_or(0.)
+        .clamp(0., 1.);
+    ((done as f32 + frac) / total as f32).clamp(0., 1.)
+}
+
+/// 一次传输结束后的汇总结果，按设备记忆，切回后仍可查看。
+#[derive(Clone)]
+struct TransferOutcome {
+    direction: TransferDirection,
+    report: TransferReport,
+}
+
+/// 右键目标（拉取资格检查通过后才会渲染菜单）。
+#[derive(Clone)]
+struct MenuTarget {
+    path: String,
+    name: String,
+    is_dir: bool,
+}
+
 pub struct FilesTab {
     backend: Arc<dyn DeviceBackend>,
     serial: Option<String>,
@@ -67,6 +118,11 @@ pub struct FilesTab {
     task: Option<Task<()>>,
     sort: (SortKey, bool),
     scroll: scrollbar::VerticalScroll,
+    active: Option<ActiveTransfer>,
+    poll_task: Option<Task<()>>,
+    outcomes: HashMap<String, TransferOutcome>,
+    menu: Option<MenuTarget>,
+    menu_generation: u64,
 }
 
 impl FilesTab {
@@ -102,6 +158,11 @@ impl FilesTab {
             task: None,
             sort: (SortKey::Name, true),
             scroll: scrollbar::VerticalScroll::default(),
+            active: None,
+            poll_task: None,
+            outcomes: HashMap::new(),
+            menu: None,
+            menu_generation: 0,
         }
     }
 
@@ -268,6 +329,363 @@ impl FilesTab {
         });
         entries
     }
+
+    fn transfer_busy(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// 推送入口：`folders` 决定选择本地目录还是文件；关闭选择框不启动任务。
+    fn push(&mut self, folders: bool, cx: &mut Context<Self>) {
+        let Some(serial) = self.serial.clone() else {
+            return;
+        };
+        if self.transfer_busy() {
+            return;
+        }
+        let remote_dir = self.directory.path.clone();
+        self.close_menu();
+        let backend = self.backend.clone();
+        let picker = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let paths = cx
+                .background_spawn(async move {
+                    if folders {
+                        picker.pick_local_folders()
+                    } else {
+                        picker.pick_local_files()
+                    }
+                })
+                .await;
+            if paths.is_empty() {
+                return;
+            }
+            let total = paths.len();
+            let (serial_for_task, dir_for_task) = (serial.clone(), remote_dir.clone());
+            let make = move |reporter: TransferReporter, cancel: TransferCancel| -> DeviceTask<'static, TransferReport> {
+                Box::pin(async move {
+                    backend
+                        .push_files(&serial_for_task, &dir_for_task, paths, reporter, cancel)
+                        .await
+                })
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.start_transfer(TransferDirection::Push, serial, remote_dir, total, make, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// 拉取入口（上下文菜单项触发）：先选本地目的地，关闭选择框不启动任务。
+    fn pull(&mut self, target: MenuTarget, cx: &mut Context<Self>) {
+        let Some(serial) = self.serial.clone() else {
+            return;
+        };
+        if self.transfer_busy() {
+            return;
+        }
+        self.close_menu();
+        let backend = self.backend.clone();
+        let picker = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let destination = cx
+                .background_spawn(async move { picker.pick_local_destination() })
+                .await;
+            let Some(local_dir) = destination else {
+                return;
+            };
+            let total = 1;
+            let serial_for_task = serial.clone();
+            let dir_for_task = local_dir.clone();
+            let make = move |reporter: TransferReporter, cancel: TransferCancel| -> DeviceTask<'static, TransferReport> {
+                Box::pin(async move {
+                    let sources = vec![PullSource {
+                        path: target.path.clone(),
+                        is_dir: target.is_dir,
+                    }];
+                    backend
+                        .pull_files(&serial_for_task, sources, &dir_for_task, reporter, cancel)
+                        .await
+                })
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.start_transfer(TransferDirection::Pull, serial, String::new(), total, make, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn start_transfer(
+        &mut self,
+        direction: TransferDirection,
+        serial: String,
+        remote_dir: String,
+        total: usize,
+        make: impl FnOnce(TransferReporter, TransferCancel) -> DeviceTask<'static, TransferReport> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.outcomes.remove(&serial);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let latest: Arc<Mutex<Option<TransferProgress>>> = Arc::new(Mutex::new(None));
+        let reporter: TransferReporter = {
+            let latest = latest.clone();
+            Box::new(move |progress| *latest.lock().unwrap() = Some(progress))
+        };
+        let task_cancel = cancel.clone();
+        self.active = Some(ActiveTransfer {
+            serial: serial.clone(),
+            direction,
+            done: 0,
+            total,
+            current: String::new(),
+            bytes: None,
+            cancel,
+        });
+        cx.notify();
+        self.poll_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+                let progress = latest.lock().unwrap().clone();
+                let alive = this
+                    .update(cx, |this, cx| {
+                        let Some(active) = this.active.as_mut() else {
+                            return false;
+                        };
+                        if let Some(progress) = progress
+                            && (active.done != progress.done
+                                || active.current != progress.current
+                                || active.bytes != progress.bytes)
+                        {
+                            active.done = progress.done;
+                            active.current = progress.current;
+                            active.bytes = progress.bytes;
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        }));
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { make(reporter, task_cancel).await })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.poll_task = None;
+                this.active = None;
+                let report = match result {
+                    Ok(report) => report,
+                    Err(error) => TransferReport {
+                        succeeded: Vec::new(),
+                        failed: vec![TransferFailure {
+                            name: text::text(match direction {
+                                TransferDirection::Push => DeviceText::TransferPushing,
+                                TransferDirection::Pull => DeviceText::TransferPulling,
+                            })
+                            .into(),
+                            error,
+                        }],
+                        cancelled: false,
+                    },
+                };
+                let refreshed = direction == TransferDirection::Push
+                    && this.serial.as_deref() == Some(serial.as_str())
+                    && this.directory.path == remote_dir;
+                this.outcomes.insert(serial, TransferOutcome { direction, report });
+                if refreshed {
+                    this.reload(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn cancel_transfer(&mut self, cx: &mut Context<Self>) {
+        if let Some(active) = self.active.as_ref() {
+            active.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            cx.notify();
+        }
+    }
+
+    fn close_menu(&mut self) {
+        self.menu_generation += 1;
+        self.menu = None;
+    }
+
+    /// 文件 Tab 底部传输条：进行中显示进度与取消，空闲显示该设备最近一次结果。
+    fn transfer_bar(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(active) = self.active.as_ref() {
+            let label = text::text(match active.direction {
+                TransferDirection::Push => DeviceText::TransferPushing,
+                TransferDirection::Pull => DeviceText::TransferPulling,
+            });
+            let progress = text::format(
+                DeviceText::TransferProgressFmt,
+                &[
+                    ("done", active.done.to_string().as_str()),
+                    ("total", active.total.to_string().as_str()),
+                    ("current", active.current.as_str()),
+                ],
+            );
+            let ratio = transfer_ratio(active.done, active.total, active.bytes);
+            return Some(
+                gpui::div()
+                    .id("files-transfer-bar")
+                    .flex()
+                    .flex_col()
+                    .gap(px(metrics::GAP_XS))
+                    .px(px(metrics::PAD))
+                    .py(px(metrics::GAP_SM))
+                    .border_t_1()
+                    .border_color(t.border)
+                    .child(
+                        gpui::div()
+                            .flex()
+                            .items_center()
+                            .gap(px(metrics::GAP_SM))
+                            .child(
+                                gpui::div()
+                                    .text_size(px(metrics::TEXT_SM))
+                                    .text_color(t.text_secondary)
+                                    .child(SharedString::from(label).test_text(label)),
+                            )
+                            .child(
+                                gpui::div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .text_ellipsis()
+                                    .text_size(px(metrics::TEXT_SM))
+                                    .text_color(t.text_weak)
+                                    .child(SharedString::from(progress.clone()).test_text(progress)),
+                            )
+                            .child(
+                                button::tiny_danger_icon(
+                                    "files-transfer-cancel",
+                                    Icon::Close,
+                                    text::text(DeviceText::TransferCancel),
+                                    t,
+                                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.cancel_transfer(cx);
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(progress::bar(t, ratio, t.primary))
+                    .test_support()
+                    .into_any_element(),
+            );
+        }
+        let outcome = self.serial.as_ref().and_then(|s| self.outcomes.get(s))?;
+        let ok = outcome.report.succeeded.len();
+        let fail = outcome.report.failed.len();
+        let head = if outcome.report.cancelled {
+            text::text(DeviceText::TransferCancelled)
+        } else {
+            text::text(match outcome.direction {
+                TransferDirection::Push => DeviceText::TransferPushDone,
+                TransferDirection::Pull => DeviceText::TransferPullDone,
+            })
+        };
+        let summary = text::format(
+            DeviceText::TransferResultFmt,
+            &[("ok", ok.to_string().as_str()), ("fail", fail.to_string().as_str())],
+        );
+        let failures: Vec<String> = outcome
+            .report
+            .failed
+            .iter()
+            .map(|f| {
+                text::format(
+                    DeviceText::TransferFailedItemFmt,
+                    &[("name", f.name.as_str()), ("error", f.error.as_str())],
+                )
+            })
+            .collect();
+        let serial = self.serial.clone().unwrap_or_default();
+        Some(
+            gpui::div()
+                .id("files-transfer-result")
+                .flex()
+                .flex_col()
+                .gap(px(metrics::GAP_XS))
+                .px(px(metrics::PAD))
+                .py(px(metrics::GAP_SM))
+                .border_t_1()
+                .border_color(t.border)
+                .child(
+                    gpui::div()
+                        .flex()
+                        .items_center()
+                        .gap(px(metrics::GAP_SM))
+                        .child(
+                            gpui::div()
+                                .text_size(px(metrics::TEXT_SM))
+                                .text_color(t.text_secondary)
+                                .child(SharedString::from(head).test_text(head)),
+                        )
+                        .child(
+                            gpui::div()
+                                .text_size(px(metrics::TEXT_SM))
+                                .text_color(if fail == 0 { t.text_weak } else { t.error })
+                                .child(SharedString::from(summary.clone()).test_text(summary)),
+                        )
+                        .child(gpui::div().flex_1())
+                        .child(
+                            button::icon_button(
+                                "files-transfer-close",
+                                Icon::Close,
+                                t,
+                                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.outcomes.remove(&serial);
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
+                )
+                .children(failures.into_iter().map(|line| {
+                    gpui::div()
+                        .text_size(px(metrics::TEXT_XS))
+                        .text_color(t.text_faint)
+                        .child(SharedString::from(line.clone()).test_text(line))
+                }))
+                .test_support()
+                .into_any_element(),
+        )
+    }
+
+    /// 右键行：先做拉取资格检查，通过后才把「拉取到本地」加入可用菜单项。
+    /// 菜单是否显示完全由可用菜单项列表是否为空决定；权限不足只导致该项
+    /// 不进入列表（没有可显示项 → 不渲染菜单），检查未完成或失败同样如此。
+    fn open_menu(&mut self, target: MenuTarget, cx: &mut Context<Self>) {
+        if self.serial.is_none() || self.transfer_busy() {
+            return;
+        }
+        self.menu_generation += 1;
+        let generation = self.menu_generation;
+        self.menu = None;
+        let backend = self.backend.clone();
+        let serial = self.serial.clone().unwrap();
+        let path = target.path.clone();
+        cx.spawn(async move |this, cx| {
+            let pullable = cx
+                .background_spawn(async move { backend.pullable(&serial, &path).await })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // 检查未完成（已被新右键取代）或失败 / 不可拉取 → 可用项为空，不显示菜单。
+                if this.menu_generation != generation || !matches!(pullable, Ok(true)) {
+                    return;
+                }
+                this.menu = Some(target);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 fn is_ancestor(parent: &str, path: &str) -> bool {
@@ -402,17 +820,26 @@ impl Render for FilesTab {
                     .into_any_element(),
             );
         }
+        let menu_path = self.menu.as_ref().map(|menu| menu.path.clone());
         for entry in self.sorted() {
             let path = normalize_path(&self.directory.path, &entry.name).unwrap();
             let is_dir = entry.is_dir;
-            rows.push(
-                table::row(&t)
+            let menu_target = MenuTarget {
+                path: path.clone(),
+                name: entry.name.clone(),
+                is_dir,
+            };
+            let click_path = path.clone();
+            let row = table::row(&t)
                     .id(SharedString::from(format!("files-entry-{}", entry.name)))
                     .when(is_dir, |row| row.cursor_pointer())
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         if is_dir && event.click_count() == 2 {
-                            this.open_directory(path.clone(), cx);
+                            this.open_directory(click_path.clone(), cx);
                         }
+                    }))
+                    .on_aux_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.open_menu(menu_target.clone(), cx);
                     }))
                     .child(
                         gpui::div()
@@ -454,13 +881,33 @@ impl Render for FilesTab {
                     ))
                     .child(table::td(Some(156.), false, true, entry.modified_text, &t))
                     .child(table::td(Some(116.), false, true, entry.permissions, &t))
-                    .test_support()
-                    .into_any_element(),
+                    .test_support();
+            // 菜单是否显示完全由「可用菜单项列表是否为空」决定：当前唯一项
+            // 「拉取到本地」需拉取资格检查通过才会进入列表。资格检查未通过、
+            // 未完成或失败时列表为空，这里就不提供 content，菜单整体不渲染——
+            // 不显示的原因是「没有可显示的菜单项」，而非「因权限问题隐藏菜单」；
+            // 权限问题只参与拉取资格判断。
+            let popup = Popup::new(
+                SharedString::from(format!("files-menu-{}", path)),
+                row,
             );
+            let popup = if menu_path.as_deref() == Some(path.as_str()) {
+                let target = self.menu.clone().unwrap();
+                popup.content(context_menu(&t, target, cx))
+            } else {
+                popup
+            };
+            rows.push(popup.into_any_element());
         }
         gpui::div()
             .id("files-content")
             .relative()
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                if this.menu.is_some() {
+                    this.close_menu();
+                    cx.notify();
+                }
+            }))
             .flex()
             .flex_col()
             .h_full()
@@ -477,12 +924,50 @@ impl Render for FilesTab {
                     .child(
                         gpui::div()
                             .p(px(metrics::PAD))
-                            .child(input::field(
-                                "files-path",
-                                &self.path_input,
-                                Some(Icon::Folder),
-                                &t,
-                            ))
+                            .flex()
+                            .flex_col()
+                            .gap(px(metrics::GAP_SM))
+                            .child(
+                                gpui::div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(metrics::GAP_SM))
+                                    .child(
+                                        gpui::div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .child(input::field(
+                                                "files-path",
+                                                &self.path_input,
+                                                Some(Icon::Folder),
+                                                &t,
+                                            )),
+                                    )
+                                    .child(
+                                        button::secondary_icon(
+                                            "files-push-dir",
+                                            Icon::Upload,
+                                            text::text(DeviceText::PushDir),
+                                            &t,
+                                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                                this.push(true, cx);
+                                            }),
+                                        )
+                                        .disabled(self.transfer_busy() || self.serial.is_none()),
+                                    )
+                                    .child(
+                                        button::secondary_icon(
+                                            "files-push-file",
+                                            Icon::Upload,
+                                            text::text(DeviceText::PushFile),
+                                            &t,
+                                            cx.listener(|this, _: &ClickEvent, _, cx| {
+                                                this.push(false, cx);
+                                            }),
+                                        )
+                                        .disabled(self.transfer_busy() || self.serial.is_none()),
+                                    ),
+                            )
                             .children(self.error.as_ref().map(|error| {
                                 gpui::div()
                                     .id("files-path-error")
@@ -558,10 +1043,63 @@ impl Render for FilesTab {
                             )
                             .children(self.loading.then(|| loading_overlay(&t)))
                             .test_support(),
-                    ),
+                    )
+                    .children(self.transfer_bar(&t, cx))
             )
             .test_support()
     }
+}
+
+/// 右键上下文菜单：可用菜单项列表为空时调用方不会渲染此内容。
+/// 当前唯一项为「拉取到本地」，其资格由异步拉取检查决定。
+fn context_menu(
+    t: &theme::AppTokens,
+    target: MenuTarget,
+    cx: &mut Context<FilesTab>,
+) -> impl IntoElement {
+    let path = target.path.clone();
+    let name = target.name.clone();
+    let is_dir = target.is_dir;
+    gpui::div()
+        .id("files-context-menu")
+        .flex()
+        .flex_col()
+        .py(px(4.))
+        .min_w(px(148.))
+        .rounded(px(metrics::RADIUS))
+        .bg(t.panel)
+        .border_1()
+        .border_color(t.border)
+        .child(
+            gpui::div()
+                .id("files-menu-pull")
+                .flex()
+                .items_center()
+                .gap(px(metrics::GAP_SM))
+                .px(px(metrics::PAD))
+                .py(px(6.))
+                .cursor_pointer()
+                .text_size(px(metrics::TEXT_MD))
+                .text_color(t.text_secondary)
+                .hover(|el| el.bg(t.hover))
+                .child(button::svg_icon(Icon::Download, 14., t.primary))
+                .child(
+                    SharedString::from(text::text(DeviceText::PullTo))
+                        .test_text(text::text(DeviceText::PullTo)),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.pull(
+                        MenuTarget {
+                            path: path.clone(),
+                            name: name.clone(),
+                            is_dir,
+                        },
+                        cx,
+                    );
+                }))
+                .test_support(),
+        )
+        .test_support()
 }
 
 fn loading_overlay(t: &theme::AppTokens) -> impl IntoElement {
@@ -572,46 +1110,15 @@ fn loading_overlay(t: &theme::AppTokens) -> impl IntoElement {
         .occlude()
         .bg(t.panel)
         .flex()
-        .items_center()
-        .justify_center()
+        .flex_col()
         .child(
             gpui::div()
-                .id("files-loading-status")
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(metrics::PAD))
-                .child(
-                    gpui::div()
-                        .id("files-loading-spinner")
-                        .size(px(32.))
-                        .child(
-                            gpui::svg()
-                                .path(Icon::Loading.path())
-                                .size_full()
-                                .text_color(t.primary)
-                                .with_animation(
-                                    "files-loading-spin",
-                                    Animation::new(Duration::from_millis(900)).repeat(),
-                                    |svg, delta| {
-                                        svg.with_transformation(Transformation::rotate(percentage(
-                                            delta,
-                                        )))
-                                    },
-                                ),
-                        )
-                        .test_support(),
-                )
-                .child(
-                    gpui::div()
-                        .font_family(t.sans.clone())
-                        .text_size(px(metrics::TEXT_MD))
-                        .text_color(t.text_secondary)
-                        .child(
-                            SharedString::from(text::text(DeviceText::FilesLoading))
-                                .test_text(text::text(DeviceText::FilesLoading)),
-                        ),
-                )
+                .id("files-loading-skeleton")
+                .px(px(metrics::PAD_X))
+                .child(table::skeleton(
+                    t,
+                    &[0.85, 0.6, 0.75, 0.5, 0.9, 0.65, 0.4, 0.8],
+                ))
                 .test_support(),
         )
         .test_support()
@@ -629,9 +1136,40 @@ mod tests {
     use gpui_kit::test::TestWindowExt;
     use std::sync::Mutex;
 
+    /// 传输测试桩配置：pullable 的返回、pick 的返回值与调用记录。
+    #[derive(Default)]
+    struct TransferStub {
+        pullable: Option<Result<bool, String>>,
+        local_files: Vec<String>,
+        local_folders: Vec<String>,
+        destination: Option<String>,
+        picks: Vec<&'static str>,
+        transfers: Vec<(&'static str, Vec<String>)>,
+    }
+
     #[derive(Default)]
     struct Backend {
         requests: Mutex<Vec<(String, String)>>,
+        transfer: Mutex<TransferStub>,
+    }
+    impl Backend {
+        fn configure(&self, stub: TransferStub) {
+            *self.transfer.lock().unwrap() = stub;
+        }
+        fn picks(&self) -> Vec<&'static str> {
+            self.transfer.lock().unwrap().picks.clone()
+        }
+        fn transfers(&self) -> Vec<(&'static str, Vec<String>)> {
+            self.transfer.lock().unwrap().transfers.clone()
+        }
+        fn transfers_record(&self, op: &'static str, names: &[String]) {
+            self
+                .transfer
+                .lock()
+                .unwrap()
+                .transfers
+                .push((op, names.to_vec()));
+        }
     }
     impl DeviceBackend for Backend {
         fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
@@ -654,6 +1192,94 @@ mod tests {
                         file("a.txt", false, 10, 2),
                     ]),
                 }
+            })
+        }
+        fn pick_local_files(&self) -> Vec<String> {
+            let mut stub = self.transfer.lock().unwrap();
+            stub.picks.push("files");
+            stub.local_files.clone()
+        }
+        fn pick_local_folders(&self) -> Vec<String> {
+            let mut stub = self.transfer.lock().unwrap();
+            stub.picks.push("folders");
+            stub.local_folders.clone()
+        }
+        fn pick_local_destination(&self) -> Option<String> {
+            let mut stub = self.transfer.lock().unwrap();
+            stub.picks.push("destination");
+            stub.destination.clone()
+        }
+        fn pullable<'a>(&self, _: &'a str, _: &'a str) -> DeviceTask<'a, bool> {
+            let result = self
+                .transfer
+                .lock()
+                .unwrap()
+                .pullable
+                .clone()
+                .unwrap_or(Ok(true));
+            Box::pin(async move { result })
+        }
+        fn push_files<'a>(
+            &self,
+            _: &'a str,
+            _: &'a str,
+            local_paths: Vec<String>,
+            progress: TransferReporter,
+            cancel: TransferCancel,
+        ) -> DeviceTask<'a, TransferReport> {
+            let names = local_paths
+                .iter()
+                .map(|path| path.rsplit(['/', '\\']).next().unwrap_or(path).into())
+                .collect::<Vec<String>>();
+            self.transfers_record("push", &names);
+            Box::pin(async move {
+                for (index, name) in names.iter().enumerate() {
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        return Ok(TransferReport {
+                            succeeded: names[..index].into(),
+                            failed: Vec::new(),
+                            cancelled: true,
+                        });
+                    }
+                    progress(TransferProgress {
+                        done: index,
+                        total: names.len(),
+                        current: name.clone(),
+                        bytes: None,
+                    });
+                }
+                Ok(TransferReport {
+                    succeeded: names,
+                    failed: Vec::new(),
+                    cancelled: false,
+                })
+            })
+        }
+        fn pull_files<'a>(
+            &self,
+            _: &'a str,
+            sources: Vec<PullSource>,
+            _: &'a str,
+            progress: TransferReporter,
+            _: TransferCancel,
+        ) -> DeviceTask<'a, TransferReport> {
+            let names = sources
+                .into_iter()
+                .map(|source| source.path.rsplit('/').next().unwrap_or("").into())
+                .collect::<Vec<String>>();
+            self.transfers_record("pull", &names);
+            Box::pin(async move {
+                progress(TransferProgress {
+                    done: 0,
+                    total: names.len(),
+                    current: names.first().cloned().unwrap_or_default(),
+                    bytes: None,
+                });
+                Ok(TransferReport {
+                    succeeded: names,
+                    failed: Vec::new(),
+                    cancelled: false,
+                })
             })
         }
         fn devices(&self) -> DeviceTask<'_, Vec<DeviceInfo>> {
@@ -1109,15 +1735,14 @@ mod tests {
         drive(cx, window, |window, cx| {
             let content = window.find("files-directory-view").bounds();
             let overlay = window.find("files-loading-overlay").bounds();
-            let status = window.find("files-loading-status").bounds();
             assert_eq!(overlay, content);
             let address = window.find("files-path").bounds();
             let header = window.find("files-sort-size").bounds();
             assert!(address.origin.y + address.size.height <= overlay.origin.y);
             assert!(header.origin.y + header.size.height <= overlay.origin.y);
-            assert!((status.center().x - overlay.center().x).abs() < px(1.));
-            assert!((status.center().y - overlay.center().y).abs() < px(1.));
-            assert!(window.find("files-loading-spinner").bounds().size.height >= px(32.));
+            let skeleton = window.find("files-loading-skeleton").bounds();
+            assert!(skeleton.origin.y >= overlay.origin.y);
+            assert!(skeleton.size.width <= overlay.size.width);
             let sort = tab.read(cx).sort;
             window.click("files-sort-size", cx);
             assert!(
@@ -1162,10 +1787,7 @@ mod tests {
         cx.run_until_parked();
         drive(cx, window, |window, cx| {
             assert!(tab.read(cx).loading);
-            assert!(crate::resource::text::has(
-                &crate::resource::text::rendered_texts(window),
-                text::text(DeviceText::FilesLoading)
-            ));
+            assert!(window.try_find("files-loading-skeleton").is_some());
             tab.update(cx, |tab, cx| {
                 tab.on_deactivate();
                 tab.on_activate("two".into(), cx);
@@ -1176,6 +1798,311 @@ mod tests {
             assert!(!tab.read(cx).loading);
             assert_eq!(tab.read(cx).serial.as_deref(), Some("two"));
             assert_eq!(tab.read(cx).directory.path, "/");
+        });
+    }
+
+    fn right_click(window: &mut Window, id: &'static str, cx: &mut App) {
+        let position = window.find(id).bounds().center();
+        window.dispatch_event(
+            MouseDownEvent {
+                position,
+                button: MouseButton::Right,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            MouseUpEvent {
+                position,
+                button: MouseButton::Right,
+                ..Default::default()
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    }
+
+    fn active_transfer(total: usize) -> ActiveTransfer {
+        ActiveTransfer {
+            serial: "one".into(),
+            direction: TransferDirection::Push,
+            done: 2,
+            total,
+            current: "a.txt".into(),
+            bytes: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[test]
+    fn transfer_ratio_covers_item_and_byte_progress() {
+        assert_eq!(transfer_ratio(0, 1, None), 0.);
+        assert!((transfer_ratio(3, 10, None) - 0.3).abs() < 1e-6);
+        // 单文件：条走字节占比。
+        assert!((transfer_ratio(0, 1, Some((50, 200))) - 0.25).abs() < 1e-6);
+        // 多项：已完成项 + 当前项字节占比。
+        assert!((transfer_ratio(1, 2, Some((50, 100))) - 0.75).abs() < 1e-6);
+        // 旧远端文件偏大等异常读数钳制在 [0,1]。
+        assert_eq!(transfer_ratio(0, 1, Some((999, 100))), 1.);
+        assert_eq!(transfer_ratio(0, 0, None), 0.);
+    }
+
+    #[gpui_kit::test]
+    fn context_menu_shown_only_when_pullable_check_passes(cx: &mut gpui_kit::TestAppContext) {
+        let (window, tab, backend) = setup(cx);
+        // 检查未通过（不可拉取）：可用菜单项为空 → 不渲染菜单。
+        backend.configure(TransferStub {
+            pullable: Some(Ok(false)),
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            right_click(window, "files-entry-a.txt", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            assert!(window.try_find("files-context-menu").is_none());
+            assert!(tab.read(cx).menu.is_none());
+        });
+        // 检查失败：同样没有可用项，不显示菜单，也不新增错误提示。
+        backend.configure(TransferStub {
+            pullable: Some(Err("设备离线".into())),
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            right_click(window, "files-entry-a.txt", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, _cx| {
+            assert!(window.try_find("files-context-menu").is_none());
+            assert!(window.try_find("files-path-error").is_none());
+        });
+        // 检查通过：菜单与唯一菜单项出现；点击菜单项外的左键关闭菜单。
+        backend.configure(TransferStub {
+            pullable: Some(Ok(true)),
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            right_click(window, "files-entry-a.txt", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            assert!(window.try_find("files-context-menu").is_some());
+            assert!(window.try_find("files-menu-pull").is_some());
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                text::text(DeviceText::PullTo)
+            ));
+            window.click("files-sort-name", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, _cx| {
+            assert!(window.try_find("files-context-menu").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn parent_row_has_no_context_menu(cx: &mut gpui_kit::TestAppContext) {
+        let (window, tab, _) = setup(cx);
+        drive(cx, window, |_window, cx| {
+            tab.update(cx, |tab, cx| tab.open_directory("/a".into(), cx))
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            right_click(window, "files-parent", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, _cx| {
+            assert!(window.try_find("files-context-menu").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn pull_menu_item_picks_destination_then_starts_transfer(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            pullable: Some(Ok(true)),
+            destination: Some("C:\\Downloads".into()),
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            right_click(window, "files-entry-a.txt", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            window.click("files-menu-pull", cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(backend.picks(), ["destination"]);
+        assert_eq!(backend.transfers(), [("pull", vec!["a.txt".into()])]);
+        drive(cx, window, |window, _cx| {
+            // 拉取完成后结果条显示成功汇总。
+            assert!(window.try_find("files-transfer-result").is_some());
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                text::text(DeviceText::TransferPullDone)
+            ));
+            assert!(window.try_find("files-context-menu").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn closing_destination_picker_does_not_start_transfer(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, _tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            pullable: Some(Ok(true)),
+            destination: None,
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            right_click(window, "files-entry-a.txt", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            window.click("files-menu-pull", cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(backend.transfers(), []);
+        drive(cx, window, |window, _cx| {
+            assert!(window.try_find("files-transfer-result").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn push_starts_transfer_and_shows_progress_bar(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            local_files: vec!["C:\\tmp\\a.txt".into(), "C:\\tmp\\b.log".into()],
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            window.click("files-push-file", cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(backend.picks(), ["files"]);
+        assert_eq!(
+            backend.transfers(),
+            [("push", vec!["a.txt".into(), "b.log".into()])]
+        );
+        drive(cx, window, |window, cx| {
+            // 完成后进度条切换为结果汇总。
+            assert!(window.try_find("files-transfer-result").is_some());
+            assert!(window.try_find("files-transfer-bar").is_none());
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                text::text(DeviceText::TransferPushDone)
+            ));
+            // 结果可关闭。
+            window.click("files-transfer-close", cx);
+        });
+        drive(cx, window, |window, _cx| {
+            assert!(window.try_find("files-transfer-result").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn push_button_disabled_while_transferring(cx: &mut gpui_kit::TestAppContext) {
+        let (window, tab, backend) = setup(cx);
+        drive(cx, window, |window, cx| {
+            tab.update(cx, |tab, cx| {
+                tab.active = Some(active_transfer(5));
+                cx.notify();
+            });
+            window.render_frame(cx);
+            // 进行中：底部显示进度条与取消按钮，推送按钮禁用。
+            assert!(window.try_find("files-transfer-bar").is_some());
+            assert!(window.try_find("files-transfer-cancel").is_some());
+            window.click("files-push-file", cx);
+            window.click("files-push-dir", cx);
+        });
+        cx.run_until_parked();
+        assert!(backend.picks().is_empty());
+        drive(cx, window, |window, cx| {
+            // 取消：置位取消标志，任务结束前按钮仍保持禁用。
+            window.click("files-transfer-cancel", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |_window, cx| {
+            assert!(
+                tab.read(cx)
+                    .active
+                    .as_ref()
+                    .unwrap()
+                    .cancel
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn pull_blocked_while_transferring_and_result_survives_tab_switch(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            pullable: Some(Ok(true)),
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            tab.update(cx, |tab, cx| {
+                tab.active = Some(active_transfer(3));
+                cx.notify();
+            });
+            window.render_frame(cx);
+            right_click(window, "files-entry-a.txt", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            // 传输进行中右键不弹出菜单。
+            assert!(window.try_find("files-context-menu").is_none());
+            tab.update(cx, |tab, cx| {
+                tab.active = None;
+                tab.outcomes.insert(
+                    "one".into(),
+                    TransferOutcome {
+                        direction: TransferDirection::Pull,
+                        report: TransferReport {
+                            succeeded: vec!["a.txt".into()],
+                            failed: vec![TransferFailure {
+                                name: "z-dir".into(),
+                                error: "同名类型冲突".into(),
+                            }],
+                            cancelled: true,
+                        },
+                    },
+                );
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("files-transfer-result").is_some());
+            // 切走再切回，结果仍可查看。
+            tab.update(cx, |tab, cx| {
+                tab.on_deactivate();
+                tab.on_activate("two".into(), cx);
+            });
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            assert!(window.try_find("files-transfer-result").is_none());
+            tab.update(cx, |tab, cx| {
+                tab.on_deactivate();
+                tab.on_activate("one".into(), cx);
+            });
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, _cx| {
+            assert!(window.try_find("files-transfer-result").is_some());
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                text::text(DeviceText::TransferCancelled)
+            ));
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                "z-dir：同名类型冲突"
+            ));
         });
     }
 }
