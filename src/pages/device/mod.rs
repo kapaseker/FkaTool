@@ -190,13 +190,12 @@ impl DevicePage {
     }
 
     fn select_device(&mut self, serial: String, cx: &mut Context<Self>) {
+        // 再次点击已选中的设备不做任何处理；取消选择仅在设备离线时发生。
+        if self.selected.as_deref() == Some(serial.as_str()) {
+            return;
+        }
         self.stop_polling(cx);
-        // 再次点击已选中的设备 = 取消选择。
-        self.selected = if self.selected.as_deref() == Some(serial.as_str()) {
-            None
-        } else {
-            Some(serial)
-        };
+        self.selected = Some(serial);
         self.activate_tab(cx);
         cx.notify();
     }
@@ -1086,7 +1085,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn selection_is_manual_toggles_and_clears_when_device_is_gone(cx: &mut TestAppContext) {
+    fn selection_is_manual_and_clears_when_device_is_gone(cx: &mut TestAppContext) {
         cx.update(crate::ui::init);
         let db = Arc::new(Db::in_memory().unwrap());
         let (page, cx) = cx.add_window_view(|window, cx| {
@@ -1102,13 +1101,15 @@ mod tests {
         cx.update(|window, cx| window.render_frame(cx));
         cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), None));
 
-        // 点击选中，再次点击取消。
+        // 点击选中，再次点击保持选中。
         cx.update(|window, cx| window.click("device-emulator-5554", cx));
         cx.update(|_, cx| {
             assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554"))
         });
         cx.update(|window, cx| window.click("device-emulator-5554", cx));
-        cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), None));
+        cx.update(|_, cx| {
+            assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554"))
+        });
 
         // 选中后设备从列表消失 → 清空，不自动切到其它设备。
         cx.update(|window, cx| window.click("device-emulator-5554", cx));
