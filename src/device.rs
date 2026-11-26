@@ -112,14 +112,15 @@ pub enum TransferDirection {
     Pull,
 }
 
-/// 传输进度：按项计数；`bytes` 为当前单文件项的 (已传字节, 总字节)，
-/// 目录项或拿不到大小的项为 None。
+/// 传输进度：按项计数；`fraction` 为当前项的 (分子, 分母)——
+/// 单文件项是字节 (已传, 总量)，目录项是文件数 (已完成, 总数)，
+/// 拿不到的项（类型未知、预扫描失败、空目录）为 None。
 #[derive(Debug, Clone)]
 pub struct TransferProgress {
     pub done: usize,
     pub total: usize,
     pub current: String,
-    pub bytes: Option<(u64, u64)>,
+    pub fraction: Option<(u64, u64)>,
 }
 
 pub type TransferReporter = Box<dyn Fn(TransferProgress) + Send + Sync>;

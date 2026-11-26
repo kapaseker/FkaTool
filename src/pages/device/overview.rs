@@ -16,6 +16,10 @@ use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
 use crate::ui::{button, metrics, panel, progress, scrollbar, table, theme, toast};
 
+/// 签名"不确定进度"流光的循环周期：光点从轨道左端滑到右端一轮的时长。
+/// 属循环动画周期，非过渡时长，故不复用 `metrics::ANIM_MS`。
+const SIGNATURE_FLOW_CYCLE_MS: u64 = 1200;
+
 /// 概览 Tab：设备信息（getprop 节选）+ 系统签名。
 pub struct OverviewTab {
     backend: Arc<dyn DeviceBackend>,
@@ -256,7 +260,7 @@ impl OverviewTab {
                         .bg(t.primary)
                         .with_animation(
                             "signature-flow",
-                            Animation::new(Duration::from_millis(1100)).repeat(),
+                            Animation::new(Duration::from_millis(SIGNATURE_FLOW_CYCLE_MS)).repeat(),
                             |bar, delta| bar.ml(gpui::relative(delta)),
                         ),
                 )

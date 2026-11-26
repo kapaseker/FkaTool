@@ -160,7 +160,7 @@ impl RenderOnce for Scrollbar {
             } else {
                 IDLE_THICKNESS
             },
-            Transition::new(Duration::from_millis(150)).easing(Easing::Ease),
+            Transition::new(Duration::from_millis(super::metrics::ANIM_MS)).easing(Easing::Ease),
             window,
             cx,
         );

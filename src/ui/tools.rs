@@ -79,6 +79,9 @@ pub struct ToolRotation {
     pub phase: RotPhase,
 }
 
+/// 每个徽章在状态栏轮播位的总周期（毫秒），含淡入淡出。
+const BADGE_CYCLE_MS: u64 = 3200;
+
 impl ToolRotation {
     pub fn new() -> Self {
         Self {
@@ -89,7 +92,9 @@ impl ToolRotation {
 
     pub fn start<V: 'static>(state: fn(&mut V) -> &mut Self, cx: &mut Context<V>) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            let mut delay = Duration::from_millis(3200);
+            // 每个徽章占用轮播位的总周期恒定 = BADGE_CYCLE_MS：
+            // 静置 + 淡出（ANIM_MS）= 3200ms；淡入动画与下一段静置并行，不另占时间。
+            let delay = Duration::from_millis(BADGE_CYCLE_MS - super::metrics::ANIM_MS);
             loop {
                 cx.background_executor().timer(delay).await;
                 if this
@@ -102,7 +107,7 @@ impl ToolRotation {
                     break;
                 }
                 cx.background_executor()
-                    .timer(Duration::from_millis(180))
+                    .timer(Duration::from_millis(super::metrics::ANIM_MS))
                     .await;
                 if this
                     .update(cx, |this, cx| {
@@ -115,7 +120,6 @@ impl ToolRotation {
                 {
                     break;
                 }
-                delay = Duration::from_millis(3020);
             }
         })
     }

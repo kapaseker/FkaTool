@@ -7,7 +7,7 @@ use gpui_kit::gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, ease_in_out, px,
 };
 
-use super::metrics::{GAP_SM, PAD, STATUS_H, TEXT_XS};
+use super::metrics::{ANIM_MS, GAP_SM, PAD, STATUS_H, TEXT_XS};
 use super::theme::AppTokens;
 use crate::resource::text::{self, ShellText};
 use crate::resource::strings;
@@ -18,7 +18,7 @@ pub struct ToolBadge {
     pub ok: bool,
 }
 
-/// 轮播过渡阶段。原型是 180ms 淡出 → 换文案与状态点 → 180ms 淡入；
+/// 轮播过渡阶段。统一过渡时长 `metrics::ANIM_MS`：淡出 → 换文案与状态点 → 淡入；
 /// `Idle` 用于首次渲染，避免开机时文字从透明淡入。
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RotPhase {
@@ -67,7 +67,7 @@ pub fn status_bar(
             label
                 .with_animation(
                     format!("tool-rot-{}-{cycle}", if fading_out { "out" } else { "in" }),
-                    Animation::new(Duration::from_millis(180)).with_easing(ease_in_out),
+                    Animation::new(Duration::from_millis(ANIM_MS)).with_easing(ease_in_out),
                     move |el, delta| el.opacity(if fading_out { 1. - delta } else { delta }),
                 )
                 .into_any_element()

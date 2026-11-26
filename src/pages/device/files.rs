@@ -1,18 +1,20 @@
 use std::{
     collections::HashMap,
+    cell::Cell,
+    rc::Rc,
     sync::{Arc, Mutex, atomic::AtomicBool},
     time::Duration,
 };
 
 use gpui_kit::base::{
-    Popup,
-    TestTextExt,
+    Popup, TestTextExt,
     input::{InputEvent, InputState},
 };
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
-    self, AnyElement, ClickEvent, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, px,
+    self, Animation, AnimationExt, AnyElement, ClickEvent, Context, Entity, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
+    Task, Window, canvas, ease_in_out, px,
 };
 use gpui_kit::{AppContext, TestSupportExt};
 
@@ -67,19 +69,20 @@ struct ActiveTransfer {
     done: usize,
     total: usize,
     current: String,
-    bytes: Option<(u64, u64)>,
+    fraction: Option<(u64, u64)>,
     cancel: TransferCancel,
 }
 
-/// 进度条比例：已完成项数叠加当前项字节占比；拿不到字节时退化为纯项数。
-fn transfer_ratio(done: usize, total: usize, bytes: Option<(u64, u64)>) -> f32 {
+/// 进度条比例：已完成项数叠加当前项占比（单文件为字节、目录为文件数）；
+/// 拿不到占比时退化为纯项数。
+fn transfer_ratio(done: usize, total: usize, fraction: Option<(u64, u64)>) -> f32 {
     if total == 0 {
         return 0.;
     }
-    let frac = bytes
-        .map(|(copied, size)| {
-            if size > 0 {
-                copied as f32 / size as f32
+    let frac = fraction
+        .map(|(num, den)| {
+            if den > 0 {
+                num as f32 / den as f32
             } else {
                 0.
             }
@@ -121,9 +124,23 @@ pub struct FilesTab {
     active: Option<ActiveTransfer>,
     poll_task: Option<Task<()>>,
     outcomes: HashMap<String, TransferOutcome>,
+    /// 全部成功的结果条自动消失倒计时：serial → 剩余秒数。
+    result_countdowns: HashMap<String, u32>,
+    /// 正在播放退出动画的结果条 serial。
+    result_exiting: Option<String>,
+    result_timer: Option<Task<()>>,
     menu: Option<MenuTarget>,
+    /// 右键位置相对行左缘的水平偏移，菜单内容整体右移该值（跟随鼠标 x）。
+    menu_dx: Option<Pixels>,
+    /// 行列表容器的窗口坐标 x（canvas 每帧刷新），用于换算右键的横向偏移。
+    list_left: Rc<Cell<Pixels>>,
     menu_generation: u64,
 }
+
+/// 结果条自动消失倒计时秒数（仅全部成功的结果）。
+const RESULT_DISMISS_SECS: u32 = 5;
+/// 结果条退出动画时长，与 App 内所有过渡统一为 `metrics::ANIM_MS`。
+const RESULT_EXIT: Duration = Duration::from_millis(metrics::ANIM_MS);
 
 impl FilesTab {
     pub fn new(
@@ -161,7 +178,12 @@ impl FilesTab {
             active: None,
             poll_task: None,
             outcomes: HashMap::new(),
+            result_countdowns: HashMap::new(),
+            result_exiting: None,
+            result_timer: None,
             menu: None,
+            menu_dx: None,
+            list_left: Rc::new(Cell::new(px(0.))),
             menu_generation: 0,
         }
     }
@@ -424,6 +446,10 @@ impl FilesTab {
         cx: &mut Context<Self>,
     ) {
         self.outcomes.remove(&serial);
+        self.result_countdowns.remove(&serial);
+        if self.result_exiting.as_deref() == Some(serial.as_str()) {
+            self.result_exiting = None;
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         let latest: Arc<Mutex<Option<TransferProgress>>> = Arc::new(Mutex::new(None));
         let reporter: TransferReporter = {
@@ -437,7 +463,7 @@ impl FilesTab {
             done: 0,
             total,
             current: String::new(),
-            bytes: None,
+            fraction: None,
             cancel,
         });
         cx.notify();
@@ -455,11 +481,11 @@ impl FilesTab {
                         if let Some(progress) = progress
                             && (active.done != progress.done
                                 || active.current != progress.current
-                                || active.bytes != progress.bytes)
+                                || active.fraction != progress.fraction)
                         {
                             active.done = progress.done;
                             active.current = progress.current;
-                            active.bytes = progress.bytes;
+                            active.fraction = progress.fraction;
                             cx.notify();
                         }
                         true
@@ -495,7 +521,13 @@ impl FilesTab {
                 let refreshed = direction == TransferDirection::Push
                     && this.serial.as_deref() == Some(serial.as_str())
                     && this.directory.path == remote_dir;
-                this.outcomes.insert(serial, TransferOutcome { direction, report });
+                // 全部成功 → 短暂消息，5s 倒计时后自动退出；含失败/取消 → 驻留待手动关闭。
+                let success = report.failed.is_empty() && !report.cancelled;
+                this.outcomes.insert(serial.clone(), TransferOutcome { direction, report });
+                if success {
+                    this.result_countdowns.insert(serial, RESULT_DISMISS_SECS);
+                    this.ensure_result_countdown(cx);
+                }
                 if refreshed {
                     this.reload(cx);
                 }
@@ -512,9 +544,76 @@ impl FilesTab {
         }
     }
 
+    /// 秒级 tick：所有倒计时递减；归零后未显示的直接删除、正在显示的播退出动画。
+    fn ensure_result_countdown(&mut self, cx: &mut Context<Self>) {
+        if self.result_timer.is_some() {
+            return;
+        }
+        self.result_timer = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(1))
+                    .await;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        if this.result_countdowns.is_empty() {
+                            this.result_timer = None;
+                            return false;
+                        }
+                        for sec in this.result_countdowns.values_mut() {
+                            *sec = sec.saturating_sub(1);
+                        }
+                        let expired: Vec<String> = this
+                            .result_countdowns
+                            .iter()
+                            .filter(|(_, sec)| **sec == 0)
+                            .map(|(serial, _)| serial.clone())
+                            .collect();
+                        for serial in expired {
+                            this.result_countdowns.remove(&serial);
+                            if this.serial.as_deref() == Some(serial.as_str()) {
+                                this.begin_result_exit(serial, cx);
+                            } else {
+                                this.outcomes.remove(&serial);
+                            }
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !alive {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// 结果条退出：下移淡出 0.15s 后从布局移除；已有退出动画在播则直接删除。
+    fn begin_result_exit(&mut self, serial: String, cx: &mut Context<Self>) {
+        if self.result_exiting.is_some() {
+            self.outcomes.remove(&serial);
+            return;
+        }
+        self.result_countdowns.remove(&serial);
+        self.result_exiting = Some(serial.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RESULT_EXIT).await;
+            let _ = this.update(cx, |this, cx| {
+                this.outcomes.remove(&serial);
+                if this.result_exiting.as_deref() == Some(serial.as_str()) {
+                    this.result_exiting = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn close_menu(&mut self) {
         self.menu_generation += 1;
         self.menu = None;
+        self.menu_dx = None;
     }
 
     /// 文件 Tab 底部传输条：进行中显示进度与取消，空闲显示该设备最近一次结果。
@@ -532,7 +631,7 @@ impl FilesTab {
                     ("current", active.current.as_str()),
                 ],
             );
-            let ratio = transfer_ratio(active.done, active.total, active.bytes);
+            let ratio = transfer_ratio(active.done, active.total, active.fraction);
             return Some(
                 gpui::div()
                     .id("files-transfer-bar")
@@ -607,52 +706,76 @@ impl FilesTab {
             })
             .collect();
         let serial = self.serial.clone().unwrap_or_default();
+        let exiting = self.result_exiting.as_deref() == Some(serial.as_str());
+        let countdown = (!exiting)
+            .then(|| self.result_countdowns.get(&serial).copied())
+            .flatten();
+        let body = gpui::div()
+            .flex()
+            .flex_col()
+            .gap(px(metrics::GAP_XS))
+            .px(px(metrics::PAD))
+            .py(px(metrics::GAP_SM))
+            .border_t_1()
+            .border_color(t.border)
+            .child(
+                gpui::div()
+                    .flex()
+                    .items_center()
+                    .gap(px(metrics::GAP_SM))
+                    .child(
+                        gpui::div()
+                            .text_size(px(metrics::TEXT_SM))
+                            .text_color(t.text_secondary)
+                            .child(SharedString::from(head).test_text(head)),
+                    )
+                    .child(
+                        gpui::div()
+                            .text_size(px(metrics::TEXT_SM))
+                            .text_color(if fail == 0 { t.text_weak } else { t.error })
+                            .child(SharedString::from(summary.clone()).test_text(summary)),
+                    )
+                    .child(gpui::div().flex_1())
+                    .children(countdown.map(|sec| {
+                        let label = format!("{sec}s");
+                        gpui::div()
+                            .font_family(t.mono.clone())
+                            .text_size(px(metrics::TEXT_XS))
+                            .text_color(t.text_faint)
+                            .child(SharedString::from(label.clone()).test_text(label))
+                    }))
+                    .child(
+                        button::icon_button(
+                            "files-transfer-close",
+                            Icon::Close,
+                            t,
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.begin_result_exit(serial.clone(), cx);
+                            }),
+                        ),
+                    ),
+            )
+            .children(failures.into_iter().map(|line| {
+                gpui::div()
+                    .text_size(px(metrics::TEXT_XS))
+                    .text_color(t.text_faint)
+                    .child(SharedString::from(line.clone()).test_text(line))
+            }));
+        let body = if exiting {
+            body.relative()
+                .with_animation(
+                    "files-result-exit",
+                    Animation::new(RESULT_EXIT).with_easing(ease_in_out),
+                    |d, delta| d.opacity(1. - delta).top(px(delta * 12.)),
+                )
+                .into_any_element()
+        } else {
+            body.into_any_element()
+        };
         Some(
             gpui::div()
                 .id("files-transfer-result")
-                .flex()
-                .flex_col()
-                .gap(px(metrics::GAP_XS))
-                .px(px(metrics::PAD))
-                .py(px(metrics::GAP_SM))
-                .border_t_1()
-                .border_color(t.border)
-                .child(
-                    gpui::div()
-                        .flex()
-                        .items_center()
-                        .gap(px(metrics::GAP_SM))
-                        .child(
-                            gpui::div()
-                                .text_size(px(metrics::TEXT_SM))
-                                .text_color(t.text_secondary)
-                                .child(SharedString::from(head).test_text(head)),
-                        )
-                        .child(
-                            gpui::div()
-                                .text_size(px(metrics::TEXT_SM))
-                                .text_color(if fail == 0 { t.text_weak } else { t.error })
-                                .child(SharedString::from(summary.clone()).test_text(summary)),
-                        )
-                        .child(gpui::div().flex_1())
-                        .child(
-                            button::icon_button(
-                                "files-transfer-close",
-                                Icon::Close,
-                                t,
-                                cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.outcomes.remove(&serial);
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
-                )
-                .children(failures.into_iter().map(|line| {
-                    gpui::div()
-                        .text_size(px(metrics::TEXT_XS))
-                        .text_color(t.text_faint)
-                        .child(SharedString::from(line.clone()).test_text(line))
-                }))
+                .child(body)
                 .test_support()
                 .into_any_element(),
         )
@@ -661,13 +784,14 @@ impl FilesTab {
     /// 右键行：先做拉取资格检查，通过后才把「拉取到本地」加入可用菜单项。
     /// 菜单是否显示完全由可用菜单项列表是否为空决定；权限不足只导致该项
     /// 不进入列表（没有可显示项 → 不渲染菜单），检查未完成或失败同样如此。
-    fn open_menu(&mut self, target: MenuTarget, cx: &mut Context<Self>) {
+    fn open_menu(&mut self, target: MenuTarget, dx: Pixels, cx: &mut Context<Self>) {
         if self.serial.is_none() || self.transfer_busy() {
             return;
         }
         self.menu_generation += 1;
         let generation = self.menu_generation;
         self.menu = None;
+        self.menu_dx = Some(dx);
         let backend = self.backend.clone();
         let serial = self.serial.clone().unwrap();
         let path = target.path.clone();
@@ -838,8 +962,9 @@ impl Render for FilesTab {
                             this.open_directory(click_path.clone(), cx);
                         }
                     }))
-                    .on_aux_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.open_menu(menu_target.clone(), cx);
+                    .on_aux_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
+                        let dx = event.position().x - this.list_left.get();
+                        this.open_menu(menu_target.clone(), dx, cx);
                     }))
                     .child(
                         gpui::div()
@@ -887,13 +1012,22 @@ impl Render for FilesTab {
             // 未完成或失败时列表为空，这里就不提供 content，菜单整体不渲染——
             // 不显示的原因是「没有可显示的菜单项」，而非「因权限问题隐藏菜单」；
             // 权限问题只参与拉取资格判断。
+            // 垂直方向锚定在本行下方（滚动时跟随该行）；水平方向用 ml(dx)
+            // 把菜单推到右键位置，越界由 Positioner 钳制外层盒保证完整可见。
             let popup = Popup::new(
                 SharedString::from(format!("files-menu-{}", path)),
                 row,
             );
             let popup = if menu_path.as_deref() == Some(path.as_str()) {
                 let target = self.menu.clone().unwrap();
-                popup.content(context_menu(&t, target, cx))
+                // 靠右点击时收缩 dx：外层盒（dx + 菜单宽）必须放得进窗口，
+                // 否则 Positioner 钳制后菜单右缘仍会越界。
+                // ponytail: 菜单宽度按 context_menu 的 min_w 148 计，当前仅一项；
+                // 若未来菜单项文字变宽需同步此值或改为实测。
+                let max_dx =
+                    window.bounds().size.width - px(8.) - px(148.) - self.list_left.get();
+                let dx = self.menu_dx.unwrap_or(px(0.)).clamp(px(0.), max_dx.max(px(0.)));
+                popup.content(gpui::div().ml(dx).child(context_menu(&t, target, cx)))
             } else {
                 popup
             };
@@ -1000,7 +1134,24 @@ impl Render for FilesTab {
                                     },
                                     gpui::div()
                                         .id("files-scroll")
-                                        .child(gpui::div().children(rows)),
+                                        .child(
+                                            gpui::div().relative().child(
+                                                    canvas(
+                                                        {
+                                                            let left = self.list_left.clone();
+                                                            move |bounds, _window, _cx| {
+                                                                left.set(bounds.origin.x);
+                                                            }
+                                                        },
+                                                        |_, _, _, _| {},
+                                                    )
+                                                    .absolute()
+                                                    .size_full()
+                                                    .top_0()
+                                                    .left_0(),
+                                                )
+                                                .children(rows),
+                                        ),
                                     &t,
                                     cx,
                                 ),
@@ -1245,7 +1396,7 @@ mod tests {
                         done: index,
                         total: names.len(),
                         current: name.clone(),
-                        bytes: None,
+                        fraction: None,
                     });
                 }
                 Ok(TransferReport {
@@ -1273,7 +1424,7 @@ mod tests {
                     done: 0,
                     total: names.len(),
                     current: names.first().cloned().unwrap_or_default(),
-                    bytes: None,
+                    fraction: None,
                 });
                 Ok(TransferReport {
                     succeeded: names,
@@ -1831,7 +1982,7 @@ mod tests {
             done: 2,
             total,
             current: "a.txt".into(),
-            bytes: None,
+            fraction: None,
             cancel: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -1903,6 +2054,79 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn context_menu_follows_mouse_position(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            pullable: Some(Ok(true)),
+            ..Default::default()
+        });
+        let (click, row) = drive(cx, window, |window, cx| {
+            let bounds = window.find("files-entry-a.txt").bounds();
+            right_click(window, "files-entry-a.txt", cx);
+            (bounds.center(), bounds)
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, _cx| {
+            let menu = window.find("files-context-menu").bounds();
+            // 水平跟随鼠标 x，垂直仍锚定在被右键行的下方。
+            assert!(
+                (menu.origin.x - click.x).abs() < px(2.),
+                "menu x={:?}, click x={:?}",
+                menu.origin.x,
+                click.x
+            );
+            assert!(
+                (menu.origin.y - row.bottom()).abs() < px(2.),
+                "menu y={:?}, row bottom={:?}",
+                menu.origin.y,
+                row.bottom()
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn context_menu_stays_inside_window_on_right_edge(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            pullable: Some(Ok(true)),
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            let bounds = window.find("files-entry-a.txt").bounds();
+            let position = point(bounds.right() - px(5.), bounds.center().y);
+            window.dispatch_event(
+                MouseDownEvent {
+                    position,
+                    button: MouseButton::Right,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                MouseUpEvent {
+                    position,
+                    button: MouseButton::Right,
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.render_frame(cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, _cx| {
+            let menu = window.find("files-context-menu").bounds();
+            // 靠右点击：菜单整体左移贴边，仍完整可见。
+            assert!(
+                menu.right() <= px(720.) - px(8.) + px(1.) && menu.origin.x >= px(8.),
+                "menu bounds={:?}",
+                menu
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn parent_row_has_no_context_menu(cx: &mut gpui_kit::TestAppContext) {
         let (window, tab, _) = setup(cx);
         drive(cx, window, |_window, cx| {
@@ -1944,6 +2168,91 @@ mod tests {
                 text::text(DeviceText::TransferPullDone)
             ));
             assert!(window.try_find("files-context-menu").is_none());
+        });
+    }
+
+    /// 全部成功的结果条：显示 5s 倒计时，归零后播退出动画并自动移除。
+    #[gpui_kit::test]
+    fn successful_result_auto_dismisses_after_countdown(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            pullable: Some(Ok(true)),
+            destination: Some("C:\\Downloads".into()),
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            right_click(window, "files-entry-a.txt", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            window.click("files-menu-pull", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, _cx| {
+            assert!(window.try_find("files-transfer-result").is_some());
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                "5s"
+            ));
+        });
+        cx.executor().advance_clock(Duration::from_secs(1));
+        drive(cx, window, |window, _cx| {
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                "4s"
+            ));
+        });
+        cx.executor().advance_clock(Duration::from_secs(4));
+        drive(cx, window, |window, _cx| {
+            // 倒计时归零：退出动画播放中，条仍在布局里，倒计时文字已撤下。
+            assert!(window.try_find("files-transfer-result").is_some());
+            assert!(!crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                "1s"
+            ));
+        });
+        cx.executor().advance_clock(Duration::from_millis(200));
+        drive(cx, window, |window, _cx| {
+            assert!(window.try_find("files-transfer-result").is_none());
+        });
+    }
+
+    /// 含失败的结果条不自动消失；手动关闭同样播退出动画。
+    #[gpui_kit::test]
+    fn failed_result_stays_and_manual_close_animates(cx: &mut gpui_kit::TestAppContext) {
+        let (window, tab, _backend) = setup(cx);
+        drive(cx, window, |window, cx| {
+            tab.update(cx, |tab, _cx| {
+                tab.outcomes.insert(
+                    "one".into(),
+                    TransferOutcome {
+                        direction: TransferDirection::Pull,
+                        report: TransferReport {
+                            succeeded: Vec::new(),
+                            failed: vec![TransferFailure {
+                                name: "a.txt".into(),
+                                error: "boom".into(),
+                            }],
+                            cancelled: false,
+                        },
+                    },
+                );
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("files-transfer-result").is_some());
+        });
+        cx.executor().advance_clock(Duration::from_secs(6));
+        drive(cx, window, |window, cx| {
+            assert!(window.try_find("files-transfer-result").is_some());
+            window.click("files-transfer-close", cx);
+        });
+        drive(cx, window, |window, _cx| {
+            // 手动关闭也走 0.15s 退出动画。
+            assert!(window.try_find("files-transfer-result").is_some());
+        });
+        cx.executor().advance_clock(Duration::from_millis(200));
+        drive(cx, window, |window, _cx| {
+            assert!(window.try_find("files-transfer-result").is_none());
         });
     }
 
@@ -1995,9 +2304,10 @@ mod tests {
                 &crate::resource::text::rendered_texts(window),
                 text::text(DeviceText::TransferPushDone)
             ));
-            // 结果可关闭。
+            // 结果可关闭（带退出动画）。
             window.click("files-transfer-close", cx);
         });
+        cx.executor().advance_clock(Duration::from_millis(200));
         drive(cx, window, |window, _cx| {
             assert!(window.try_find("files-transfer-result").is_none());
         });

@@ -7,7 +7,7 @@ use gpui_kit::gpui::{
     RenderOnce, Rgba, StatefulInteractiveElement, Styled, Window, px,
 };
 
-use super::metrics::{GAP_SM, RADIUS_SM, RADIUS_XS, TEXT_SM};
+use super::metrics::{ANIM_MS, GAP_SM, RADIUS_SM, RADIUS_XS, TEXT_SM};
 use super::theme::AppTokens;
 
 /// 开关：左侧 11px 文案 + 34×20 轨道（开启时琥珀）。S4/S5 的编辑模式与 symlink 复用。
@@ -65,7 +65,7 @@ impl RenderOnce for SwitchThumb {
         let progress = transition(
             self.id,
             if self.on { 1.0_f32 } else { 0.0 },
-            Transition::new(Duration::from_millis(150)).easing(Easing::Ease),
+            Transition::new(Duration::from_millis(ANIM_MS)).easing(Easing::Ease),
             window,
             cx,
         );

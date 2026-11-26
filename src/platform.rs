@@ -518,11 +518,71 @@ fn remote_file_size(serial: &str, path: &str) -> Option<u64> {
         .filter(|size| *size > 0)
 }
 
+/// 解析 adb 传完单个文件时输出的统计行，如 `1486 KB/s (3456789 bytes in 2.285s)`；
+/// 命中返回该文件字节数。ponytail: 该输出非 adb 契约，格式变化时解析不到
+/// 即视为无进度，目录项自动退回按项计数。
+fn parse_transfer_done_line(line: &str) -> Option<u64> {
+    let idx = line.find(" bytes in ")?;
+    line[..idx]
+        .rsplit([' ', '('])
+        .next()?
+        .parse::<u64>()
+        .ok()
+}
+
+/// 递归统计本地目录内文件数（不可读子目录跳过）；0 个文件视为 None。
+fn count_local_files(root: &Path) -> Option<u64> {
+    let mut count = 0u64;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                count += 1;
+            }
+        }
+    }
+    (count > 0).then_some(count)
+}
+
+/// 统计设备端目录内文件数（find -type f 行数）；失败或 0 个文件视为 None。
+fn count_remote_files(serial: &str, path: &str) -> Option<u64> {
+    let quoted = path.replace('\'', "'\"'\"'");
+    let output = new_command("adb")
+        .args([
+            "-s",
+            serial,
+            "shell",
+            "find",
+            &format!("'{quoted}'"),
+            "-type",
+            "f",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let count = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count() as u64;
+    (count > 0).then_some(count)
+}
+
 /// 逐项执行 adb push / pull：单项失败记录原因后继续，取消则终止当前项并停止后续项。
 /// 同名文件由 adb 直接覆盖；同名目录合并并覆盖内部同名文件；
 /// 文件与目录类型冲突时 adb 报错且不删除目标。
-/// 单文件项附带字节进度：pull 轮询本地目标大小，push 轮询远端 stat（约 320ms 一轮）。
-/// ponytail: 目录项字节总数需递归统计，暂不追踪，进度条中目录项按 0 字节走。
+/// 单文件项附带字节进度：pull 读本地目标大小，push 轮询远端 stat（约 320ms 一轮）。
+/// 目录项附带文件数进度：开工前预扫描一次总文件数，传输中逐行读 adb 的逐文件
+/// 统计行累加已完成数（事件驱动，无轮询）。
+/// ponytail: 目录内单个大文件传输中途不可见（adb 传完才报行）；统计行格式随 adb
+/// 版本变化时，目录项退回纯项数进度。
 fn run_transfer(
     op: &str,
     serial: &str,
@@ -530,7 +590,9 @@ fn run_transfer(
     progress: &(dyn Fn(crate::device::TransferProgress) + Send + Sync),
     cancel: &std::sync::atomic::AtomicBool,
 ) -> crate::device::TransferReport {
-    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let total = jobs.len();
     let mut report = crate::device::TransferReport::default();
     for (index, job) in jobs.iter().enumerate() {
@@ -557,11 +619,21 @@ fn run_transfer(
                 }
             })
             .flatten();
+        // 目录项只追踪文件数：开工前预扫描一次总量，之后靠 adb 逐文件统计行累加。
+        let dir_total: Option<u64> = (job.is_dir && job.preflight_error.is_none())
+            .then(|| {
+                if op == "pull" {
+                    count_remote_files(serial, &job.source)
+                } else {
+                    count_local_files(Path::new(&job.source))
+                }
+            })
+            .flatten();
         progress(crate::device::TransferProgress {
             done: index,
             total,
             current: job.name.clone(),
-            bytes: byte_total.map(|size| (0, size)),
+            fraction: byte_total.map(|size| (0, size)).or(dir_total.map(|files| (0, files))),
         });
         if let Some(error) = &job.preflight_error {
             report.failed.push(crate::device::TransferFailure {
@@ -572,7 +644,12 @@ fn run_transfer(
         }
         let mut child = match new_command("adb")
             .args(["-s", serial, op, &job.source, &job.target])
-            .stdout(std::process::Stdio::null())
+            // 逐文件统计行落在 stdout 还是 stderr 随 adb 版本而异，目录项两路都接走。
+            .stdout(if dir_total.is_some() {
+                std::process::Stdio::piped()
+            } else {
+                std::process::Stdio::null()
+            })
             .stderr(std::process::Stdio::piped())
             .spawn()
         {
@@ -585,6 +662,40 @@ fn run_transfer(
                 continue;
             }
         };
+        // 目录项：后台线程逐行读输出，解析到统计行就累加完成数（事件驱动，无轮询）；
+        // 原始行同时留存，失败时照旧充当错误信息。
+        let dir_live = dir_total.map(|files| {
+            let state = Arc::new((AtomicUsize::new(0), Mutex::new(String::new())));
+            let mut handles = Vec::new();
+            let mut pipes: Vec<Box<dyn std::io::Read + Send>> = Vec::new();
+            if let Some(out) = child.stdout.take() {
+                pipes.push(Box::new(out));
+            }
+            if let Some(err) = child.stderr.take() {
+                pipes.push(Box::new(err));
+            }
+            for pipe in pipes {
+                let shared = state.clone();
+                handles.push(std::thread::spawn(move || {
+                    let mut reader = std::io::BufReader::new(pipe);
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        match std::io::BufRead::read_line(&mut reader, &mut line) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {
+                                let (count, raw) = &*shared;
+                                if parse_transfer_done_line(&line).is_some() {
+                                    count.fetch_add(1, Ordering::Relaxed);
+                                }
+                                raw.lock().unwrap().push_str(&line);
+                            }
+                        }
+                    }
+                }));
+            }
+            (state, handles, files)
+        });
         let mut stderr = child.stderr.take();
         enum ItemOutcome {
             Done(std::process::ExitStatus),
@@ -601,7 +712,17 @@ fn run_transfer(
                         let _ = child.wait();
                         break ItemOutcome::Cancelled;
                     }
-                    // pull 读本地文件大小，每轮都报；push 每次起远端 stat 进程，4 轮报一次。
+                    // 目录项：读本项已完成文件计数（后台线程递增），每轮报一次。
+                    if let Some((state, _, files)) = &dir_live {
+                        let done_files = state.0.load(Ordering::Relaxed) as u64;
+                        progress(crate::device::TransferProgress {
+                            done: index,
+                            total,
+                            current: job.name.clone(),
+                            fraction: Some((done_files.min(*files), *files)),
+                        });
+                    }
+                    // 单文件：pull 读本地文件大小，每轮都报；push 起远端 stat，4 轮报一次。
                     if let Some(size) = byte_total.filter(|_| op == "pull" || tick % 4 == 0) {
                         let copied = if op == "pull" {
                             std::fs::metadata(&job.target).map(|meta| meta.len()).unwrap_or(0)
@@ -614,7 +735,7 @@ fn run_transfer(
                             done: index,
                             total,
                             current: job.name.clone(),
-                            bytes: Some((copied.min(size), size)),
+                            fraction: Some((copied.min(size), size)),
                         });
                     }
                     tick += 1;
@@ -624,7 +745,12 @@ fn run_transfer(
             }
         };
         let mut stderr_text = String::new();
-        if let Some(pipe) = stderr.as_mut() {
+        if let Some((state, handles, _)) = dir_live {
+            for handle in handles {
+                let _ = handle.join();
+            }
+            stderr_text = std::mem::take(&mut *state.1.lock().unwrap());
+        } else if let Some(pipe) = stderr.as_mut() {
             let _ = std::io::Read::read_to_string(pipe, &mut stderr_text);
         }
         match outcome {
@@ -1896,6 +2022,22 @@ mod transfer_tests {
     fn pullable_rejects_invalid_paths_before_adb() {
         assert!(device_path_pullable("serial", "relative/path").is_err());
         assert!(device_path_pullable("serial", "/has\0nul").is_err());
+    }
+
+    /// adb 逐文件统计行解析：命中返回字节数，非统计行一律 None（回退项数进度）。
+    #[test]
+    fn parses_adb_per_file_summary_lines() {
+        assert_eq!(
+            parse_transfer_done_line("1486 KB/s (3456789 bytes in 2.285s)"),
+            Some(3456789)
+        );
+        assert_eq!(
+            parse_transfer_done_line("512 KB/s (98304 bytes in 0.18s)\r"),
+            Some(98304)
+        );
+        assert_eq!(parse_transfer_done_line("adb: error: failed to copy"), None);
+        assert_eq!(parse_transfer_done_line("total 42"), None);
+        assert_eq!(parse_transfer_done_line("( bytes in 1.0s)"), None);
     }
 
     /// 取消标志在首项之前置位：不执行任何项、不产生失败记录。

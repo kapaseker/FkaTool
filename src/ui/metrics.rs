@@ -57,3 +57,7 @@ pub const ICON_LG: f32 = 16.;
 
 /// 签名行高（原型 `.sig-row`，design-spec §2.4 签名行 36）。
 pub const SIG_ROW_H: f32 = 36.;
+
+/// UI 过渡/退出动画的统一时长（毫秒）：滚动条、开关、状态栏轮播淡出、结果条退出。
+/// 不含消息驻留时长与循环动画周期，那些按各自语义定义。
+pub const ANIM_MS: u64 = 150;
