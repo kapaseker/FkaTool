@@ -10,9 +10,9 @@ use gpui_kit::gpui::{
     Window, px,
 };
 
-use crate::apk::{ApkBackend, ApkComponent, ApkManifest, PackagePermissionStatus, Signature};
 #[cfg(feature = "ui-test")]
 use crate::apk::example;
+use crate::apk::{ApkBackend, ApkComponent, ApkManifest, PackagePermissionStatus, Signature};
 use crate::resource::icons::Icon;
 use crate::resource::strings;
 use crate::resource::text::{self, ApkText, CommonText};
@@ -184,9 +184,7 @@ impl ApkPage {
         let backend = self.backend.clone();
         self.grants_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move {
-                    backend.permissions(&device, &package)
-                })
+                .background_spawn(async move { backend.permissions(&device, &package) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.grants_generation != generation {
@@ -310,11 +308,11 @@ impl ApkPage {
                             panel::title(text::text(ApkText::SignatureTitle), t),
                             panel::meta(strings::TOOL_APKSIGNER, t),
                         ))
-                        .child(
-                            gpui::div()
-                                .p(px(metrics::PAD_X))
-                                .child(table::error(t, error.clone(), retry)),
-                        )
+                        .child(gpui::div().p(px(metrics::PAD_X)).child(table::error(
+                            t,
+                            error.clone(),
+                            retry,
+                        )))
                         .into_any_element(),
                 )
             }
@@ -334,25 +332,30 @@ impl ApkPage {
                 };
 
                 // 原型 `.sig-row`：整幅行高 36、左右 12、行间下边线（末行无），容器无内边距。
-                let rows = gpui::div().flex().flex_col().child(signature_row(
-                    text::text(ApkText::PathLabel),
-                    path.clone(),
-                    t,
-                    copy("apk-copy-path", path, t, cx).into_any_element(),
-                    false,
-                )).child(signature_row(
-                    text::text(CommonText::Sha1Label),
-                    sha1.clone(),
-                    t,
-                    copy("apk-copy-sha1", sha1.clone(), t, cx).into_any_element(),
-                    false,
-                )).child(signature_row(
-                    text::text(CommonText::Sha256Label),
-                    sha256.clone(),
-                    t,
-                    copy("apk-copy-sha256", sha256.clone(), t, cx).into_any_element(),
-                    true,
-                ));
+                let rows = gpui::div()
+                    .flex()
+                    .flex_col()
+                    .child(signature_row(
+                        text::text(ApkText::PathLabel),
+                        path.clone(),
+                        t,
+                        copy("apk-copy-path", path, t, cx).into_any_element(),
+                        false,
+                    ))
+                    .child(signature_row(
+                        text::text(CommonText::Sha1Label),
+                        sha1.clone(),
+                        t,
+                        copy("apk-copy-sha1", sha1.clone(), t, cx).into_any_element(),
+                        false,
+                    ))
+                    .child(signature_row(
+                        text::text(CommonText::Sha256Label),
+                        sha256.clone(),
+                        t,
+                        copy("apk-copy-sha256", sha256.clone(), t, cx).into_any_element(),
+                        true,
+                    ));
 
                 Some(
                     panel::panel(t)
@@ -409,17 +412,23 @@ impl ApkPage {
                 Some(
                     panel::panel(t)
                         .child(head())
-                        .child(
-                            gpui::div()
-                                .p(px(metrics::PAD_X))
-                                .child(table::error(t, error.clone(), retry)),
-                        )
+                        .child(gpui::div().p(px(metrics::PAD_X)).child(table::error(
+                            t,
+                            error.clone(),
+                            retry,
+                        )))
                         .into_any_element(),
                 )
             }
             LoadState::Ready(manifest) => {
                 let header = table::head(t)
-                    .child(table::th(text::text(ApkText::ComponentCol), None, false, true, t))
+                    .child(table::th(
+                        text::text(ApkText::ComponentCol),
+                        None,
+                        false,
+                        true,
+                        t,
+                    ))
                     .child(table::th(
                         text::text(ApkText::TypeCol),
                         Some(96.),
@@ -522,11 +531,11 @@ impl ApkPage {
                                 .child(panel::title(text::text(ApkText::PermissionsTitle), t)),
                             gpui::div(),
                         ))
-                        .child(
-                            gpui::div()
-                                .p(px(metrics::PAD_X))
-                                .child(table::error(t, error.clone(), retry)),
-                        )
+                        .child(gpui::div().p(px(metrics::PAD_X)).child(table::error(
+                            t,
+                            error.clone(),
+                            retry,
+                        )))
                         .into_any_element(),
                 );
             }
@@ -548,7 +557,10 @@ impl ApkPage {
                 (
                     text::format(
                         ApkText::GrantedSummary,
-                        &[("granted", &count.to_string()), ("total", &total.to_string())],
+                        &[
+                            ("granted", &count.to_string()),
+                            ("total", &total.to_string()),
+                        ],
                     ),
                     t.text_faint,
                 )
@@ -561,8 +573,13 @@ impl ApkPage {
             ),
         };
 
-        let mut header =
-            table::head(t).child(table::th(text::text(ApkText::PermissionCol), None, false, true, t));
+        let mut header = table::head(t).child(table::th(
+            text::text(ApkText::PermissionCol),
+            None,
+            false,
+            true,
+            t,
+        ));
         if granted.is_some() {
             header = header.child(table::th(
                 text::text(ApkText::StateCol),
@@ -634,7 +651,6 @@ impl ApkPage {
                 .into_any_element(),
         )
     }
-
 }
 
 impl Render for ApkPage {
@@ -986,7 +1002,10 @@ mod tests {
             assert!(window.try_find("apk-scrollbar").is_some(), "缺少条带");
             assert!(window.try_find("apk-scroll-thumb").is_some(), "缺少滑块");
             // 溢出时「选择 APK」行不能被压缩：按钮仍是 30px 高。
-            assert_eq!(f32::from(window.find("apk-pick").bounds().size.height), 30.0);
+            assert_eq!(
+                f32::from(window.find("apk-pick").bounds().size.height),
+                30.0
+            );
             assert!(view.read(cx).scroll.max_offset().y > px(0.));
             // 滚动生效：偏移不会被夹回 0。
             view.update(cx, |page, _| {
@@ -1029,7 +1048,10 @@ mod tests {
             });
             window.render_frame(cx);
             window.render_frame(cx);
-            assert!(window.try_find("apk-scrollbar").is_some(), "加载内容后缺少条带");
+            assert!(
+                window.try_find("apk-scrollbar").is_some(),
+                "加载内容后缺少条带"
+            );
         });
     }
 
@@ -1097,10 +1119,7 @@ mod tests {
         let (_view, cx) = cx.add_window_view(|_, _| page(GrantState::NotInstalled));
         cx.update(|window, cx| {
             window.render_frame(cx);
-            assert_eq!(
-                window.find("apk-perm-meta").label(),
-                Some("未在该设备安装")
-            );
+            assert_eq!(window.find("apk-perm-meta").label(), Some("未在该设备安装"));
             assert!(window.find_all_by_label("已授予").is_empty());
             assert!(window.find_all_by_label("未授予").is_empty());
         });

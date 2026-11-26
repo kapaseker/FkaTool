@@ -79,6 +79,8 @@ pub struct AppTokens {
     pub git_copied: Hsla,
     pub git_unmerged: Hsla,
     pub git_untracked: Hsla,
+    /// 右键菜单模态拦截层的压暗底色（比 Dialog 遮罩 0.5 轻一档）。
+    pub menu_scrim: Hsla,
     pub shadow_lg: Vec<BoxShadow>,
     pub sans: SharedString,
     pub mono: SharedString,
@@ -132,6 +134,7 @@ impl AppTokens {
             git_copied: c(0x9b8cf0),
             git_unmerged: c(0xf5c451),
             git_untracked: c(0x8b949e),
+            menu_scrim: c(0x000000).alpha(0.40),
             shadow_lg: shadow_lg(),
             sans: FONT_SANS.into(),
             mono: FONT_MONO.into(),
@@ -186,6 +189,7 @@ impl AppTokens {
             git_copied: c(0x9b8cf0),
             git_unmerged: c(0xf5c451),
             git_untracked: c(0x8b949e),
+            menu_scrim: c(0x000000).alpha(0.18),
             shadow_lg: shadow_lg(),
             sans: FONT_SANS.into(),
             mono: FONT_MONO.into(),
@@ -271,12 +275,7 @@ fn shadow_tokens() -> ShadowTokens {
     shadow
 }
 
-fn apply(
-    cx: &mut App,
-    tokens: AppTokens,
-    colors: ColorTokens,
-    appearance: ThemeAppearance,
-) {
+fn apply(cx: &mut App, tokens: AppTokens, colors: ColorTokens, appearance: ThemeAppearance) {
     cx.set_global(tokens);
 
     let theme = Theme::global_mut(cx);
@@ -296,7 +295,12 @@ pub fn init(cx: &mut App) {
 /// 应用浅色主题（design-spec §2.2）。暂无界面入口，供未来切换与测试使用。
 #[allow(dead_code)]
 pub fn apply_light(cx: &mut App) {
-    apply(cx, AppTokens::light(), colors_light(), ThemeAppearance::Light);
+    apply(
+        cx,
+        AppTokens::light(),
+        colors_light(),
+        ThemeAppearance::Light,
+    );
 }
 
 pub fn app(cx: &App) -> AppTokens {
@@ -332,7 +336,13 @@ mod tests {
         assert_eq!(t.text_faint, c(0x8a8f96));
         assert_eq!(t.text_dim, c(0x9ba0a7));
         // 文字层级在浅色下依旧单调变淡（亮度递增）。
-        let ladder = [t.text, t.text_secondary, t.text_weak, t.text_faint, t.text_dim];
+        let ladder = [
+            t.text,
+            t.text_secondary,
+            t.text_weak,
+            t.text_faint,
+            t.text_dim,
+        ];
         for pair in ladder.windows(2) {
             assert!(
                 pair[0].l < pair[1].l,
@@ -365,7 +375,11 @@ mod tests {
             (light.error_bg, light.error),
         ] {
             assert_eq!((bg.h, bg.s, bg.l), (fg.h, fg.s, fg.l));
-            assert!((0.10..=0.14).contains(&bg.a), "浅色状态底 alpha 越界：{}", bg.a);
+            assert!(
+                (0.10..=0.14).contains(&bg.a),
+                "浅色状态底 alpha 越界：{}",
+                bg.a
+            );
         }
     }
 

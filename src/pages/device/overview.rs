@@ -190,7 +190,11 @@ impl OverviewTab {
                 for (label, value, mono) in [
                     ("型号", self.value("ro.product.model"), false),
                     ("序列号", self.value("ro.serialno"), true),
-                    ("Android 版本", self.value("ro.build.version.release"), false),
+                    (
+                        "Android 版本",
+                        self.value("ro.build.version.release"),
+                        false,
+                    ),
                     ("处理器架构", self.value("ro.product.cpu.abi"), false),
                     ("系统版本类型", self.value("ro.build.type"), false),
                     ("系统版本标识", self.value("ro.build.fingerprint"), true),

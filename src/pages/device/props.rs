@@ -396,7 +396,8 @@ impl Render for PropsTab {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
         if self.serial.is_none() {
-            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
+            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst))
+                .into_any_element();
         }
 
         let count = match self.sub {

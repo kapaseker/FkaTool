@@ -4,7 +4,7 @@ use gpui_kit::gpui::{
     Styled, Window, hsla, px,
 };
 
-use super::metrics::{GAP, GAP_XL, PANEL_HEADER_H, PAD, PAD_X, RADIUS, TEXT_MD};
+use super::metrics::{GAP, GAP_XL, PAD, PAD_X, PANEL_HEADER_H, RADIUS, TEXT_MD};
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
 

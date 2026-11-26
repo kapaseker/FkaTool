@@ -7,8 +7,7 @@ use gpui_kit::gpui::{
 use gpui_kit::base::TestTextExt;
 
 use super::metrics::{
-    CONTROL_H, CONTROL_H_SM, GAP, GAP_SM, ICON_LG, PAD, RADIUS, RADIUS_SM, TEXT_MD, TEXT_SM,
-    TINY_H,
+    CONTROL_H, CONTROL_H_SM, GAP, GAP_SM, ICON_LG, PAD, RADIUS, RADIUS_SM, TEXT_MD, TEXT_SM, TINY_H,
 };
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
@@ -327,9 +326,26 @@ mod tests {
                 .flex()
                 .gap(px(8.))
                 .child(tiny("probe-tiny", "获取设备签名", &t, |_, _, _| {}))
-                .child(tiny_primary("probe-primary", "获取设备签名", &t, |_, _, _| {}))
-                .child(primary_icon("probe-add-launcher", Icon::Add, "添加启动器", &t, |_, _, _| {}))
-                .child(primary_icon("probe-add-repo", Icon::Add, "添加仓库", &t, |_, _, _| {}))
+                .child(tiny_primary(
+                    "probe-primary",
+                    "获取设备签名",
+                    &t,
+                    |_, _, _| {},
+                ))
+                .child(primary_icon(
+                    "probe-add-launcher",
+                    Icon::Add,
+                    "添加启动器",
+                    &t,
+                    |_, _, _| {},
+                ))
+                .child(primary_icon(
+                    "probe-add-repo",
+                    Icon::Add,
+                    "添加仓库",
+                    &t,
+                    |_, _, _| {},
+                ))
         }
     }
 
@@ -345,9 +361,11 @@ mod tests {
                 let button = window.find(id).bounds();
                 let label = texts
                     .iter()
-                    .find(|s| s.text() == "获取设备签名"
-                        && s.bounds().origin.x > button.origin.x
-                        && s.bounds().origin.x < button.origin.x + button.size.width)
+                    .find(|s| {
+                        s.text() == "获取设备签名"
+                            && s.bounds().origin.x > button.origin.x
+                            && s.bounds().origin.x < button.origin.x + button.size.width
+                    })
                     .unwrap_or_else(|| panic!("{tone}: 未找到文字"));
                 let dx = f32::from(label.bounds().center().x - button.center().x).abs();
                 let dy = f32::from(label.bounds().center().y - button.center().y).abs();
@@ -368,10 +386,14 @@ mod tests {
         });
         let (window, _) = cx.update(|cx| {
             gpui_kit::open_window(
-                gpui::WindowOptions { show: false, ..Default::default() },
+                gpui::WindowOptions {
+                    show: false,
+                    ..Default::default()
+                },
                 cx,
                 |_, cx| cx.new(|_| Probe),
-            ).unwrap()
+            )
+            .unwrap()
         });
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
@@ -381,13 +403,18 @@ mod tests {
                 ("probe-add-repo", "添加仓库"),
             ] {
                 let button = window.find(id).bounds();
-                let label = texts.iter().find(|text| text.text() == label).unwrap().bounds();
+                let label = texts
+                    .iter()
+                    .find(|text| text.text() == label)
+                    .unwrap()
+                    .bounds();
                 assert_eq!(f32::from(button.size.height), 32.);
                 // 左侧 14px 内边距 + 16px 图标 + 8px 间距。
                 assert!((f32::from(label.origin.x - button.origin.x) - 38.).abs() <= 1.);
                 assert!((f32::from(button.right() - label.right()) - 14.).abs() <= 1.);
                 assert!(f32::from(label.center().y - button.center().y).abs() <= 1.);
             }
-        }).unwrap();
+        })
+        .unwrap();
     }
 }

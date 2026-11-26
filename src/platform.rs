@@ -22,7 +22,9 @@ pub fn is_repo_dir(path: &Path) -> bool {
     path.join(".repo/manifests/default.xml").exists()
 }
 
-pub use crate::device::{DeviceInfo, DevicePermission, DeviceProp, DeviceState, DiskInfo, SignatureInfo};
+pub use crate::device::{
+    DeviceInfo, DevicePermission, DeviceProp, DeviceState, DiskInfo, SignatureInfo,
+};
 
 // Batch names separately from stat lines: Toybox stat does not expand NUL escapes.
 fn file_list_command(path: &str) -> String {
@@ -69,7 +71,11 @@ pub fn list_device_files(serial: &str, path: &str) -> Result<Vec<crate::device::
         .context(text::text(DeviceText::FilesReadFailed))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("{}: {}", text::text(DeviceText::FilesReadFailed), file_list_error(stderr.trim()));
+        bail!(
+            "{}: {}",
+            text::text(DeviceText::FilesReadFailed),
+            file_list_error(stderr.trim())
+        );
     }
     parse_device_files(&output.stdout)
 }
@@ -505,7 +511,15 @@ struct TransferJob {
 fn remote_file_size(serial: &str, path: &str) -> Option<u64> {
     let quoted = path.replace('\'', "'\"'\"'");
     new_command("adb")
-        .args(["-s", serial, "shell", "stat", "-Lc", "%s", &format!("'{quoted}'")])
+        .args([
+            "-s",
+            serial,
+            "shell",
+            "stat",
+            "-Lc",
+            "%s",
+            &format!("'{quoted}'"),
+        ])
         .output()
         .ok()
         .filter(|o| o.status.success())
@@ -523,11 +537,7 @@ fn remote_file_size(serial: &str, path: &str) -> Option<u64> {
 /// 即视为无进度，目录项自动退回按项计数。
 fn parse_transfer_done_line(line: &str) -> Option<u64> {
     let idx = line.find(" bytes in ")?;
-    line[..idx]
-        .rsplit([' ', '('])
-        .next()?
-        .parse::<u64>()
-        .ok()
+    line[..idx].rsplit([' ', '(']).next()?.parse::<u64>().ok()
 }
 
 /// 递归统计本地目录内文件数（不可读子目录跳过）；0 个文件视为 None。
@@ -633,7 +643,9 @@ fn run_transfer(
             done: index,
             total,
             current: job.name.clone(),
-            fraction: byte_total.map(|size| (0, size)).or(dir_total.map(|files| (0, files))),
+            fraction: byte_total
+                .map(|size| (0, size))
+                .or(dir_total.map(|files| (0, files))),
         });
         if let Some(error) = &job.preflight_error {
             report.failed.push(crate::device::TransferFailure {
@@ -725,7 +737,9 @@ fn run_transfer(
                     // 单文件：pull 读本地文件大小，每轮都报；push 起远端 stat，4 轮报一次。
                     if let Some(size) = byte_total.filter(|_| op == "pull" || tick % 4 == 0) {
                         let copied = if op == "pull" {
-                            std::fs::metadata(&job.target).map(|meta| meta.len()).unwrap_or(0)
+                            std::fs::metadata(&job.target)
+                                .map(|meta| meta.len())
+                                .unwrap_or(0)
                         } else {
                             let remote =
                                 format!("{}/{}", job.target.trim_end_matches('/'), job.name);
@@ -754,7 +768,9 @@ fn run_transfer(
             let _ = std::io::Read::read_to_string(pipe, &mut stderr_text);
         }
         match outcome {
-            ItemOutcome::Done(status) if status.success() => report.succeeded.push(job.name.clone()),
+            ItemOutcome::Done(status) if status.success() => {
+                report.succeeded.push(job.name.clone())
+            }
             ItemOutcome::Done(status) => {
                 let detail = stderr_text.trim();
                 let error = if detail.is_empty() {
@@ -884,7 +900,10 @@ fn read_apk_fingerprint(apk_path: &Path) -> Result<(String, String)> {
     if !keytool_output.status.success() {
         let message = text::format(
             DeviceText::ErrReadSignatureFailed,
-            &[("error", String::from_utf8_lossy(&keytool_output.stderr).trim())],
+            &[(
+                "error",
+                String::from_utf8_lossy(&keytool_output.stderr).trim(),
+            )],
         );
         bail!(message);
     }
@@ -1019,7 +1038,10 @@ fn parse_manifest_xmltree(text: &str) -> Option<ApkManifest> {
         .iter()
         .filter(|elem| {
             elem.parent == Some(manifest)
-                && matches!(elem.tag.as_str(), "uses-permission" | "uses-permission-sdk-23")
+                && matches!(
+                    elem.tag.as_str(),
+                    "uses-permission" | "uses-permission-sdk-23"
+                )
         })
         .filter_map(|elem| elem.attr("name").map(str::to_string))
         .collect();
@@ -1204,7 +1226,11 @@ fn parse_package_permissions(text: &str) -> PackagePermissionStatus {
             continue;
         }
         if let Some((permission, rest)) = trimmed.split_once(": granted=") {
-            let target = if is_runtime { &mut runtime } else { &mut install };
+            let target = if is_runtime {
+                &mut runtime
+            } else {
+                &mut install
+            };
             target
                 .entry(permission.to_string())
                 .or_insert_with(|| rest.starts_with("true"));
@@ -1525,9 +1551,7 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
 
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
-                if e.name().as_ref() == "default" =>
-            {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == "default" => {
                 for attr in e.attributes().flatten() {
                     if attr.key.as_ref() == "revision" {
                         default_revision = attr
@@ -1537,9 +1561,7 @@ pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
                     }
                 }
             }
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e))
-                if e.name().as_ref() == "project" =>
-            {
+            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == "project" => {
                 let mut path = None;
                 let mut name = None;
                 let mut revision = None;
@@ -1682,7 +1704,10 @@ pub fn fetch_single_project_status_lines(
             "{}",
             text::format(
                 RepoText::ErrGitStatusNonZero,
-                &[("error", &String::from_utf8_lossy(&output.stderr).trim().to_string())],
+                &[(
+                    "error",
+                    &String::from_utf8_lossy(&output.stderr).trim().to_string()
+                )],
             )
         );
     }
@@ -1852,15 +1877,30 @@ mod tests {
         assert_eq!(
             summary,
             vec![
-                (ComponentKind::Activity, "com.example.demo.MainActivity", true, true),
+                (
+                    ComponentKind::Activity,
+                    "com.example.demo.MainActivity",
+                    true,
+                    true
+                ),
                 (
                     ComponentKind::Service,
                     "com.example.demo.SyncService",
                     false,
                     false
                 ),
-                (ComponentKind::Receiver, "com.example.demo.BootReceiver", false, false),
-                (ComponentKind::Provider, "com.example.demo.DataProvider", true, false),
+                (
+                    ComponentKind::Receiver,
+                    "com.example.demo.BootReceiver",
+                    false,
+                    false
+                ),
+                (
+                    ComponentKind::Provider,
+                    "com.example.demo.DataProvider",
+                    true,
+                    false
+                ),
             ]
         );
     }
@@ -1992,10 +2032,22 @@ mod device_files_tests {
 
     #[test]
     fn directory_errors_keep_the_actual_reason() {
-        assert_eq!(file_list_error("sh: cd: /data/user/0: Permission denied"), text::text(DeviceText::FilesDenied));
-        assert_eq!(file_list_error("sh: cd: /missing: No such file or directory"), text::text(DeviceText::FilesMissing));
-        assert_eq!(file_list_error("sh: cd: /proc/version: Not a directory"), text::text(DeviceText::FilesNotDirectory));
-        assert_eq!(file_list_error("error: device offline"), "error: device offline");
+        assert_eq!(
+            file_list_error("sh: cd: /data/user/0: Permission denied"),
+            text::text(DeviceText::FilesDenied)
+        );
+        assert_eq!(
+            file_list_error("sh: cd: /missing: No such file or directory"),
+            text::text(DeviceText::FilesMissing)
+        );
+        assert_eq!(
+            file_list_error("sh: cd: /proc/version: Not a directory"),
+            text::text(DeviceText::FilesNotDirectory)
+        );
+        assert_eq!(
+            file_list_error("error: device offline"),
+            "error: device offline"
+        );
     }
 
     #[test]
@@ -2065,7 +2117,10 @@ mod transfer_tests {
         std::fs::write(dir.join("x"), b"keep").unwrap();
         let report = pull_items(
             "serial-unused",
-            &[PullSource { path: "/x/".into(), is_dir: true }],
+            &[PullSource {
+                path: "/x/".into(),
+                is_dir: true,
+            }],
             &dir.to_string_lossy(),
             &noop_progress(),
             &AtomicBool::new(false),
@@ -2073,7 +2128,10 @@ mod transfer_tests {
         assert!(report.succeeded.is_empty());
         assert_eq!(report.failed.len(), 1);
         assert_eq!(report.failed[0].name, "x");
-        assert_eq!(report.failed[0].error, text::text(DeviceText::TransferTypeConflict));
+        assert_eq!(
+            report.failed[0].error,
+            text::text(DeviceText::TransferTypeConflict)
+        );
         assert_eq!(std::fs::read(dir.join("x")).unwrap(), b"keep");
 
         // 同类型（都是文件）不触发 preflight 冲突——这里用不存在设备序列号会走 adb 失败，
@@ -2081,14 +2139,21 @@ mod transfer_tests {
         std::fs::create_dir_all(dir.join("y")).unwrap();
         let report = pull_items(
             "serial-unused",
-            &[PullSource { path: "/y".into(), is_dir: true }],
+            &[PullSource {
+                path: "/y".into(),
+                is_dir: true,
+            }],
             &dir.to_string_lossy(),
             &noop_progress(),
             // 立即取消，避免真的 spawn adb；preflight 通过与否可由失败记录区分。
             &AtomicBool::new(true),
         );
         assert!(report.cancelled);
-        assert!(report.failed.is_empty(), "同类型目录不应有 preflight 失败: {:?}", report.failed);
+        assert!(
+            report.failed.is_empty(),
+            "同类型目录不应有 preflight 失败: {:?}",
+            report.failed
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2111,37 +2176,78 @@ mod transfer_tests {
             tmp.join("file.txt").to_string_lossy().into_owned(),
             tmp.join("sub dir").to_string_lossy().into_owned(),
         ];
-        let report = push_items(&serial, "/sdcard/Download", &locals, &noop_progress(), &cancel);
+        let report = push_items(
+            &serial,
+            "/sdcard/Download",
+            &locals,
+            &noop_progress(),
+            &cancel,
+        );
         assert!(report.failed.is_empty(), "{:?}", report.failed);
-        assert_eq!(report.succeeded, vec!["file.txt".to_string(), "sub dir".to_string()]);
+        assert_eq!(
+            report.succeeded,
+            vec!["file.txt".to_string(), "sub dir".to_string()]
+        );
 
         // 拉取资格：普通文件与目录自身可拉取，不存在的路径不可。
         assert!(device_path_pullable(&serial, &format!("{remote}/file.txt")).unwrap());
         assert!(device_path_pullable(&serial, &remote).unwrap());
-        assert!(!device_path_pullable(&serial, &format!("/sdcard/Download/fka-missing-{tag}")).unwrap());
+        assert!(
+            !device_path_pullable(&serial, &format!("/sdcard/Download/fka-missing-{tag}")).unwrap()
+        );
 
         // 覆盖：同名文件重推后内容以最新为准。
         std::fs::write(tmp.join("file.txt"), b"hello2").unwrap();
-        let report = push_items(&serial, "/sdcard/Download", &locals[..1], &noop_progress(), &cancel);
+        let report = push_items(
+            &serial,
+            "/sdcard/Download",
+            &locals[..1],
+            &noop_progress(),
+            &cancel,
+        );
         assert!(report.failed.is_empty(), "{:?}", report.failed);
 
         // 拉取回本地新目录，文件与目录内容一致。
         let dest = tmp.join("dest");
         std::fs::create_dir_all(&dest).unwrap();
         let sources = [
-            PullSource { path: format!("{remote}/file.txt"), is_dir: false },
-            PullSource { path: remote.clone(), is_dir: true },
+            PullSource {
+                path: format!("{remote}/file.txt"),
+                is_dir: false,
+            },
+            PullSource {
+                path: remote.clone(),
+                is_dir: true,
+            },
         ];
-        let report = pull_items(&serial, &sources, &dest.to_string_lossy(), &noop_progress(), &cancel);
+        let report = pull_items(
+            &serial,
+            &sources,
+            &dest.to_string_lossy(),
+            &noop_progress(),
+            &cancel,
+        );
         assert!(report.failed.is_empty(), "{:?}", report.failed);
         assert_eq!(std::fs::read(dest.join("file.txt")).unwrap(), b"hello2");
-        assert_eq!(std::fs::read(dest.join("fka-transfer-{tag}/sub dir/n.txt")).unwrap(), b"nested");
+        assert_eq!(
+            std::fs::read(dest.join("fka-transfer-{tag}/sub dir/n.txt")).unwrap(),
+            b"nested"
+        );
 
         // 类型冲突：本地同名文件 vs 设备目录 → preflight 失败且不删除目标。
         std::fs::write(dest.join(format!("fka-transfer-{tag}")), b"keep").unwrap();
-        let report = pull_items(&serial, &sources[1..], &dest.to_string_lossy(), &noop_progress(), &cancel);
+        let report = pull_items(
+            &serial,
+            &sources[1..],
+            &dest.to_string_lossy(),
+            &noop_progress(),
+            &cancel,
+        );
         assert!(report.succeeded.is_empty());
-        assert_eq!(report.failed[0].error, text::text(DeviceText::TransferTypeConflict));
+        assert_eq!(
+            report.failed[0].error,
+            text::text(DeviceText::TransferTypeConflict)
+        );
         assert_eq!(
             std::fs::read(dest.join(format!("fka-transfer-{tag}"))).unwrap(),
             b"keep"
@@ -2167,11 +2273,18 @@ mod signature_progress_tests {
         let info = fetch_framework_signature(&serial, &|progress| {
             eprintln!("{progress:?}");
             events.lock().unwrap().push(progress);
-        }).unwrap();
+        })
+        .unwrap();
         assert!(!info.sha1.is_empty());
         assert!(!info.sha256.is_empty());
         let events = events.into_inner().unwrap();
-        assert!(matches!(events.first(), Some(SignatureProgress::Pulling { copied: 0, total: Some(_) })));
+        assert!(matches!(
+            events.first(),
+            Some(SignatureProgress::Pulling {
+                copied: 0,
+                total: Some(_)
+            })
+        ));
         assert!(matches!(events.last(), Some(SignatureProgress::Parsing)));
         assert!(info.pulled_apk_path.metadata().unwrap().len() > 0);
     }

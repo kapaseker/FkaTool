@@ -181,7 +181,8 @@ impl DevicePage {
 
     #[cfg(feature = "ui-test")]
     pub fn show_files_loading_for_test(&mut self, cx: &mut Context<Self>) {
-        self.files.update(cx, |tab, cx| tab.show_loading_for_test(cx));
+        self.files
+            .update(cx, |tab, cx| tab.show_loading_for_test(cx));
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -351,8 +352,7 @@ impl DevicePage {
         match &self.devices {
             LoadState::Idle | LoadState::Loading => {
                 list = list.child(
-                    table::skeleton(t, &[0.9, 0.6, 0.85, 0.5, 0.9, 0.65, 0.4])
-                        .px(px(metrics::GAP)),
+                    table::skeleton(t, &[0.9, 0.6, 0.85, 0.5, 0.9, 0.65, 0.4]).px(px(metrics::GAP)),
                 );
             }
             LoadState::Failed(error) => {

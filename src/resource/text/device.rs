@@ -396,9 +396,7 @@ impl TextEntry for DeviceText {
             DeviceText::SignatureFetching => "获取中…",
             DeviceText::SignatureBytes => "已传输 {copied} / {total} MB",
             DeviceText::SignatureBytesUnknown => "已传输 {copied} MB",
-            DeviceText::SignatureEmptyHint => {
-                "点击「获取设备签名」查看系统签名指纹"
-            }
+            DeviceText::SignatureEmptyHint => "点击「获取设备签名」查看系统签名指纹",
             DeviceText::GetSignature => "获取设备签名",
             DeviceText::RefetchSignature => "重新获取",
             // 快捷动作
@@ -487,7 +485,9 @@ impl TextEntry for DeviceText {
             DeviceText::ErrRunForceStopFailed => "结束进程失败，请检查设备连接",
             DeviceText::ErrForceStopNonZero => "结束进程失败：{error}",
             // 平台设备错误
-            DeviceText::ErrRunAdbDevicesFailed => "读取设备列表失败，请在「工具可用性」中检查设备连接工具",
+            DeviceText::ErrRunAdbDevicesFailed => {
+                "读取设备列表失败，请在「工具可用性」中检查设备连接工具"
+            }
             DeviceText::ErrAdbDevicesNonZero => "读取设备列表失败：{error}",
             DeviceText::ErrOpenSettingsFailed => "打开系统设置失败",
             DeviceText::ErrOpenSettingsNonZero => "打开系统设置失败：{error}",
@@ -499,9 +499,7 @@ impl TextEntry for DeviceText {
             DeviceText::ErrPullFrameworkNonZero => {
                 "获取系统签名文件失败（设备：{serial}）：{error}"
             }
-            DeviceText::ErrRunKeytoolFailed => {
-                "签名读取工具不可用，请在「工具可用性」中检查"
-            }
+            DeviceText::ErrRunKeytoolFailed => "签名读取工具不可用，请在「工具可用性」中检查",
             DeviceText::ErrReadSignatureFailed => "读取签名失败：{error}",
             DeviceText::ErrParseShaFailed => "未能读取签名指纹",
             DeviceText::ErrAdbConnectExec => "无法连接设备，请检查设备地址和网络连接",

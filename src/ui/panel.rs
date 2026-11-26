@@ -1,8 +1,6 @@
 use gpui_kit::gpui::{self, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, px};
 
-use super::metrics::{
-    GAP, PANEL_HEADER_H, PAD, RADIUS, TABLE_ROW_H, TEXT_MD, TEXT_SM, TEXT_XS,
-};
+use super::metrics::{GAP, PAD, PANEL_HEADER_H, RADIUS, TABLE_ROW_H, TEXT_MD, TEXT_SM, TEXT_XS};
 use super::theme::AppTokens;
 
 /// 占位页内容：居中弱提示。

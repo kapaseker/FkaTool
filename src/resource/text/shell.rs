@@ -109,15 +109,9 @@ mod tests {
             ),
             "adb 1.0.41"
         );
+        assert_eq!(format(ShellText::ToolUnknown, &[("tool", "git")]), "git -");
         assert_eq!(
-            format(ShellText::ToolUnknown, &[("tool", "git")]),
-            "git -"
-        );
-        assert_eq!(
-            format(
-                ShellText::ToolsDetected,
-                &[("summary", "adb ✓ · git ✗")]
-            ),
+            format(ShellText::ToolsDetected, &[("summary", "adb ✓ · git ✗")]),
             "检测完成：adb ✓ · git ✗"
         );
     }

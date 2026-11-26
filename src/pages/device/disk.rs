@@ -222,7 +222,8 @@ impl Render for DiskTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
         if self.serial.is_none() {
-            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst)).into_any_element();
+            return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst))
+                .into_any_element();
         }
 
         let scale = column_scale(f32::from(window.viewport_size().width));

@@ -9,8 +9,8 @@ use gpui_kit::gpui::{
 
 use super::metrics::{ANIM_MS, GAP_SM, PAD, STATUS_H, TEXT_XS};
 use super::theme::AppTokens;
-use crate::resource::text::{self, ShellText};
 use crate::resource::strings;
+use crate::resource::text::{self, ShellText};
 
 /// 状态栏左侧轮播的一项：`adb 1.0.41` 这样的标签 + 可用性。
 pub struct ToolBadge {
@@ -49,7 +49,10 @@ pub fn status_bar(
         // 还没探测完：先占位显示 adb，圆点用未探测的弱色。
         None => (
             t.text_dim,
-            SharedString::from(text::format(ShellText::ToolUnknown, &[("tool", strings::TOOL_ADB)])),
+            SharedString::from(text::format(
+                ShellText::ToolUnknown,
+                &[("tool", strings::TOOL_ADB)],
+            )),
         ),
     };
 
@@ -75,7 +78,8 @@ pub fn status_bar(
     };
 
     // 当前设备：圆点 + 序列号，行高与工具轮播一致（10px）。
-    let device_text = SharedString::from(device.unwrap_or(text::text(ShellText::NoDeviceConnected)));
+    let device_text =
+        SharedString::from(device.unwrap_or(text::text(ShellText::NoDeviceConnected)));
     let device_dot = if device.is_some() {
         t.success
     } else {
@@ -156,8 +160,8 @@ pub fn status_bar(
 mod tests {
     use super::{RotPhase, status_bar};
     use crate::ui::theme;
-    use gpui_kit::gpui::{Context, IntoElement, Render, Window};
     use gpui_kit::TestAppContext;
+    use gpui_kit::gpui::{Context, IntoElement, Render, Window};
     use gpui_kit::test::TestWindowExt;
 
     struct Fixture {
@@ -174,8 +178,9 @@ mod tests {
     #[gpui_kit::test]
     fn status_bar_shows_current_device_serial(cx: &mut TestAppContext) {
         cx.update(crate::ui::init);
-        let (_view, cx) =
-            cx.add_window_view(|_, _| Fixture { device: Some("emulator-5554") });
+        let (_view, cx) = cx.add_window_view(|_, _| Fixture {
+            device: Some("emulator-5554"),
+        });
         cx.update(|window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("status-device").label(), Some("emulator-5554"));

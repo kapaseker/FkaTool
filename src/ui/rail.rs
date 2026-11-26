@@ -6,9 +6,7 @@ use gpui_kit::gpui::{
 };
 
 use super::button::svg_icon;
-use super::metrics::{
-    GAP, RADIUS_XS, RAIL_ITEM_H, RAIL_ITEM_W, RAIL_RADIUS, RAIL_W, TEXT_XS,
-};
+use super::metrics::{GAP, RADIUS_XS, RAIL_ITEM_H, RAIL_ITEM_W, RAIL_RADIUS, RAIL_W, TEXT_XS};
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
 

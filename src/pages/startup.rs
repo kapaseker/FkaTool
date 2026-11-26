@@ -44,14 +44,16 @@ pub struct StartupPage {
 }
 
 impl StartupPage {
-    pub fn new(backend: Arc<dyn LauncherBackend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name_input = cx.new(|cx| {
-            input::state(window, cx, text::text(StartupText::NamePlaceholder))
-        });
+    pub fn new(
+        backend: Arc<dyn LauncherBackend>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let name_input =
+            cx.new(|cx| input::state(window, cx, text::text(StartupText::NamePlaceholder)));
         input::style(&name_input, cx);
-        let path_input = cx.new(|cx| {
-            input::state(window, cx, text::text(StartupText::PathPlaceholder))
-        });
+        let path_input =
+            cx.new(|cx| input::state(window, cx, text::text(StartupText::PathPlaceholder)));
         input::style(&path_input, cx);
 
         Self {
@@ -85,9 +87,7 @@ impl StartupPage {
 
         let backend = self.backend.clone();
         self.load_task = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { backend.list() })
-                .await;
+            let result = cx.background_spawn(async move { backend.list() }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -177,9 +177,7 @@ impl StartupPage {
         let name = launcher.name.clone();
         cx.spawn(async move |this, cx| {
             let id = launcher.id;
-            let result = cx
-                .background_spawn(async move { backend.delete(id) })
-                .await;
+            let result = cx.background_spawn(async move { backend.delete(id) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(()) => {
@@ -310,12 +308,13 @@ impl StartupPage {
             .overflow_y_scroll();
 
         match &self.launchers {
-            LoadState::Idle | LoadState::Loading => {
-                list.p(px(metrics::PAD_X)).child(table::skeleton(t, &[0.3, 0.8, 0.5]))
-            }
+            LoadState::Idle | LoadState::Loading => list
+                .p(px(metrics::PAD_X))
+                .child(table::skeleton(t, &[0.3, 0.8, 0.5])),
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
-                list.p(px(metrics::PAD_X)).child(table::error(t, error.clone(), retry))
+                list.p(px(metrics::PAD_X))
+                    .child(table::error(t, error.clone(), retry))
             }
             LoadState::Ready(launchers) if launchers.is_empty() => {
                 list.child(panel::empty(t, text::text(StartupText::NoLaunchers)))
@@ -355,38 +354,32 @@ impl StartupPage {
                 cx.notify();
             });
             actions
-                .child(
-                    button::tiny_icon(
-                        format!("launcher-edit-{index}"),
-                        Icon::Edit,
-                        text::text(CommonText::Edit),
-                        t,
-                        edit,
-                    ),
-                )
-                .child(
-                    button::tiny_danger_icon(
-                        format!("launcher-delete-{index}"),
-                        Icon::Trash,
-                        text::text(CommonText::Delete),
-                        t,
-                        delete,
-                    ),
-                )
+                .child(button::tiny_icon(
+                    format!("launcher-edit-{index}"),
+                    Icon::Edit,
+                    text::text(CommonText::Edit),
+                    t,
+                    edit,
+                ))
+                .child(button::tiny_danger_icon(
+                    format!("launcher-delete-{index}"),
+                    Icon::Trash,
+                    text::text(CommonText::Delete),
+                    t,
+                    delete,
+                ))
         } else {
             let launch_path = launcher.path.clone();
             let launch = cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 this.launch(launch_path.clone(), cx)
             });
-            actions.child(
-                button::tiny_icon(
-                    format!("launcher-launch-{index}"),
-                    Icon::Play,
-                    text::text(StartupText::Launch),
-                    t,
-                    launch,
-                ),
-            )
+            actions.child(button::tiny_icon(
+                format!("launcher-launch-{index}"),
+                Icon::Play,
+                text::text(StartupText::Launch),
+                t,
+                launch,
+            ))
         };
 
         gpui::div()
@@ -530,11 +523,21 @@ impl StartupPage {
             .gap(px(metrics::GAP))
             .child(probe(
                 "launcher-cancel",
-                button::secondary("launcher-cancel-button", text::text(CommonText::Cancel), t, cancel),
+                button::secondary(
+                    "launcher-cancel-button",
+                    text::text(CommonText::Cancel),
+                    t,
+                    cancel,
+                ),
             ))
             .child(probe(
                 "launcher-save",
-                button::primary("launcher-save-button", text::text(CommonText::Save), t, save),
+                button::primary(
+                    "launcher-save-button",
+                    text::text(CommonText::Save),
+                    t,
+                    save,
+                ),
             ))
     }
 
@@ -589,7 +592,12 @@ impl StartupPage {
             .gap(px(metrics::GAP))
             .child(probe(
                 "launcher-cancel",
-                button::secondary("launcher-cancel-button", text::text(CommonText::Cancel), t, cancel),
+                button::secondary(
+                    "launcher-cancel-button",
+                    text::text(CommonText::Cancel),
+                    t,
+                    cancel,
+                ),
             ))
             .child(probe(
                 "launcher-confirm",
@@ -732,7 +740,10 @@ mod tests {
             window.render_frame(cx);
             window.render_frame(cx);
             let texts = rendered_texts(window);
-            assert!(has(&texts, text::text(StartupText::AddLauncher)), "{texts:?}");
+            assert!(
+                has(&texts, text::text(StartupText::AddLauncher)),
+                "{texts:?}"
+            );
             assert!(has(&texts, text::text(StartupText::Launch)), "{texts:?}");
             assert!(!has(&texts, text::text(CommonText::Edit)));
             assert!(!has(&texts, text::text(CommonText::Delete)));
@@ -781,7 +792,10 @@ mod tests {
             window.render_frame(cx);
             window.render_frame(cx);
             let texts = rendered_texts(window);
-            assert!(has(&texts, text::text(CommonText::ConfirmDelete)), "{texts:?}");
+            assert!(
+                has(&texts, text::text(CommonText::ConfirmDelete)),
+                "{texts:?}"
+            );
         });
 
         // 空态：行消失（`texts` 每帧重置，启动按钮不再出现）。
@@ -796,7 +810,10 @@ mod tests {
             window.render_frame(cx);
             window.render_frame(cx);
             // 文本注册表跨帧累积，只验证元素注册表：行已消失。
-            assert!(window.try_find("launcher-row-0").is_none(), "空态下行仍存在");
+            assert!(
+                window.try_find("launcher-row-0").is_none(),
+                "空态下行仍存在"
+            );
             assert!(window.try_find("launcher-row-1").is_none());
             assert!(window.try_find("startup-edit-toggle").is_none());
             assert!(window.try_find("startup-add").is_some());

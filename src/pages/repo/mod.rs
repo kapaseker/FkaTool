@@ -599,24 +599,20 @@ impl RepoPage {
                 cx.notify();
             });
             actions
-                .child(
-                    button::tiny_icon(
-                        format!("repo-edit-{index}"),
-                        Icon::Edit,
-                        text::text(CommonText::Edit),
-                        t,
-                        edit,
-                    ),
-                )
-                .child(
-                    button::tiny_danger_icon(
-                        format!("repo-delete-{index}"),
-                        Icon::Trash,
-                        text::text(CommonText::Delete),
-                        t,
-                        delete,
-                    ),
-                )
+                .child(button::tiny_icon(
+                    format!("repo-edit-{index}"),
+                    Icon::Edit,
+                    text::text(CommonText::Edit),
+                    t,
+                    edit,
+                ))
+                .child(button::tiny_danger_icon(
+                    format!("repo-delete-{index}"),
+                    Icon::Trash,
+                    text::text(CommonText::Delete),
+                    t,
+                    delete,
+                ))
         } else {
             let open_path = repo.path.clone();
             let open = cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -634,15 +630,13 @@ impl RepoPage {
                     t,
                     open,
                 ))
-                .child(
-                    button::tiny_icon(
-                        format!("repo-enter-{index}"),
-                        Icon::Forward,
-                        text::text(RepoText::EnterDetail),
-                        t,
-                        enter,
-                    ),
-                )
+                .child(button::tiny_icon(
+                    format!("repo-enter-{index}"),
+                    Icon::Forward,
+                    text::text(RepoText::EnterDetail),
+                    t,
+                    enter,
+                ))
         };
 
         let mut row = gpui::div()
@@ -798,21 +792,17 @@ impl RepoPage {
                 button::icon_button("repo-detail-refresh-button", Icon::Refresh, t, refresh),
             ));
 
-        let mut body = gpui::div()
-            .flex()
-            .flex_1()
-            .min_h(px(0.))
-            .child(
-                gpui::div()
-                    .flex()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .pt(px(metrics::PAGE_PT))
-                    .px(px(metrics::PAGE_PX))
-                    .pb(px(metrics::PAGE_PX))
-                    .child(self.projects_panel(t, cx)),
-            );
+        let mut body = gpui::div().flex().flex_1().min_h(px(0.)).child(
+            gpui::div()
+                .flex()
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .pt(px(metrics::PAGE_PT))
+                .px(px(metrics::PAGE_PX))
+                .pb(px(metrics::PAGE_PX))
+                .child(self.projects_panel(t, cx)),
+        );
         if self.selected_project.is_some() {
             body = body.child(self.inspector(t, cx));
         }
@@ -863,7 +853,8 @@ impl RepoPage {
                 ))
             }
             LoadState::Failed(error) => {
-                let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_manifest(cx));
+                let retry =
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_manifest(cx));
                 shell.child(gpui::div().p(px(metrics::PAD_X)).child(table::error(
                     t,
                     text::format(RepoText::ErrManifestParse, &[("error", error.as_str())]),
@@ -925,7 +916,13 @@ impl RepoPage {
         cx: &mut Context<Self>,
     ) -> Div {
         let header = table::head(t)
-            .child(table::th(text::text(RepoText::ProjectPath), None, false, true, t))
+            .child(table::th(
+                text::text(RepoText::ProjectPath),
+                None,
+                false,
+                true,
+                t,
+            ))
             .child(table::th(
                 text::text(RepoText::ProjectName),
                 None,
@@ -1022,16 +1019,22 @@ impl RepoPage {
                 text::text(RepoText::GitStatusClean),
                 "git-clean",
             ),
-            LoadState::Ready(lines) => gpui::div().flex().flex_col().flex_1().min_h(px(0.)).child(
-                gpui::div()
-                    .id("git-status-rows")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .children(lines.iter().map(|line| status_line(line, t))),
-            ).into_any_element(),
+            LoadState::Ready(lines) => gpui::div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .child(
+                    gpui::div()
+                        .id("git-status-rows")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .children(lines.iter().map(|line| status_line(line, t))),
+                )
+                .into_any_element(),
         };
 
         gpui::div()
@@ -1220,7 +1223,12 @@ impl RepoPage {
             .gap(px(8.))
             .child(probe(
                 "repo-cancel",
-                button::secondary("repo-cancel-button", text::text(CommonText::Cancel), t, cancel),
+                button::secondary(
+                    "repo-cancel-button",
+                    text::text(CommonText::Cancel),
+                    t,
+                    cancel,
+                ),
             ))
             .child(probe(
                 "repo-save",
@@ -1279,11 +1287,21 @@ impl RepoPage {
             .gap(px(8.))
             .child(probe(
                 "repo-cancel",
-                button::secondary("repo-cancel-button", text::text(CommonText::Cancel), t, cancel),
+                button::secondary(
+                    "repo-cancel-button",
+                    text::text(CommonText::Cancel),
+                    t,
+                    cancel,
+                ),
             ))
             .child(probe(
                 "repo-confirm",
-                button::danger("repo-confirm-button", text::text(CommonText::ConfirmDelete), t, confirm),
+                button::danger(
+                    "repo-confirm-button",
+                    text::text(CommonText::ConfirmDelete),
+                    t,
+                    confirm,
+                ),
             ))
     }
 }
@@ -1446,7 +1464,11 @@ fn branch_cell(value: Option<&str>, warn: bool, t: &theme::AppTokens) -> Div {
         .font_family(t.mono.clone())
         .text_color(if warn { t.warning } else { t.text_secondary })
         .text_ellipsis()
-        .child(value.unwrap_or(text::text(RepoText::BranchUnknown)).to_string())
+        .child(
+            value
+                .unwrap_or(text::text(RepoText::BranchUnknown))
+                .to_string(),
+        )
 }
 
 fn status_line(line: &str, t: &theme::AppTokens) -> Div {

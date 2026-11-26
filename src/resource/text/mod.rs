@@ -186,13 +186,19 @@ mod tests {
 
     #[test]
     fn named_arguments_are_substituted() {
-        let s = substitute("你好，{name}，共 {count} 项", &[("count", "3"), ("name", "scrcpy")]);
+        let s = substitute(
+            "你好，{name}，共 {count} 项",
+            &[("count", "3"), ("name", "scrcpy")],
+        );
         assert_eq!(s, "你好，scrcpy，共 3 项");
     }
 
     #[test]
     fn unknown_placeholder_is_kept() {
-        assert_eq!(substitute("值：{missing}", &[("other", "x")]), "值：{missing}");
+        assert_eq!(
+            substitute("值：{missing}", &[("other", "x")]),
+            "值：{missing}"
+        );
     }
 
     #[test]
@@ -204,7 +210,11 @@ mod tests {
     #[test]
     fn template_and_declared_params_agree() {
         for id in [Demo::Plain, Demo::Greeting] {
-            assert_eq!(placeholders(id.zh()), id.params().to_vec(), "{id:?} 模板与参数不匹配");
+            assert_eq!(
+                placeholders(id.zh()),
+                id.params().to_vec(),
+                "{id:?} 模板与参数不匹配"
+            );
         }
     }
 

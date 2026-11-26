@@ -130,13 +130,19 @@ mod tests {
     /// 图片缺失检查：每个 `Icon::path` 必须存在于 `assets/image`，测试期发现。
     #[test]
     fn every_icon_file_exists() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("image");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("image");
         let missing: Vec<_> = Icon::ALL
             .iter()
             .map(|icon| (icon, dir.join(icon.path())))
             .filter(|(_, path)| !path.is_file())
             .map(|(icon, path)| format!("{icon:?} -> {}", path.display()))
             .collect();
-        assert!(missing.is_empty(), "assets/image 缺少图标文件：\n{}", missing.join("\n"));
+        assert!(
+            missing.is_empty(),
+            "assets/image 缺少图标文件：\n{}",
+            missing.join("\n")
+        );
     }
 }

@@ -2,9 +2,7 @@ use std::sync::Arc;
 
 use gpui_kit::AppContext;
 use gpui_kit::gpui::{
-    self, AnyElement, Context, Entity,
-    IntoElement, ParentElement, Styled, Task,
-    Window, px,
+    self, AnyElement, Context, Entity, IntoElement, ParentElement, Styled, Task, Window, px,
 };
 
 use crate::apk::NativeApkBackend;
@@ -17,9 +15,9 @@ use crate::repository::NativeRepoBackend;
 use crate::resource::text::{self, ShellText};
 use crate::resource::{icons::Icon, strings};
 use crate::ui::state::LoadState;
-use crate::ui::{rail, status_bar, theme, title_bar, toast};
 pub use crate::ui::tools::{ToolReport, ToolStatus};
 use crate::ui::tools::{ToolRotation, ToolsDialog};
+use crate::ui::{rail, status_bar, theme, title_bar, toast};
 
 /// 常驻页面路由。无 NavStack，页内结构全部由各页面实体自己持有。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -221,7 +219,8 @@ impl AppShell {
             .update(cx, |page, cx| page.set_device(initial_device, cx));
         cx.observe(&this.device_page, |this, page, cx| {
             let serial = page.read(cx).selected_serial().map(str::to_string);
-            this.apk_page.update(cx, |page, cx| page.set_device(serial, cx));
+            this.apk_page
+                .update(cx, |page, cx| page.set_device(serial, cx));
             cx.notify();
         })
         .detach();
@@ -235,7 +234,9 @@ impl AppShell {
             return;
         }
         match self.page {
-            Page::Device => self.device_page.update(cx, |page, cx| page.on_deactivate(cx)),
+            Page::Device => self
+                .device_page
+                .update(cx, |page, cx| page.on_deactivate(cx)),
             Page::Startup => self.startup_page.update(cx, |page, _| page.on_deactivate()),
             Page::Apk => self.apk_page.update(cx, |page, _| page.on_deactivate()),
             Page::Repo => self.repo_page.update(cx, |page, _| page.on_deactivate()),
@@ -254,7 +255,8 @@ impl AppShell {
 
     #[cfg(feature = "ui-test")]
     pub fn show_files_loading_for_test(&mut self, cx: &mut Context<Self>) {
-        self.device_page.update(cx, |page, cx| page.show_files_loading_for_test(cx));
+        self.device_page
+            .update(cx, |page, cx| page.show_files_loading_for_test(cx));
     }
 
     /// ui-test 专用：绕过系统文件对话框，直接让 APK 页读取指定路径。
@@ -312,8 +314,6 @@ impl AppShell {
             });
         }));
     }
-
-
 }
 
 impl gpui::Render for AppShell {
@@ -345,7 +345,11 @@ impl gpui::Render for AppShell {
             &t,
         );
 
-        let badges = self.tools.ready().map(ToolReport::badges).unwrap_or_default();
+        let badges = self
+            .tools
+            .ready()
+            .map(ToolReport::badges)
+            .unwrap_or_default();
 
         let device = self
             .device_page
@@ -355,7 +359,11 @@ impl gpui::Render for AppShell {
 
         let refresh = cx.listener(|shell, _, _, cx| shell.refresh_tools(true, cx));
         let tools_dialog = self.tools_dialog.render(
-            &self.tools, &t, cx, |shell| &mut shell.tools_dialog, refresh,
+            &self.tools,
+            &t,
+            cx,
+            |shell| &mut shell.tools_dialog,
+            refresh,
         );
 
         gpui::div()
@@ -399,16 +407,17 @@ mod tests {
     fn parse_version_from_known_outputs() {
         let cases = [
             ("Android Debug Bridge version 1.0.41", Some("1.0.41")),
-            (
-                "java version \"21.0.10\" 2026-01-20 LTS",
-                Some("21.0.10"),
-            ),
+            ("java version \"21.0.10\" 2026-01-20 LTS", Some("21.0.10")),
             ("0.9", Some("0.9")),
             ("git version 2.53.0.windows.1", Some("2.53.0.windows.1")),
             ("", None),
         ];
         for (output, expected) in cases {
-            assert_eq!(parse_version(output).as_deref(), expected, "output: {output}");
+            assert_eq!(
+                parse_version(output).as_deref(),
+                expected,
+                "output: {output}"
+            );
         }
     }
 

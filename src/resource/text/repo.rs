@@ -204,10 +204,7 @@ mod tests {
             "default.xml · 10 项 · L/R/W = 本地/远端实际/Manifest 分支"
         );
         assert_eq!(
-            format(
-                RepoText::ScanProgress,
-                &[("done", "12"), ("total", "19")]
-            ),
+            format(RepoText::ScanProgress, &[("done", "12"), ("total", "19")]),
             "12 / 19 个项目"
         );
         assert_eq!(

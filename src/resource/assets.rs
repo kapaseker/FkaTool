@@ -87,7 +87,9 @@ mod tests {
                 "Assets 缺少应用图标分支：{app_icon}"
             );
         }
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("image");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("image");
         let mut stack = vec![dir.clone()];
         let mut files = Vec::new();
         while let Some(d) = stack.pop() {
