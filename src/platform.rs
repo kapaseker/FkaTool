@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1339,6 +1339,7 @@ pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
     Ok(disks)
 }
 
+use crate::device::{ProcessApps, RestartOutcome, RestartableApp, StopOutcome};
 pub use crate::device::{ProcessInfo, RuntimeInfo};
 
 pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
@@ -1517,44 +1518,363 @@ fn parse_process_line(line: &str) -> Option<ProcessInfo> {
     })
 }
 
-pub fn fetch_package_list(serial: &str) -> Result<HashSet<String>> {
-    let output = new_command("adb")
-        .args(["-s", serial, "shell", "pm", "list", "packages"])
-        .output()
-        .context(text::text(DeviceText::ErrRunPmListFailed))?;
-    if !output.status.success() {
-        let message = text::format(
-            DeviceText::ErrPmListNonZero,
-            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
-        );
-        bail!(message);
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let packages = stdout
-        .lines()
-        .filter_map(|line| {
-            let trimmed = line.trim();
-            trimmed.strip_prefix("package:").map(|s| s.to_string())
-        })
-        .collect();
-
-    Ok(packages)
+#[cfg(test)]
+#[test]
+fn launcher_activity_must_run_in_the_selected_process() {
+    let output = "\
+ Activity #0:
+ ActivityInfo:
+   name=com.example.app.MainActivity
+   packageName=com.example.app
+   enabled=true exported=true directBootAware=false
+   ApplicationInfo:
+     uid=10152 flags=0x0
+ Activity #1:
+ ActivityInfo:
+   name=com.example.remote.MainActivity
+   packageName=com.example.remote
+   processName=com.example.remote:ui
+   enabled=true exported=true directBootAware=false
+   ApplicationInfo:
+     uid=10153 flags=0x0
+ Activity #2:
+ ActivityInfo:
+   name=com.example.private.MainActivity
+   packageName=com.example.private
+   enabled=true exported=true directBootAware=false
+   permission=com.example.private.START
+   ApplicationInfo:
+     uid=10154 flags=0x0";
+    let apps = parse_restartable_apps(output, 0);
+    assert_eq!(apps.len(), 1);
+    assert_eq!(
+        apps[0].component,
+        "com.example.app/com.example.app.MainActivity"
+    );
+    let mut process = ProcessInfo {
+        args: "com.example.app".into(),
+        user: "u0_a152".into(),
+        ..ProcessInfo::default()
+    };
+    assert!(apps[0].matches(&process));
+    process.user = "u10_a152".into();
+    assert!(!apps[0].matches(&process));
 }
 
-pub fn kill_process(serial: &str, package_name: &str) -> Result<()> {
+fn restart_adb_shell(serial: &str, args: &[&str]) -> Result<String> {
     let output = new_command("adb")
-        .args(["-s", serial, "shell", "am", "force-stop", package_name])
+        .args(["-s", serial, "shell"])
+        .args(args)
         .output()
-        .context(text::text(DeviceText::ErrRunForceStopFailed))?;
+        .context(text::text(DeviceText::ErrRunRestartCommand))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
-        let message = text::format(
-            DeviceText::ErrForceStopNonZero,
-            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = if stderr.trim().is_empty() {
+            stdout.trim()
+        } else {
+            stderr.trim()
+        };
+        bail!(
+            "{}",
+            if detail.is_empty() {
+                output.status.to_string()
+            } else {
+                detail.into()
+            }
         );
-        bail!(message);
     }
-    Ok(())
+    Ok(stdout.into_owned())
+}
+
+fn parse_restartable_apps(output: &str, user: u32) -> Vec<RestartableApp> {
+    output
+        .split("Activity #")
+        .filter_map(|entry| {
+            let (_, entry) = entry.split_once("ActivityInfo:")?;
+            let (activity, app) = entry.split_once("ApplicationInfo:")?;
+            let field = |prefix| {
+                activity
+                    .lines()
+                    .find_map(|line| line.trim().strip_prefix(prefix))
+            };
+            let package = field("packageName=")?;
+            let name = field("name=")?;
+            if field("processName=").is_some_and(|process| process != package)
+                || field("permission=").is_some()
+                || !field("enabled=").is_some_and(|value| value.starts_with("true exported=true "))
+                || !valid_package_name(package)
+                || name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"._$".contains(&c))
+            {
+                return None;
+            }
+            let mut uid_line = app
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("uid="))?
+                .split_whitespace();
+            let uid: u32 = uid_line.next()?.parse().ok()?;
+            let flags = u32::from_str_radix(uid_line.next()?.strip_prefix("flags=0x")?, 16).ok()?;
+            // FLAG_PERSISTENT and FLAG_SUSPENDED prevent the normal stop-and-launch cycle.
+            if uid / 100_000 != user
+                || !(10_000..=19_999).contains(&(uid % 100_000))
+                || flags & 0x4000_0008 != 0
+            {
+                return None;
+            }
+            Some(RestartableApp {
+                package: package.into(),
+                component: format!("{package}/{name}"),
+                uid,
+            })
+        })
+        .collect()
+}
+
+const MAIN_ACTIVITY: [&str; 4] = [
+    "-a",
+    "android.intent.action.MAIN",
+    "-c",
+    "android.intent.category.LAUNCHER",
+];
+
+fn query_restartable_apps(serial: &str, user: u32) -> Result<Vec<RestartableApp>> {
+    let user_arg = user.to_string();
+    let mut args = vec!["cmd", "package", "query-activities", "--user", &user_arg];
+    args.extend(MAIN_ACTIVITY);
+    Ok(parse_restartable_apps(
+        &restart_adb_shell(serial, &args)?,
+        user,
+    ))
+}
+
+fn valid_package_name(package: &str) -> bool {
+    package.contains('.')
+        && package
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._".contains(&c))
+}
+
+fn installed_process_apps(output: &str, user: u32) -> impl Iterator<Item = (u32, &str)> {
+    output.lines().filter_map(move |line| {
+        let (package, uid) = line.trim().strip_prefix("package:")?.split_once(" uid:")?;
+        let uid: u32 = uid.parse().ok()?;
+        (valid_package_name(package)
+            && uid / 100_000 == user
+            && (10_000..=19_999).contains(&(uid % 100_000)))
+        .then_some((uid, package))
+    })
+}
+
+fn list_process_packages(serial: &str, user: u32) -> Result<String> {
+    restart_adb_shell(
+        serial,
+        &["pm", "list", "packages", "--user", &user.to_string(), "-U"],
+    )
+}
+
+pub fn fetch_process_apps(serial: &str) -> Result<ProcessApps> {
+    let users = restart_adb_shell(serial, &["pm", "list", "users"])?;
+    let mut apps = ProcessApps::default();
+    for user in users.lines().filter_map(|line| {
+        line.trim()
+            .strip_prefix("UserInfo{")?
+            .split_once(':')?
+            .0
+            .parse()
+            .ok()
+    }) {
+        if let Ok(packages) = list_process_packages(serial, user) {
+            apps.stoppable.extend(
+                installed_process_apps(&packages, user)
+                    .map(|(uid, package)| (uid, package.to_owned())),
+            );
+        }
+        if let Ok(restartable) = query_restartable_apps(serial, user) {
+            apps.restartable.extend(restartable);
+        }
+    }
+    Ok(apps)
+}
+
+const PS_COMMAND: &[&str] = &["ps", "-A", "-w", "-o", "PID,UID:10,ARGS"];
+
+fn process_ids(output: &str, matches: impl Fn(u32, u32, Option<&str>) -> bool) -> Result<Vec<u32>> {
+    let mut rows = output
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let pid = fields.next()?.parse().ok()?;
+            let uid = fields.next()?.parse().ok()?;
+            let name = fields.next().filter(|_| fields.next().is_none());
+            Some((pid, uid, name))
+        })
+        .peekable();
+    if rows.peek().is_none() {
+        bail!("{}", text::text(DeviceText::ErrProcessListUnreadable));
+    }
+    Ok(rows
+        .filter_map(|(pid, uid, name)| matches(pid, uid, name).then_some(pid))
+        .collect())
+}
+
+fn wait_for_process_state(ready: impl Fn() -> Result<bool>) -> Result<bool> {
+    for attempt in 0..5 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        if ready()? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn stop_app_process(
+    shell: impl Fn(&[&str]) -> Result<String>,
+    package: &str,
+    uid: u32,
+    pid: u32,
+    unavailable: DeviceText,
+) -> Result<StopOutcome> {
+    let before = process_ids(&shell(PS_COMMAND)?, |_, owner, name| {
+        owner == uid && name == Some(package)
+    })?;
+    if before.as_slice() != [pid] {
+        bail!("{}", text::text(unavailable));
+    }
+    let user = (uid / 100_000).to_string();
+    shell(&["am", "force-stop", "--user", &user, package])?;
+    if wait_for_process_state(|| {
+        process_ids(&shell(PS_COMMAND)?, |running, _, _| running == pid).map(|pids| pids.is_empty())
+    })
+    .context(text::text(DeviceText::KillUnconfirmed))?
+    {
+        Ok(StopOutcome::Stopped)
+    } else {
+        Ok(StopOutcome::StillRunning)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn force_stop_success_requires_original_pid_to_disappear() {
+    const TARGET: &str = "PID UID ARGS\n1 0 init\n42 1010152 com.example.app";
+    for (after, expected) in [
+        ("PID UID ARGS\n1 0 init", Ok(StopOutcome::Stopped)),
+        (TARGET, Ok(StopOutcome::StillRunning)),
+        ("", Err(())),
+    ] {
+        let sent = std::cell::Cell::new(false);
+        let result = stop_app_process(
+            |args| {
+                if args == PS_COMMAND {
+                    return Ok(if sent.get() { after } else { TARGET }.into());
+                }
+                assert_eq!(
+                    args,
+                    ["am", "force-stop", "--user", "10", "com.example.app"]
+                );
+                assert!(!sent.replace(true));
+                Ok(String::new())
+            },
+            "com.example.app",
+            1010152,
+            42,
+            DeviceText::KillUnavailable,
+        );
+        assert_eq!(result.map_err(|_| ()), expected);
+    }
+}
+
+pub fn restart_process(serial: &str, process: &ProcessInfo) -> Result<RestartOutcome> {
+    let unavailable = || anyhow::anyhow!("{}", text::text(DeviceText::RestartUnavailable));
+    let pid: u32 = process.pid.parse().map_err(|_| unavailable())?;
+    let user = process.android_app_uid().ok_or_else(unavailable)? / 100_000;
+    let apps = query_restartable_apps(serial, user)?;
+    let mut candidates = apps.iter().filter(|app| app.matches(process));
+    let mut app = candidates.next().ok_or_else(unavailable)?;
+    let user = user.to_string();
+    if let Some(second) = candidates.next() {
+        let mut args = vec![
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--components",
+            "--user",
+            &user,
+        ];
+        args.extend(MAIN_ACTIVITY);
+        args.extend(["-p", &app.package]);
+        let resolved = restart_adb_shell(serial, &args)?;
+        if let Some((package, name)) = resolved.trim().split_once('/') {
+            let component = if name.starts_with('.') {
+                format!("{package}/{package}{name}")
+            } else {
+                resolved.trim().to_owned()
+            };
+            app = [app, second]
+                .into_iter()
+                .chain(candidates)
+                .find(|candidate| candidate.component == component)
+                .unwrap_or(app);
+        }
+    }
+    if stop_app_process(
+        |args| restart_adb_shell(serial, args),
+        &app.package,
+        app.uid,
+        pid,
+        DeviceText::RestartUnavailable,
+    )? == StopOutcome::StillRunning
+    {
+        return Ok(RestartOutcome::DidNotStop);
+    }
+
+    // A nested Activity class can contain '$', which the device shell would expand.
+    let component = format!("'{}'", app.component);
+    let mut args = vec!["am", "start", "-W", "--user", &user, "-n", &component];
+    args.extend(MAIN_ACTIVITY);
+    let output =
+        restart_adb_shell(serial, &args).context(text::text(DeviceText::RestartStartFailed))?;
+    if !output.lines().any(|line| line.trim() == "Status: ok") {
+        bail!(
+            "{}\n{}",
+            text::text(DeviceText::RestartStartFailed),
+            output.trim()
+        );
+    }
+    if !wait_for_process_state(|| {
+        let pids = process_ids(&restart_adb_shell(serial, PS_COMMAND)?, |_, uid, name| {
+            uid == app.uid && name == Some(app.package.as_str())
+        })?;
+        Ok(!pids.is_empty() && !pids.contains(&pid))
+    })
+    .context(text::text(DeviceText::RestartUnconfirmed))?
+    {
+        bail!("{}", text::text(DeviceText::RestartUnconfirmed));
+    }
+    Ok(RestartOutcome::Restarted)
+}
+
+pub fn kill_process(serial: &str, process: &ProcessInfo) -> Result<StopOutcome> {
+    let unavailable = || anyhow::anyhow!("{}", text::text(DeviceText::KillUnavailable));
+    let pid = process.pid.parse().map_err(|_| unavailable())?;
+    let uid = process.android_app_uid().ok_or_else(unavailable)?;
+    let user = uid / 100_000;
+    let packages = list_process_packages(serial, user)?;
+    if !installed_process_apps(&packages, user).any(|app| app == (uid, process.args.as_str())) {
+        return Err(unavailable());
+    }
+    stop_app_process(
+        |args| restart_adb_shell(serial, args),
+        &process.args,
+        uid,
+        pid,
+        DeviceText::KillUnavailable,
+    )
 }
 
 pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {

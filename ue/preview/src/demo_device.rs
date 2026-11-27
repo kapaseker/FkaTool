@@ -4,8 +4,9 @@ use crate::{
     apk::example,
     device::{
         DeviceBackend, DeviceFile, DeviceInfo, DevicePermission, DeviceProp, DeviceState,
-        DeviceTask, DiskInfo, ProcessInfo, PullSource, RuntimeInfo, SignatureInfo, TransferCancel,
-        TransferFailure, TransferProgress, TransferReport, TransferReporter,
+        DeviceTask, DiskInfo, ProcessApps, ProcessInfo, PullSource, RestartOutcome, RestartableApp,
+        RuntimeInfo, SignatureInfo, StopOutcome, TransferCancel, TransferFailure, TransferProgress,
+        TransferReport, TransferReporter,
     },
 };
 
@@ -31,6 +32,7 @@ pub struct DemoDeviceBackend {
     pub wifi: Mutex<Scenario>,
     settings: Mutex<HashMap<String, String>>,
     stopped: Mutex<Vec<(String, String)>>,
+    demo_app_pids: Mutex<HashMap<String, u32>>,
 }
 
 impl DemoDeviceBackend {
@@ -338,6 +340,13 @@ impl DeviceBackend for DemoDeviceBackend {
     fn runtime<'a>(&self, serial: &'a str) -> DeviceTask<'a, RuntimeInfo> {
         let scenario = *self.runtime.lock().unwrap();
         let stopped = self.stopped.lock().unwrap().clone();
+        let app_pid = self
+            .demo_app_pids
+            .lock()
+            .unwrap()
+            .get(serial)
+            .copied()
+            .unwrap_or(3975);
         Box::pin(async move {
             match scenario {
                 Scenario::Loading => pending().await,
@@ -350,8 +359,9 @@ impl DeviceBackend for DemoDeviceBackend {
                     mem_used_kb: 4_718_592,
                     mem_free_kb: 3_670_016,
                     processes: [
-                        ("1842", "system", 12.5, 3.8, "system_server"),
-                        ("3975", "u0_a152", 3.4, 1.2, "com.example.demo"),
+                        (1842, "system", 12.5, 3.8, "system_server"),
+                        (app_pid, "u0_a152", 3.4, 1.2, "com.example.demo"),
+                        (4076, "u0_a153", 0.2, 0.5, "com.example.worker"),
                     ]
                     .into_iter()
                     .filter(|(_, _, _, _, name)| {
@@ -360,7 +370,7 @@ impl DeviceBackend for DemoDeviceBackend {
                             .any(|(device, process)| device == serial && process == name)
                     })
                     .map(|(pid, user, cpu_percent, mem_percent, args)| ProcessInfo {
-                        pid: pid.into(),
+                        pid: pid.to_string(),
                         user: user.into(),
                         cpu_percent,
                         mem_percent,
@@ -373,16 +383,62 @@ impl DeviceBackend for DemoDeviceBackend {
         })
     }
 
-    fn load_packages(&self, _: &str) -> Result<(), String> {
-        Ok(())
+    fn process_apps(&self, _: &str) -> Result<ProcessApps, String> {
+        Ok(ProcessApps {
+            stoppable: [
+                (10152, "com.example.demo".into()),
+                (10153, "com.example.worker".into()),
+            ]
+            .into(),
+            restartable: vec![RestartableApp {
+                package: "com.example.demo".into(),
+                component: "com.example.demo/.MainActivity".into(),
+                uid: 10152,
+            }],
+        })
     }
 
-    fn kill_process(&self, serial: &str, name: &str) -> Result<(), String> {
-        self.stopped
-            .lock()
-            .unwrap()
-            .push((serial.into(), name.into()));
-        Ok(())
+    fn restart_process(
+        &self,
+        serial: &str,
+        process: &ProcessInfo,
+    ) -> Result<RestartOutcome, String> {
+        let mut pids = self.demo_app_pids.lock().unwrap();
+        let pid = pids.entry(serial.into()).or_insert(3975);
+        if process.pid.parse::<u32>() != Ok(*pid)
+            || !self
+                .process_apps(serial)?
+                .restartable
+                .iter()
+                .any(|app| app.matches(process))
+        {
+            return Err("进程已变化或启动入口不可用".into());
+        }
+        *pid += 1;
+        Ok(RestartOutcome::Restarted)
+    }
+
+    fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String> {
+        let pid = if process.args == "com.example.demo" {
+            self.demo_app_pids
+                .lock()
+                .unwrap()
+                .get(serial)
+                .copied()
+                .unwrap_or(3975)
+        } else {
+            4076
+        };
+        let entry = (serial.to_owned(), process.args.clone());
+        let mut stopped = self.stopped.lock().unwrap();
+        if !self.process_apps(serial)?.can_stop(process)
+            || process.pid.parse::<u32>() != Ok(pid)
+            || stopped.contains(&entry)
+        {
+            return Err("进程已变化或无法确认所属应用".into());
+        }
+        stopped.push(entry);
+        Ok(StopOutcome::Stopped)
     }
 
     fn action(&self, _: &str, _: &str) -> Result<(), String> {

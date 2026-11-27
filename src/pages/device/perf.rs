@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,7 +13,9 @@ use gpui_kit::gpui::{
 };
 use gpui_kit::{AppContext, TestSupportExt};
 
-use crate::device::{DeviceBackend, ProcessInfo, RuntimeInfo};
+use crate::device::{
+    DeviceBackend, ProcessApps, ProcessInfo, RestartOutcome, RuntimeInfo, StopOutcome,
+};
 use crate::resource::icons::Icon;
 use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
@@ -22,6 +25,7 @@ use crate::ui::{
 };
 
 const INTERVALS: [u64; 5] = [1, 5, 10, 20, 50];
+const PROCESS_ACTIONS_WIDTH: f32 = 72.;
 fn interval_value(value: u64) -> String {
     if value % 10 == 0 {
         (value / 10).to_string()
@@ -148,6 +152,8 @@ pub struct PerfTab {
     scroll_drag: scrollbar::DragState,
     scroll_overflow: bool,
     packages_loading: bool,
+    process_apps: ProcessApps,
+    process_actions: HashSet<(String, String)>,
     kill_target: Option<ProcessInfo>,
     dialog_focus: FocusHandle,
     session: u64,
@@ -216,6 +222,8 @@ impl PerfTab {
             scroll_drag: scrollbar::DragState::default(),
             scroll_overflow: false,
             packages_loading: false,
+            process_apps: ProcessApps::default(),
+            process_actions: HashSet::new(),
             kill_target: None,
             dialog_focus: cx.focus_handle(),
             session: 0,
@@ -229,12 +237,13 @@ impl PerfTab {
         self.serial = Some(serial);
         self.session += 1;
         self.info = LoadState::Loading;
+        self.process_apps = ProcessApps::default();
         self.kill_target = None;
         self.interval_open = false;
         self.load_prefs();
         self.sync_interval_input = true;
         self.start_polling(false, cx);
-        self.load_packages(cx);
+        self.load_process_apps(cx);
         cx.notify();
     }
 
@@ -250,6 +259,11 @@ impl PerfTab {
 
     /// 手动刷新：单次抓取，轮询循环不受影响。
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.load_process_apps(cx);
+        self.reload_runtime(cx);
+    }
+
+    fn reload_runtime(&mut self, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
         };
@@ -365,8 +379,7 @@ impl PerfTab {
         }
     }
 
-    /// 包列表仅用于加载提示条（R8），结束进程对所有行开放（R7）。
-    fn load_packages(&mut self, cx: &mut Context<Self>) {
+    fn load_process_apps(&mut self, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
         };
@@ -376,14 +389,14 @@ impl PerfTab {
         let backend = self.backend.clone();
         self.packages_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { backend.load_packages(&serial) })
+                .background_spawn(async move { backend.process_apps(&serial) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.session != session {
                     return;
                 }
                 this.packages_loading = false;
-                let _ = result;
+                this.process_apps = result.unwrap_or_default();
                 cx.notify();
             });
         }));
@@ -443,6 +456,14 @@ impl PerfTab {
             return gpui::div().into_any_element();
         };
 
+        let busy = self.serial.as_ref().is_some_and(|serial| {
+            self.process_actions
+                .contains(&(serial.clone(), proc.args.clone()))
+        });
+        let restart_target = proc.clone();
+        let restart = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.restart_process(restart_target.clone(), cx);
+        });
         let target = proc.clone();
         let kill = cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.kill_target = Some(target.clone());
@@ -489,17 +510,45 @@ impl PerfTab {
             .child(table::td(None, false, false, proc.args.clone(), t))
             .child(
                 gpui::div()
-                    .w(px(44.))
+                    .w(px(PROCESS_ACTIONS_WIDTH))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .child(button::icon_small(
-                        ElementId::from(format!("kill-{}", proc.pid)),
-                        Icon::Stop,
-                        t.error,
-                        t,
-                        kill,
-                    )),
+                    .justify_end()
+                    .pr(px(11.))
+                    .gap(px(6.))
+                    .when(
+                        !busy
+                            && self
+                                .process_apps
+                                .restartable
+                                .iter()
+                                .any(|app| app.matches(proc)),
+                        |row| {
+                            row.child(
+                                button::icon_small(
+                                    ElementId::from(format!("restart-{}", proc.pid)),
+                                    Icon::Refresh,
+                                    t.text_secondary,
+                                    t,
+                                    restart,
+                                )
+                                .accessibility_label(text::text(DeviceText::RestartProcess)),
+                            )
+                        },
+                    )
+                    .when(self.process_apps.can_stop(proc), |row| {
+                        row.child(
+                            button::icon_small(
+                                ElementId::from(format!("kill-{}", proc.pid)),
+                                Icon::Stop,
+                                t.error,
+                                t,
+                                kill,
+                            )
+                            .disabled(busy),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -753,7 +802,7 @@ impl PerfTab {
             true,
             t,
         ));
-        head = head.child(table::th("", Some(44.), false, false, t));
+        head = head.child(table::th("", Some(PROCESS_ACTIONS_WIDTH), false, false, t));
 
         let hint = if self.filtered.is_empty() {
             let text = if self.processes.is_empty() {
@@ -847,13 +896,6 @@ impl PerfTab {
                     .border_b_1()
                     .border_color(t.border)
                     .child(list_row::dot(t.info, 6.))
-                    .child(
-                        gpui::div()
-                            .text_size(px(10.))
-                            .font_family(t.mono.clone())
-                            .text_color(t.info)
-                            .child("pm list packages"),
-                    )
                     .child(
                         gpui::div()
                             .text_size(px(11.))
@@ -957,6 +999,61 @@ impl PerfTab {
         )
     }
 
+    fn restart_process(&mut self, target: ProcessInfo, cx: &mut Context<Self>) {
+        let Some(serial) = self.serial.clone() else {
+            return;
+        };
+        let key = (serial.clone(), target.args.clone());
+        if !self
+            .process_apps
+            .restartable
+            .iter()
+            .any(|app| app.matches(&target))
+            || !self.process_actions.insert(key.clone())
+        {
+            return;
+        }
+        cx.notify();
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let name = target.args.clone();
+            let selected = target.clone();
+            let result = cx
+                .background_spawn(async move { backend.restart_process(&serial, &target) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.process_actions.remove(&key);
+                if this.serial.as_ref() == Some(&key.0) {
+                    match result {
+                        Ok(RestartOutcome::DidNotStop) => {
+                            this.process_apps.exclude(&selected);
+                            this.reload_runtime(cx);
+                        }
+                        Ok(RestartOutcome::Restarted) => this.reload_runtime(cx),
+                        Err(_) => this.reload(cx),
+                    }
+                }
+                match result {
+                    Ok(RestartOutcome::Restarted) => toast::success(
+                        window,
+                        cx,
+                        text::format(DeviceText::RestartSuccess, &[("name", &name)]),
+                    ),
+                    Ok(RestartOutcome::DidNotStop) => {
+                        toast::error(window, cx, text::text(DeviceText::RestartDidNotStop))
+                    }
+                    Err(error) => toast::error(
+                        window,
+                        cx,
+                        text::format(DeviceText::RestartFailed, &[("error", &error)]),
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn confirm_kill(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.kill_target.take() else {
             return;
@@ -964,25 +1061,47 @@ impl PerfTab {
         let Some(serial) = self.serial.clone() else {
             return;
         };
+        let key = (serial.clone(), target.args.clone());
         cx.notify();
+        if !self.process_apps.can_stop(&target) || !self.process_actions.insert(key.clone()) {
+            return;
+        }
 
         let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
-            let name = target.args.clone();
+            let selected = target.clone();
             let result = cx
-                .background_spawn(async move { backend.kill_process(&serial, &name) })
+                .background_spawn(async move { backend.kill_process(&serial, &target) })
                 .await;
-            let _ = this.update_in(cx, |_this, window, cx| match result {
-                Ok(()) => toast::success(
-                    window,
-                    cx,
-                    text::format(DeviceText::KillSuccess, &[("name", &target.args)]),
-                ),
-                Err(error) => toast::error(
-                    window,
-                    cx,
-                    text::format(DeviceText::KillFailed, &[("error", &error)]),
-                ),
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.process_actions.remove(&key);
+                if this.serial.as_ref() == Some(&key.0) {
+                    if matches!(result, Ok(StopOutcome::StillRunning)) {
+                        this.process_apps.exclude(&selected);
+                    }
+                    this.reload_runtime(cx);
+                }
+                match result {
+                    Ok(StopOutcome::Stopped) => toast::success(
+                        window,
+                        cx,
+                        text::format(DeviceText::KillSuccess, &[("name", &selected.args)]),
+                    ),
+                    Ok(StopOutcome::StillRunning) => toast::error(
+                        window,
+                        cx,
+                        text::format(
+                            DeviceText::KillFailed,
+                            &[("error", text::text(DeviceText::RestartDidNotStop))],
+                        ),
+                    ),
+                    Err(error) => toast::error(
+                        window,
+                        cx,
+                        text::format(DeviceText::KillFailed, &[("error", &error)]),
+                    ),
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -1255,10 +1374,28 @@ mod interval_tests {
         cx.update_window(window, |_, window, cx| {
             tab.update(cx, |tab, cx| {
                 tab.serial = Some("fixture".into());
+                tab.process_apps.stoppable.extend([
+                    (10152, "com.example.app".into()),
+                    (10152, "com.example.worker".into()),
+                ]);
+                tab.process_apps.restartable = vec![crate::device::RestartableApp {
+                    package: "com.example.app".into(),
+                    component: "com.example.app/.MainActivity".into(),
+                    uid: 10152,
+                }];
                 tab.info = LoadState::Ready(RuntimeInfo {
                     processes: (0..100)
                         .map(|index| ProcessInfo {
                             pid: index.to_string(),
+                            user: "u0_a152".into(),
+                            args: match index {
+                                0 => "com.example.app",
+                                1 => "system_server",
+                                2 => "com.example.worker",
+                                3 => "com.example.app:remote",
+                                _ => "",
+                            }
+                            .into(),
                             ..Default::default()
                         })
                         .collect(),
@@ -1274,6 +1411,24 @@ mod interval_tests {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("proc-scrollbar").is_some());
+            let restart = window
+                .try_find("restart-0")
+                .expect("restartable app action")
+                .bounds();
+            let kill = window.try_find("kill-0").expect("stop action").bounds();
+            let kill_only = window
+                .try_find("kill-2")
+                .expect("stop-only action")
+                .bounds();
+            assert_eq!(restart.size, size(px(22.), px(22.)));
+            assert_eq!(restart.size, kill.size);
+            assert_eq!(restart.center().y, kill.center().y);
+            assert!(restart.origin.x < kill.origin.x);
+            assert_eq!(kill.origin.x, kill_only.origin.x);
+            assert!(window.try_find("restart-1").is_none());
+            assert!(window.try_find("kill-1").is_none());
+            assert!(window.try_find("restart-2").is_none());
+            assert!(window.try_find("kill-3").is_none());
             assert!(window.try_find("proc-scroll-thumb").is_some());
             window.click("proc-scroll-down", cx);
             assert!(tab.read(cx).scroll.offset().y < px(0.));

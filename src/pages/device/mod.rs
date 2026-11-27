@@ -618,7 +618,6 @@ impl DevicePage {
         }
 
         let actions = match self.tab {
-            Tab::Overview => self.quick_actions(t, cx),
             Tab::Props => self.tab_refresh("tab-refresh-props", t, cx, |this, cx| {
                 this.props.update(cx, |tab, cx| tab.reload(cx))
             }),
@@ -628,7 +627,7 @@ impl DevicePage {
             Tab::Files => self.tab_refresh("tab-refresh-files", t, cx, |this, cx| {
                 this.files.update(cx, |tab, cx| tab.reload(cx))
             }),
-            Tab::Perf => return bar,
+            Tab::Overview | Tab::Perf => return bar,
         };
 
         bar.child(gpui::div().flex_1()).child(actions)
@@ -678,63 +677,6 @@ impl DevicePage {
             reload(this, cx);
         });
         button::icon_button(id, Icon::Refresh, t, listener).into_any_element()
-    }
-
-    fn quick_actions(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> AnyElement {
-        let serial = self.selected.clone().unwrap_or_default();
-        let mut row = gpui::div().flex().items_center().gap(px(6.));
-
-        let home = {
-            let serial = serial.clone();
-            cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                run_device_action(this.backend.clone(), serial.clone(), "KEYCODE_HOME", cx)
-            })
-        };
-        let back = {
-            let serial = serial.clone();
-            cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                run_device_action(this.backend.clone(), serial.clone(), "KEYCODE_BACK", cx)
-            })
-        };
-        let settings = {
-            let serial = serial.clone();
-            cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                run_device_action(this.backend.clone(), serial.clone(), "settings", cx)
-            })
-        };
-        let developer = {
-            let serial = serial.clone();
-            cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                run_device_action(this.backend.clone(), serial.clone(), "developer", cx)
-            })
-        };
-
-        row = row
-            .child(button::tiny(
-                "device-home",
-                text::text(DeviceText::HomeKey),
-                t,
-                home,
-            ))
-            .child(button::tiny(
-                "device-back",
-                text::text(DeviceText::BackKey),
-                t,
-                back,
-            ))
-            .child(button::tiny(
-                "device-settings",
-                text::text(DeviceText::OpenSystemSettings),
-                t,
-                settings,
-            ))
-            .child(button::tiny(
-                "device-developer",
-                text::text(DeviceText::OpenDeveloperOptions),
-                t,
-                developer,
-            ));
-        row.into_any_element()
     }
 
     // ---- WiFi 弹窗 ----
@@ -981,24 +923,6 @@ fn wifi_placeholder_detail(t: &theme::AppTokens, color: gpui::Hsla) -> Div {
         .text_color(color)
 }
 
-/// Tab 条上的设备动作：HOME / BACK / 系统设置 / 开发者选项。
-fn run_device_action(
-    backend: Arc<dyn DeviceBackend>,
-    serial: String,
-    action: &'static str,
-    cx: &mut Context<DevicePage>,
-) {
-    cx.spawn(async move |this, cx| {
-        let result = cx
-            .background_spawn(async move { backend.action(&serial, action) })
-            .await;
-        if let Err(error) = result {
-            let _ = this.update_in(cx, |_this, window, cx| toast::error(window, cx, error));
-        }
-    })
-    .detach();
-}
-
 impl Render for DevicePage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
@@ -1171,6 +1095,44 @@ mod tests {
         ] {
             assert!(has(&texts, want), "缺少 Tab 文字 {want:?}：{texts:?}");
         }
+    }
+
+    #[gpui_kit::test]
+    fn open_page_buttons_follow_device_info_in_overview(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        drive(cx, window, |window, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
+            });
+            window.render_frame(cx);
+            window.click("device-emulator-5554", cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+
+            let info = window.find("overview-device-info").bounds();
+            let texts = rendered_texts(window);
+            assert!(has(&texts, "打开页面"));
+            let buttons = [
+                ("device-home", "桌面"),
+                ("device-settings", "设置"),
+                ("device-developer", "开发者选项"),
+                ("device-back", "返回"),
+            ];
+            let mut previous_x = info.origin.x;
+            for (id, label) in buttons {
+                let bounds = window.find(id).bounds();
+                assert!(has(&texts, label));
+                assert!(bounds.origin.y >= info.bottom());
+                assert!(bounds.origin.x > previous_x);
+                previous_x = bounds.origin.x;
+            }
+
+            window.click("tab-disk", cx);
+            window.render_frame(cx);
+            for (id, _) in buttons {
+                assert!(window.try_find(id).is_none());
+            }
+        });
     }
 
     #[gpui_kit::test]

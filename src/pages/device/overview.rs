@@ -19,7 +19,7 @@ use crate::ui::{button, metrics, panel, progress, scrollbar, table, theme, toast
 /// 签名"不确定进度"流光的循环周期：光点从轨道左端滑到右端一轮的时长。
 /// 属循环动画周期，非过渡时长，故不复用 `metrics::ANIM_MS`。
 
-/// 概览 Tab：设备信息（getprop 节选）+ 系统签名。
+/// 概览 Tab：设备信息、打开页面和系统签名。
 pub struct OverviewTab {
     backend: Arc<dyn DeviceBackend>,
     serial: Option<String>,
@@ -155,7 +155,7 @@ impl OverviewTab {
         })
     }
 
-    fn info_panel(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+    fn info_panel(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> impl IntoElement {
         let head = panel::head(
             t,
             panel::title(text::text(DeviceText::DeviceInfoTitle), t),
@@ -215,7 +215,61 @@ impl OverviewTab {
             }
         };
 
-        panel::panel(t).child(head).child(body)
+        panel::panel(t)
+            .child(head)
+            .child(body)
+            .id("overview-device-info")
+            .test_support()
+    }
+
+    fn open_page_panel(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        let title = text::text(DeviceText::OpenPageTitle);
+        let head = panel::head(t, panel::title(title, t).test_text(title), gpui::div());
+        let actions = [
+            ("device-home", DeviceText::HomeKey, "KEYCODE_HOME"),
+            (
+                "device-settings",
+                DeviceText::OpenSystemSettings,
+                "settings",
+            ),
+            (
+                "device-developer",
+                DeviceText::OpenDeveloperOptions,
+                "developer",
+            ),
+            ("device-back", DeviceText::BackKey, "KEYCODE_BACK"),
+        ];
+        let buttons = actions.into_iter().map(|(id, label, action)| {
+            let on_click = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                this.run_device_action(action, cx);
+            });
+            button::tiny(id, text::text(label), t, on_click)
+        });
+
+        panel::panel(t).child(head).child(
+            gpui::div()
+                .flex()
+                .items_center()
+                .gap(px(metrics::GAP_SM))
+                .p(px(metrics::PAD))
+                .children(buttons),
+        )
+    }
+
+    fn run_device_action(&self, action: &'static str, cx: &mut Context<Self>) {
+        let Some(serial) = self.serial.clone() else {
+            return;
+        };
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { backend.action(&serial, action) })
+                .await;
+            if let Err(error) = result {
+                let _ = this.update_in(cx, |_this, window, cx| toast::error(window, cx, error));
+            }
+        })
+        .detach();
     }
 
     fn signature_progress_view(&self, t: &theme::AppTokens) -> Div {
@@ -402,6 +456,7 @@ impl Render for OverviewTab {
                 .px(px(metrics::PAGE_PX))
                 .pb(px(metrics::PAGE_PX))
                 .child(self.info_panel(&t, cx))
+                .child(self.open_page_panel(&t, cx))
                 .child(self.signature_panel(&t, cx)),
         );
         self.scroll

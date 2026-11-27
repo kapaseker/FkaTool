@@ -103,6 +103,70 @@ pub struct ProcessInfo {
     pub args: String,
 }
 
+impl ProcessInfo {
+    pub fn android_app_uid(&self) -> Option<u32> {
+        let uid = if let Ok(uid) = self.user.parse() {
+            uid
+        } else {
+            let (user, app) = self.user.strip_prefix('u')?.split_once("_a")?;
+            let app = app.parse::<u32>().ok()?;
+            if app > 9_999 {
+                return None;
+            }
+            user.parse::<u32>()
+                .ok()?
+                .checked_mul(100_000)?
+                .checked_add(app + 10_000)?
+        };
+        (10_000..=19_999).contains(&(uid % 100_000)).then_some(uid)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RestartableApp {
+    pub package: String,
+    pub component: String,
+    pub uid: u32,
+}
+
+impl RestartableApp {
+    pub fn matches(&self, process: &ProcessInfo) -> bool {
+        self.package == process.args && process.android_app_uid() == Some(self.uid)
+    }
+}
+
+pub enum RestartOutcome {
+    Restarted,
+    DidNotStop,
+}
+
+#[derive(Default)]
+pub struct ProcessApps {
+    pub stoppable: std::collections::HashSet<(u32, String)>,
+    pub restartable: Vec<RestartableApp>,
+}
+
+impl ProcessApps {
+    pub fn can_stop(&self, process: &ProcessInfo) -> bool {
+        process
+            .android_app_uid()
+            .is_some_and(|uid| self.stoppable.contains(&(uid, process.args.clone())))
+    }
+
+    pub fn exclude(&mut self, process: &ProcessInfo) {
+        if let Some(uid) = process.android_app_uid() {
+            self.stoppable.remove(&(uid, process.args.clone()));
+        }
+        self.restartable.retain(|app| !app.matches(process));
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StopOutcome {
+    Stopped,
+    StillRunning,
+}
+
 pub type DeviceTask<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
 /// 传输方向。
@@ -192,8 +256,13 @@ pub trait DeviceBackend: Send + Sync {
         cancel: TransferCancel,
     ) -> DeviceTask<'a, TransferReport>;
     fn runtime<'a>(&self, serial: &'a str) -> DeviceTask<'a, RuntimeInfo>;
-    fn load_packages(&self, serial: &str) -> Result<(), String>;
-    fn kill_process(&self, serial: &str, name: &str) -> Result<(), String>;
+    fn process_apps(&self, serial: &str) -> Result<ProcessApps, String>;
+    fn restart_process(
+        &self,
+        serial: &str,
+        process: &ProcessInfo,
+    ) -> Result<RestartOutcome, String>;
+    fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String>;
     fn action(&self, serial: &str, action: &str) -> Result<(), String>;
     fn connect_wifi<'a>(&self, address: &'a str) -> DeviceTask<'a, String>;
     fn wifi_history(&self) -> Vec<String>;
@@ -322,14 +391,20 @@ mod native {
             })
         }
 
-        fn load_packages(&self, serial: &str) -> Result<(), String> {
-            platform::fetch_package_list(serial)
-                .map(|_| ())
-                .map_err(|err| err.to_string())
+        fn process_apps(&self, serial: &str) -> Result<ProcessApps, String> {
+            platform::fetch_process_apps(serial).map_err(|err| err.to_string())
         }
 
-        fn kill_process(&self, serial: &str, name: &str) -> Result<(), String> {
-            platform::kill_process(serial, name).map_err(|err| err.to_string())
+        fn restart_process(
+            &self,
+            serial: &str,
+            process: &ProcessInfo,
+        ) -> Result<RestartOutcome, String> {
+            platform::restart_process(serial, process).map_err(|err| format!("{err:#}"))
+        }
+
+        fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String> {
+            platform::kill_process(serial, process).map_err(|err| format!("{err:#}"))
         }
 
         fn action(&self, serial: &str, action: &str) -> Result<(), String> {

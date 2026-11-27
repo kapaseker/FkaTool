@@ -1386,10 +1386,13 @@ mod tests {
         fn runtime<'a>(&self, _: &'a str) -> DeviceTask<'a, RuntimeInfo> {
             unimplemented!()
         }
-        fn load_packages(&self, _: &str) -> Result<(), String> {
+        fn process_apps(&self, _: &str) -> Result<ProcessApps, String> {
             unimplemented!()
         }
-        fn kill_process(&self, _: &str, _: &str) -> Result<(), String> {
+        fn restart_process(&self, _: &str, _: &ProcessInfo) -> Result<RestartOutcome, String> {
+            unimplemented!()
+        }
+        fn kill_process(&self, _: &str, _: &ProcessInfo) -> Result<StopOutcome, String> {
             unimplemented!()
         }
         fn action(&self, _: &str, _: &str) -> Result<(), String> {
