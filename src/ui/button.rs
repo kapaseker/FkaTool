@@ -7,15 +7,11 @@ use gpui_kit::gpui::{
 use gpui_kit::base::TestTextExt;
 
 use super::metrics::{
-    CONTROL_H, CONTROL_H_SM, GAP, GAP_SM, ICON_LG, PAD, RADIUS, RADIUS_SM, TEXT_MD, TEXT_SM, TINY_H,
+    CONTROL_H, CONTROL_H_SM, GAP, GAP_SM, ICON_LG, PAD, RADIUS, RADIUS_SM, TEXT_LINE_HEIGHT,
+    TEXT_MD, TEXT_SM, TINY_H,
 };
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
-
-/// 按钮文字行高：Microsoft YaHei UI 自然行高约 1.34em（ascent 1.06 + descent 0.28）。
-/// Button 根默认 line_height(1) 会让 11px 行盒装不下完整墨迹、基线沉底导致文字视觉偏下；
-/// 取 1.35 与浏览器 `line-height: normal` 等价，文字盒包住墨迹后再被 flex 居中。
-const TEXT_LINE_HEIGHT: f32 = 1.35;
 
 /// 自绘主按钮：琥珀底、深色文字。
 pub fn primary(

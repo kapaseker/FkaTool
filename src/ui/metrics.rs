@@ -42,6 +42,11 @@ pub const TEXT_MD: f32 = 12.;
 pub const TEXT_SM: f32 = 11.;
 pub const TEXT_XS: f32 = 10.;
 
+/// 文字行高倍数：Microsoft YaHei UI 自然行高约 1.34em（ascent 1.06 + descent 0.28），
+/// 取 1.35 与浏览器 `line-height: normal` 等价。默认 `line_height(1)` 行盒装不下完整墨迹、
+/// 基线沉底导致文字视觉偏下，flex 居中的图标也会显得靠下；文字盒包住墨迹后再居中才对。
+pub const TEXT_LINE_HEIGHT: f32 = 1.35;
+
 /// 间距阶梯（原型 design-spec §2.4：4/6/8/10/12/14/18；GAP/PAD/PAD_X 沿用旧名）。
 pub const GAP_XS: f32 = 4.;
 pub const GAP_SM: f32 = 6.;

@@ -3,12 +3,13 @@ use gpui_kit::base::TestTextExt;
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, px,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, px, relative,
 };
 
 use super::button::svg_icon;
 use super::metrics::{
-    GAP, GAP_LG, GAP_SM, PAD, PAD_X, RADIUS_SM, TABLE_ROW_H, TEXT_MD, TEXT_SM, TEXT_XS,
+    GAP, GAP_LG, GAP_SM, PAD, PAD_X, RADIUS_SM, TABLE_ROW_H, TEXT_LINE_HEIGHT, TEXT_MD, TEXT_SM,
+    TEXT_XS,
 };
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
@@ -54,15 +55,20 @@ pub fn sort_th(
         .cursor_pointer()
         .on_click(on_click);
     let cell = match sorted {
-        Some(ascending) => cell.child(svg_icon(
-            if ascending {
-                Icon::SortUp
-            } else {
-                Icon::SortDown
-            },
-            9.,
-            t.primary,
-        )),
+        Some(ascending) => cell.child(
+            // 实测（100% DPI）：行盒中心比中文墨迹中心低 0.5px、比英文大写低 1.15px，
+            // 混排字体基线差无法用 line_height 消除；pb(2) 包裹层把图标上提 1px，
+            // 两种脚本的偏差都收敛到 ≤0.5px。
+            gpui::div().flex().items_start().pb(px(2.)).child(svg_icon(
+                if ascending {
+                    Icon::SortUp
+                } else {
+                    Icon::SortDown
+                },
+                9.,
+                t.primary,
+            )),
+        ),
         None => cell,
     };
     cell.test_support().into_any_element()
@@ -88,6 +94,7 @@ fn th_inner(
     };
     cell.when(right, |d| d.justify_end())
         .text_size(px(TEXT_XS))
+        .line_height(relative(TEXT_LINE_HEIGHT))
         .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
         .text_color(color)
         .child(SharedString::from(label).test_text(label))

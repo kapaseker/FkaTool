@@ -88,6 +88,7 @@ const SCENARIOS: &[&Scenario] = &[
     &REPO_DETAIL,
     &REPO_DETAIL_GIT,
     &DEVICE,
+    &DEVICE_PERF,
     &DEVICE_WIFI,
     &DEVICE_FILES,
     &DEVICE_FILES_ERROR,
@@ -158,6 +159,21 @@ const DEVICE_FILES_ERROR: Scenario = Scenario {
         Step::Wait(1000),
     ],
     hold: Duration::from_secs(10),
+};
+
+/// 设备页性能 Tab：进入进程列表，截图核对表头排序图标与文字的垂直对齐。
+const DEVICE_PERF: Scenario = Scenario {
+    name: "device-perf",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-device"),
+        Step::Wait(1500),
+        Step::SelectDevice,
+        Step::Wait(1000),
+        Step::Click("tab-perf"),
+        Step::Wait(3000),
+    ],
+    hold: Duration::from_secs(12),
 };
 
 /// 设备页 WiFi ADB 弹窗：打开弹窗停留，截图核对弹窗文案。
