@@ -1034,6 +1034,7 @@ fn legend(label: &str, color: gpui::Hsla, t: &AppTokens) -> Div {
             gpui::div()
                 .text_size(px(10.))
                 .font_family(t.mono.clone())
+                .line_height(gpui::relative(1.35))
                 .text_color(t.text_faint)
                 .child(label.to_string()),
         )
