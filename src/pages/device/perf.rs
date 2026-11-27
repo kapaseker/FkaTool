@@ -74,15 +74,17 @@ enum SortKey {
     Cpu,
     Mem,
     Time,
+    Args,
 }
 
 impl SortKey {
-    const ALL: [SortKey; 5] = [
+    const ALL: [SortKey; 6] = [
         SortKey::Pid,
         SortKey::User,
         SortKey::Cpu,
         SortKey::Mem,
         SortKey::Time,
+        SortKey::Args,
     ];
 
     fn label(self) -> &'static str {
@@ -92,6 +94,7 @@ impl SortKey {
             SortKey::Cpu => text::text(DeviceText::ProcCpu),
             SortKey::Mem => text::text(DeviceText::ProcMem),
             SortKey::Time => text::text(DeviceText::ProcTime),
+            SortKey::Args => text::text(DeviceText::ProcArgs),
         }
     }
 
@@ -102,6 +105,7 @@ impl SortKey {
             SortKey::Cpu => "cpu",
             SortKey::Mem => "mem",
             SortKey::Time => "time",
+            SortKey::Args => "args",
         }
     }
 
@@ -116,19 +120,21 @@ impl SortKey {
             SortKey::Cpu => "proc-sort-cpu",
             SortKey::Mem => "proc-sort-mem",
             SortKey::Time => "proc-sort-time",
+            SortKey::Args => "proc-sort-args",
         }
     }
 
-    fn width(self) -> f32 {
+    fn width(self) -> Option<f32> {
         match self {
-            SortKey::Pid | SortKey::Cpu | SortKey::Mem => 64.,
-            SortKey::User => 82.,
-            SortKey::Time => 92.,
+            SortKey::Pid | SortKey::Cpu | SortKey::Mem => Some(64.),
+            SortKey::User => Some(82.),
+            SortKey::Time => Some(92.),
+            SortKey::Args => None,
         }
     }
 
     fn right(self) -> bool {
-        !matches!(self, SortKey::User)
+        !matches!(self, SortKey::User | SortKey::Args)
     }
 }
 
@@ -473,41 +479,41 @@ impl PerfTab {
 
         table::row(t)
             .child(table::td(
-                Some(SortKey::Pid.width()),
+                SortKey::Pid.width(),
                 true,
                 true,
                 proc.pid.clone(),
                 t,
             ))
             .child(table::td(
-                Some(SortKey::User.width()),
+                SortKey::User.width(),
                 false,
                 true,
                 proc.user.clone(),
                 t,
             ))
             .child(table::td(
-                Some(SortKey::Cpu.width()),
+                SortKey::Cpu.width(),
                 true,
                 true,
                 format!("{:.1}", proc.cpu_percent),
                 t,
             ))
             .child(table::td(
-                Some(SortKey::Mem.width()),
+                SortKey::Mem.width(),
                 true,
                 true,
                 format!("{:.1}", proc.mem_percent),
                 t,
             ))
             .child(table::td(
-                Some(SortKey::Time.width()),
+                SortKey::Time.width(),
                 true,
                 true,
                 proc.time.clone(),
                 t,
             ))
-            .child(table::td(None, false, false, proc.args.clone(), t))
+            .child(table::td(SortKey::Args.width(), false, false, proc.args.clone(), t))
             .child(
                 gpui::div()
                     .w(px(PROCESS_ACTIONS_WIDTH))
@@ -529,7 +535,7 @@ impl PerfTab {
                                 button::icon_small(
                                     ElementId::from(format!("restart-{}", proc.pid)),
                                     Icon::Refresh,
-                                    t.text_secondary,
+                                    t.text_weak,
                                     t,
                                     restart,
                                 )
@@ -787,7 +793,7 @@ impl PerfTab {
             head = head.child(table::sort_th(
                 key.id(),
                 key.label(),
-                Some(key.width()),
+                key.width(),
                 key.right(),
                 true,
                 sorted,
@@ -795,13 +801,6 @@ impl PerfTab {
                 listener,
             ));
         }
-        head = head.child(table::th(
-            text::text(DeviceText::ProcArgs),
-            None,
-            false,
-            true,
-            t,
-        ));
         head = head.child(table::th("", Some(PROCESS_ACTIONS_WIDTH), false, false, t));
 
         let hint = if self.filtered.is_empty() {
@@ -810,7 +809,7 @@ impl PerfTab {
             } else {
                 text::text(DeviceText::NoMatchingProcess)
             };
-            Some(table::hint(t, text))
+            Some(table::hint(t, text).pl(px(metrics::PAD)))
         } else {
             None
         };
@@ -1188,6 +1187,7 @@ fn sorted_processes(processes: &[ProcessInfo], sort: (SortKey, bool)) -> Vec<Pro
             SortKey::Cpu => a.cpu_percent.total_cmp(&b.cpu_percent),
             SortKey::Mem => a.mem_percent.total_cmp(&b.mem_percent),
             SortKey::Time => parse_time(&a.time).cmp(&parse_time(&b.time)),
+            SortKey::Args => a.args.cmp(&b.args),
         };
         if ascending {
             ordering
@@ -1293,7 +1293,7 @@ impl Render for PerfTab {
 
 #[cfg(test)]
 mod interval_tests {
-    use super::{interval_value, parse_interval};
+    use super::{SortKey, ProcessInfo, interval_value, parse_interval, sorted_processes};
     use gpui_kit::gpui::WindowOptions;
     #[gpui_kit::test]
     fn commits_and_restores_interval(cx: &mut gpui_kit::TestAppContext) {
@@ -1526,6 +1526,26 @@ mod interval_tests {
             });
         })
         .unwrap();
+    }
+
+    #[test]
+    fn sorts_processes_by_args() {
+        let rows = vec![
+            ProcessInfo {
+                pid: "1".into(),
+                args: "system_server".into(),
+                ..Default::default()
+            },
+            ProcessInfo {
+                pid: "2".into(),
+                args: "com.example.app".into(),
+                ..Default::default()
+            },
+        ];
+        let sorted = sorted_processes(&rows, (SortKey::Args, true));
+        assert_eq!(sorted[0].args, "com.example.app");
+        let sorted = sorted_processes(&rows, (SortKey::Args, false));
+        assert_eq!(sorted[0].args, "system_server");
     }
 
     #[test]

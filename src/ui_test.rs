@@ -92,6 +92,7 @@ const SCENARIOS: &[&Scenario] = &[
     &DEVICE_FILES,
     &DEVICE_FILES_ERROR,
     &DEVICE_FILES_LOADING,
+    &SETTINGS,
 ];
 
 /// 设备页脚本：切到设备页停留（真实 adb devices），截图核对设备列/Tab 条/空态。
@@ -413,6 +414,17 @@ const REPO_DETAIL_GIT: Scenario = Scenario {
         Step::Wait(1500),
         Step::Click("project-1"),
         Step::Wait(800),
+    ],
+    hold: Duration::from_secs(6),
+};
+
+/// 设置页脚本：点 rail 底部「设置」，核对「关于软件」面板与靠下对齐的视觉。
+const SETTINGS: Scenario = Scenario {
+    name: "settings",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-settings"),
+        Step::Wait(400),
     ],
     hold: Duration::from_secs(6),
 };

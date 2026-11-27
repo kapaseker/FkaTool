@@ -64,7 +64,8 @@ pub fn meta(text: impl Into<SharedString>, t: &AppTokens) -> Div {
 }
 
 /// 键值行（原型 `.kv`）：28px 行高、分隔线，左标签 230px 等宽弱色，右值 mono?11:12。
-pub fn kv(label: &'static str, value: impl Into<SharedString>, t: &AppTokens, mono: bool) -> Div {
+/// 值是任意元素：传文本即可，离屏断言文本时用 `.test_text(...)` 包一层。
+pub fn kv(label: &'static str, value: impl IntoElement, t: &AppTokens, mono: bool) -> Div {
     gpui::div()
         .flex()
         .items_center()
@@ -89,7 +90,7 @@ pub fn kv(label: &'static str, value: impl Into<SharedString>, t: &AppTokens, mo
                 .text_size(px(if mono { TEXT_SM } else { TEXT_MD }))
                 .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
                 .text_color(t.text_secondary)
-                .child(value.into()),
+                .child(value),
         )
 }
 

@@ -14,6 +14,7 @@ pub mod apk;
 pub mod common;
 pub mod device;
 pub mod repo;
+pub mod settings;
 pub mod shell;
 pub mod startup;
 
@@ -21,6 +22,7 @@ pub use apk::ApkText;
 pub use common::CommonText;
 pub use device::DeviceText;
 pub use repo::RepoText;
+pub use settings::SettingsText;
 pub use shell::ShellText;
 pub use startup::StartupText;
 

@@ -15,6 +15,7 @@ pub enum ShellText {
     NavStartup,
     NavApk,
     NavRepo,
+    NavSettings,
     ToolsTitle,
     ToolsLoading,
     /// 刷新工具后的 toast 汇总。
@@ -38,6 +39,7 @@ impl ShellText {
         ShellText::NavStartup,
         ShellText::NavApk,
         ShellText::NavRepo,
+        ShellText::NavSettings,
         ShellText::ToolsTitle,
         ShellText::ToolsLoading,
         ShellText::ToolsDetected,
@@ -59,6 +61,7 @@ impl TextEntry for ShellText {
             ShellText::NavStartup => "启动",
             ShellText::NavApk => "APK",
             ShellText::NavRepo => "仓库",
+            ShellText::NavSettings => "设置",
             ShellText::ToolsTitle => "工具可用性",
             ShellText::ToolsLoading => "正在检测工具...",
             ShellText::ToolsDetected => "检测完成：{summary}",

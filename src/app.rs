@@ -9,6 +9,7 @@ use crate::apk::NativeApkBackend;
 use crate::db::Db;
 use crate::device::NativeDeviceBackend;
 use crate::launcher::NativeLauncherBackend;
+use crate::pages::settings::SettingsPage;
 use crate::pages::{apk::ApkPage, device::DevicePage, repo::RepoPage, startup::StartupPage};
 use crate::platform;
 use crate::repository::NativeRepoBackend;
@@ -26,6 +27,7 @@ pub enum Page {
     Startup,
     Apk,
     Repo,
+    Settings,
 }
 
 impl Page {
@@ -35,6 +37,7 @@ impl Page {
             Page::Startup => text::text(ShellText::NavStartup),
             Page::Apk => text::text(ShellText::NavApk),
             Page::Repo => text::text(ShellText::NavRepo),
+            Page::Settings => text::text(ShellText::NavSettings),
         }
     }
 
@@ -44,6 +47,7 @@ impl Page {
             Page::Startup => Icon::Rocket,
             Page::Apk => Icon::Shield,
             Page::Repo => Icon::Git,
+            Page::Settings => Icon::Setting,
         }
     }
 }
@@ -55,6 +59,7 @@ impl Page {
             Page::Startup => "rail-startup",
             Page::Apk => "rail-apk",
             Page::Repo => "rail-repo",
+            Page::Settings => "rail-settings",
         }
     }
 }
@@ -171,6 +176,7 @@ pub struct AppShell {
     startup_page: Entity<StartupPage>,
     apk_page: Entity<ApkPage>,
     repo_page: Entity<RepoPage>,
+    settings_page: Entity<SettingsPage>,
     tools_task: Option<Task<()>>,
     rotation: ToolRotation,
     _rot_task: Option<Task<()>>,
@@ -202,6 +208,7 @@ impl AppShell {
             apk_page: cx.new(|_| ApkPage::new(Arc::new(NativeApkBackend))),
             repo_page: cx
                 .new(|cx| RepoPage::new(Arc::new(NativeRepoBackend::new(db.clone())), window, cx)),
+            settings_page: cx.new(|_| SettingsPage),
             tools_task: None,
             rotation: ToolRotation::new(),
             _rot_task: None,
@@ -240,6 +247,8 @@ impl AppShell {
             Page::Startup => self.startup_page.update(cx, |page, _| page.on_deactivate()),
             Page::Apk => self.apk_page.update(cx, |page, _| page.on_deactivate()),
             Page::Repo => self.repo_page.update(cx, |page, _| page.on_deactivate()),
+            // 设置页是静态信息，无激活/失活流程。
+            Page::Settings => {}
         }
         self.page = page;
         match page {
@@ -249,6 +258,7 @@ impl AppShell {
                 .update(cx, |page, cx| page.on_activate(cx)),
             Page::Apk => self.apk_page.update(cx, |page, cx| page.on_activate(cx)),
             Page::Repo => self.repo_page.update(cx, |page, cx| page.on_activate(cx)),
+            Page::Settings => {}
         }
         cx.notify();
     }
@@ -325,25 +335,38 @@ impl gpui::Render for AppShell {
             Page::Startup => self.startup_page.clone().into_any_element(),
             Page::Apk => self.apk_page.clone().into_any_element(),
             Page::Repo => self.repo_page.clone().into_any_element(),
+            Page::Settings => self.settings_page.clone().into_any_element(),
         };
 
-        let rail_view = rail::rail(
-            [Page::Device, Page::Startup, Page::Apk, Page::Repo]
-                .into_iter()
-                .map(|page| {
-                    rail::rail_item(
-                        page.id(),
-                        page.icon(),
-                        page.label(),
-                        self.page == page,
-                        &t,
-                        cx.listener(move |this, _, _, cx| this.switch_page(page, cx)),
-                    )
-                    .into_any_element()
-                })
-                .collect::<Vec<_>>(),
-            &t,
+        let mut rail_items: Vec<AnyElement> = [Page::Device, Page::Startup, Page::Apk, Page::Repo]
+            .into_iter()
+            .map(|page| {
+                rail::rail_item(
+                    page.id(),
+                    page.icon(),
+                    page.label(),
+                    self.page == page,
+                    &t,
+                    cx.listener(move |this, _, _, cx| this.switch_page(page, cx)),
+                )
+                .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        // 设置项靠下对齐：弹性 spacer 把第五项推到 rail 底部，间距沿用容器 gap。
+        rail_items.push(gpui::div().flex_1().into_any_element());
+        rail_items.push(
+            rail::rail_item(
+                Page::Settings.id(),
+                Page::Settings.icon(),
+                Page::Settings.label(),
+                self.page == Page::Settings,
+                &t,
+                cx.listener(|this, _, _, cx| this.switch_page(Page::Settings, cx)),
+            )
+            .into_any_element(),
         );
+
+        let rail_view = rail::rail(rail_items, &t);
 
         let badges = self
             .tools
@@ -425,8 +448,9 @@ mod tests {
     #[test]
     fn shell_labels_come_from_text_resources() {
         assert_eq!(
-            [Page::Device, Page::Startup, Page::Apk, Page::Repo].map(Page::label),
-            ["设备", "启动", "APK", "仓库"]
+            [Page::Device, Page::Startup, Page::Apk, Page::Repo, Page::Settings]
+                .map(Page::label),
+            ["设备", "启动", "APK", "仓库", "设置"]
         );
 
         let status = |version: Option<&str>| {
