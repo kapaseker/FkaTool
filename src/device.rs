@@ -172,6 +172,7 @@ pub trait DeviceBackend: Send + Sync {
     fn pick_local_destination(&self) -> Option<String>;
     /// 检查设备上指定路径能否拉取（不递归预扫目录内部）。
     fn pullable<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, bool>;
+    fn install_apk<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()>;
     /// 将本地文件/目录批量推送到设备目录，逐项执行、单项失败继续其余项。
     fn push_files<'a>(
         &self,
@@ -274,6 +275,12 @@ mod native {
         fn pullable<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, bool> {
             Box::pin(async move {
                 platform::device_path_pullable(serial, path).map_err(|err| err.to_string())
+            })
+        }
+
+        fn install_apk<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()> {
+            Box::pin(async move {
+                platform::install_device_apk(serial, path).map_err(|err| err.to_string())
             })
         }
 

@@ -26,6 +26,7 @@ pub struct DemoDeviceBackend {
     pub signature: Mutex<Scenario>,
     pub disks: Mutex<Scenario>,
     pub files: Mutex<Scenario>,
+    pub transfer_failure: Mutex<bool>,
     pub runtime: Mutex<Scenario>,
     pub wifi: Mutex<Scenario>,
     settings: Mutex<HashMap<String, String>>,
@@ -33,16 +34,15 @@ pub struct DemoDeviceBackend {
 }
 
 impl DemoDeviceBackend {
-    /// 演示传输：逐项模拟耗时并上报进度，Scenario::Error 时全部失败，支持取消。
+    /// 演示传输逐项上报进度。失败模式下最后一项失败，便于查看批量汇总。
     fn simulate_transfer(
         &self,
-        op: &'static str,
         names: Vec<String>,
         progress: TransferReporter,
         cancel: TransferCancel,
     ) -> DeviceTask<'static, TransferReport> {
         let executor = self.executor.clone().unwrap();
-        let scenario = *self.files.lock().unwrap();
+        let fail = *self.transfer_failure.lock().unwrap();
         Box::pin(async move {
             let total = names.len();
             let mut report = TransferReport::default();
@@ -51,24 +51,27 @@ impl DemoDeviceBackend {
                     report.cancelled = true;
                     break;
                 }
-                progress(TransferProgress {
-                    done: index,
-                    total,
-                    current: name.clone(),
-                });
-                executor.timer(std::time::Duration::from_millis(400)).await;
-                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                    report.cancelled = true;
-                    report.failed.push(TransferFailure {
-                        name,
-                        error: "已取消".into(),
+                for step in 0..10 {
+                    progress(TransferProgress {
+                        done: index,
+                        total,
+                        current: name.clone(),
+                        fraction: Some((step, 10)),
                     });
-                    break;
+                    executor.timer(std::time::Duration::from_millis(250)).await;
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        report.cancelled = true;
+                        report.failed.push(TransferFailure {
+                            name,
+                            error: "已取消".into(),
+                        });
+                        return Ok(report);
+                    }
                 }
-                if matches!(scenario, Scenario::Error) {
+                if fail && index + 1 == total {
                     report.failed.push(TransferFailure {
                         name,
-                        error: format!("adb {op} 失败：设备离线"),
+                        error: "设备离线".into(),
                     });
                 } else {
                     report.succeeded.push(name);
@@ -228,6 +231,7 @@ impl DeviceBackend for DemoDeviceBackend {
                 ],
                 "/sdcard/Download" => &[
                     ("demo.apk", false, 14_680_064),
+                    ("invalid.apk", false, 1024),
                     ("文件 名称.txt", false, 256),
                 ],
                 "/sdcard/DCIM" => &[("Camera", true, 0)],
@@ -236,6 +240,7 @@ impl DeviceBackend for DemoDeviceBackend {
                 "/sdcard/Documents" | "/sdcard/DCIM/Camera" | "/system/app" => &[],
                 "/sdcard/说明.txt"
                 | "/sdcard/Download/demo.apk"
+                | "/sdcard/Download/invalid.apk"
                 | "/system/build.prop"
                 | "/.hidden"
                 | "/sdcard/Download/文件 名称.txt" => return Err("目标不是目录".into()),
@@ -280,6 +285,18 @@ impl DeviceBackend for DemoDeviceBackend {
         })
     }
 
+    fn install_apk<'a>(&self, _: &'a str, path: &'a str) -> DeviceTask<'a, ()> {
+        let executor = self.executor.clone().unwrap();
+        Box::pin(async move {
+            executor.timer(std::time::Duration::from_secs(2)).await;
+            if path.ends_with("/invalid.apk") {
+                Err("INSTALL_FAILED_INVALID_APK".into())
+            } else {
+                Ok(())
+            }
+        })
+    }
+
     fn push_files<'a>(
         &self,
         _: &'a str,
@@ -288,7 +305,11 @@ impl DeviceBackend for DemoDeviceBackend {
         progress: TransferReporter,
         cancel: TransferCancel,
     ) -> DeviceTask<'a, TransferReport> {
-        self.simulate_transfer("push", local_paths, progress, cancel)
+        let names = local_paths
+            .into_iter()
+            .map(|path| path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned())
+            .collect();
+        self.simulate_transfer(names, progress, cancel)
     }
 
     fn pull_files<'a>(
@@ -311,7 +332,7 @@ impl DeviceBackend for DemoDeviceBackend {
                     .to_string()
             })
             .collect();
-        self.simulate_transfer("pull", names, progress, cancel)
+        self.simulate_transfer(names, progress, cancel)
     }
 
     fn runtime<'a>(&self, serial: &'a str) -> DeviceTask<'a, RuntimeInfo> {

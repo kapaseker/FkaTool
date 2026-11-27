@@ -1,4 +1,9 @@
-use gpui_kit::gpui::{self, Div, Hsla, ParentElement, Styled, px, relative};
+use std::time::Duration;
+
+use gpui_kit::gpui::InteractiveElement;
+use gpui_kit::gpui::{
+    self, Animation, AnimationExt, Div, Hsla, ParentElement, Styled, px, relative,
+};
 
 use super::metrics::PROGRESS_H;
 use super::theme::AppTokens;
@@ -17,6 +22,28 @@ pub fn bar(t: &AppTokens, ratio: f32, color: Hsla) -> Div {
                 .w(relative(ratio.clamp(0., 1.)))
                 .rounded(px(PROGRESS_H / 2.))
                 .bg(color),
+        )
+}
+
+pub fn indeterminate(t: &AppTokens, color: Hsla) -> Div {
+    gpui::div()
+        .h(px(PROGRESS_H))
+        .w_full()
+        .overflow_hidden()
+        .rounded(px(PROGRESS_H / 2.))
+        .bg(t.progress_track)
+        .child(
+            gpui::div()
+                .id("indeterminate-progress-segment")
+                .h_full()
+                .w(relative(0.25))
+                .rounded(px(PROGRESS_H / 2.))
+                .bg(color)
+                .with_animation(
+                    "indeterminate-progress",
+                    Animation::new(Duration::from_millis(1200)).repeat(),
+                    |bar, delta| bar.ml(relative(delta)),
+                ),
         )
 }
 

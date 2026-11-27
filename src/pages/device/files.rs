@@ -1,8 +1,11 @@
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -12,7 +15,7 @@ use gpui_kit::base::{
 };
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
-    self, Anchor, Animation, AnimationExt, AnyElement, ClickEvent, Context, Entity,
+    self, Anchor, Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Entity,
     InteractiveElement, IntoElement, MouseDownEvent, ParentElement, Pixels, Point, Render,
     ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, Task, Window, anchored,
     canvas, deferred, ease_in_out, point, px,
@@ -27,7 +30,10 @@ use crate::resource::{
     icons::Icon,
     text::{self, DeviceText},
 };
-use crate::ui::{button, input, metrics, panel, progress, scrollbar, table, theme};
+use crate::ui::{
+    button, input, metrics, panel, scrollbar, table, theme,
+    toast::{TaskResult, TaskToast},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SortKey {
@@ -63,17 +69,6 @@ struct DirectorySession {
     ancestors: Vec<DirectoryFrame>,
 }
 
-/// 正在执行的传输（绑定发起时的设备与目录；切换 Tab / 设备不中断）。
-struct ActiveTransfer {
-    serial: String,
-    direction: TransferDirection,
-    done: usize,
-    total: usize,
-    current: String,
-    fraction: Option<(u64, u64)>,
-    cancel: TransferCancel,
-}
-
 /// 进度条比例：已完成项数叠加当前项占比（单文件为字节、目录为文件数）；
 /// 拿不到占比时退化为纯项数。
 fn transfer_ratio(done: usize, total: usize, fraction: Option<(u64, u64)>) -> f32 {
@@ -91,11 +86,65 @@ fn transfer_ratio(done: usize, total: usize, fraction: Option<(u64, u64)>) -> f3
     ((done as f32 + frac) / total as f32).clamp(0., 1.)
 }
 
-/// 一次传输结束后的汇总结果，按设备记忆，切回后仍可查看。
-#[derive(Clone)]
-struct TransferOutcome {
+fn transfer_detail(serial: &str, done: usize, total: usize, current: &str) -> String {
+    if current.is_empty() {
+        format!("{serial}\n{done}/{total}")
+    } else {
+        let progress = text::format(
+            DeviceText::TransferProgressFmt,
+            &[
+                ("done", &done.to_string()),
+                ("total", &total.to_string()),
+                ("current", current),
+            ],
+        );
+        format!("{serial}\n{progress}")
+    }
+}
+
+fn show_transfer_result(
+    toast: TaskToast,
     direction: TransferDirection,
+    serial: &str,
     report: TransferReport,
+    cx: &mut App,
+) {
+    let completed_title = match direction {
+        TransferDirection::Push => DeviceText::TransferPushDone,
+        TransferDirection::Pull => DeviceText::TransferPullDone,
+    };
+    let (result, title) = if report.cancelled {
+        (TaskResult::Cancelled, DeviceText::TransferCancelled)
+    } else if report.failed.is_empty() {
+        (TaskResult::Success, completed_title)
+    } else {
+        (TaskResult::Error, completed_title)
+    };
+    let summary = text::format(
+        DeviceText::TransferResultFmt,
+        &[
+            ("ok", &report.succeeded.len().to_string()),
+            ("fail", &report.failed.len().to_string()),
+        ],
+    );
+    let failures = report
+        .failed
+        .into_iter()
+        .map(|failure| {
+            text::format(
+                DeviceText::TransferFailedItemFmt,
+                &[("name", &failure.name), ("error", &failure.error)],
+            )
+            .into()
+        })
+        .collect();
+    toast.finish(
+        result,
+        text::text(title),
+        format!("{serial} · {summary}"),
+        failures,
+        cx,
+    );
 }
 
 /// 右键目标（拉取资格检查通过后才会渲染菜单）。
@@ -104,6 +153,19 @@ struct MenuTarget {
     path: String,
     name: String,
     is_dir: bool,
+    is_apk: bool,
+}
+
+#[derive(Clone, Copy)]
+enum FileAction {
+    Install,
+    Pull,
+}
+
+#[derive(Clone)]
+struct FileMenu {
+    target: MenuTarget,
+    actions: Vec<FileAction>,
 }
 
 pub struct FilesTab {
@@ -120,26 +182,15 @@ pub struct FilesTab {
     task: Option<Task<()>>,
     sort: (SortKey, bool),
     scroll: scrollbar::VerticalScroll,
-    active: Option<ActiveTransfer>,
-    poll_task: Option<Task<()>>,
-    outcomes: HashMap<String, TransferOutcome>,
-    /// 全部成功的结果条自动消失倒计时：serial → 剩余秒数。
-    result_countdowns: HashMap<String, u32>,
-    /// 正在播放退出动画的结果条 serial。
-    result_exiting: Option<String>,
-    result_timer: Option<Task<()>>,
-    menu: Option<MenuTarget>,
+    transfer_poll: Option<Task<()>>,
+    installing: HashSet<(String, String)>,
+    menu: Option<FileMenu>,
     /// 菜单左上角（窗口坐标）：x 取右键鼠标位置，y 取被右键行的下边缘。
     menu_pos: Option<Point<Pixels>>,
     /// 行列表容器顶边 y（canvas 每帧刷新，含滚动偏移），用于换算行底边。
     list_top: Rc<Cell<Pixels>>,
     menu_generation: u64,
 }
-
-/// 结果条自动消失倒计时秒数（仅全部成功的结果）。
-const RESULT_DISMISS_SECS: u32 = 5;
-/// 结果条退出动画时长，与 App 内所有过渡统一为 `metrics::ANIM_MS`。
-const RESULT_EXIT: Duration = Duration::from_millis(metrics::ANIM_MS);
 
 impl FilesTab {
     pub fn new(
@@ -174,12 +225,8 @@ impl FilesTab {
             task: None,
             sort: (SortKey::Name, true),
             scroll: scrollbar::VerticalScroll::default(),
-            active: None,
-            poll_task: None,
-            outcomes: HashMap::new(),
-            result_countdowns: HashMap::new(),
-            result_exiting: None,
-            result_timer: None,
+            transfer_poll: None,
+            installing: HashSet::new(),
             menu: None,
             menu_pos: None,
             list_top: Rc::new(Cell::new(px(0.))),
@@ -201,6 +248,7 @@ impl FilesTab {
     }
 
     pub fn on_deactivate(&mut self) {
+        self.close_menu();
         self.generation += 1;
         self.task = None;
         self.loading = false;
@@ -352,11 +400,11 @@ impl FilesTab {
     }
 
     fn transfer_busy(&self) -> bool {
-        self.active.is_some()
+        self.transfer_poll.is_some()
     }
 
     /// 推送入口：`folders` 决定选择本地目录还是文件；关闭选择框不启动任务。
-    fn push(&mut self, folders: bool, cx: &mut Context<Self>) {
+    fn push(&mut self, folders: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
         };
@@ -367,7 +415,7 @@ impl FilesTab {
         self.close_menu();
         let backend = self.backend.clone();
         let picker = self.backend.clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let paths = cx
                 .background_spawn(async move {
                     if folders {
@@ -391,15 +439,23 @@ impl FilesTab {
                         .await
                 })
             };
-            let _ = this.update(cx, |this, cx| {
-                this.start_transfer(TransferDirection::Push, serial, remote_dir, total, make, cx)
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.start_transfer(
+                    TransferDirection::Push,
+                    serial,
+                    remote_dir,
+                    total,
+                    make,
+                    window,
+                    cx,
+                )
             });
         })
         .detach();
     }
 
     /// 拉取入口（上下文菜单项触发）：先选本地目的地，关闭选择框不启动任务。
-    fn pull(&mut self, target: MenuTarget, cx: &mut Context<Self>) {
+    fn pull(&mut self, target: MenuTarget, window: &mut Window, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
         };
@@ -409,7 +465,7 @@ impl FilesTab {
         self.close_menu();
         let backend = self.backend.clone();
         let picker = self.backend.clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let destination = cx
                 .background_spawn(async move { picker.pick_local_destination() })
                 .await;
@@ -432,13 +488,14 @@ impl FilesTab {
                         .await
                 })
             };
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.start_transfer(
                     TransferDirection::Pull,
                     serial,
                     String::new(),
                     total,
                     make,
+                    window,
                     cx,
                 )
             });
@@ -455,12 +512,11 @@ impl FilesTab {
         make: impl FnOnce(TransferReporter, TransferCancel) -> DeviceTask<'static, TransferReport>
         + Send
         + 'static,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.outcomes.remove(&serial);
-        self.result_countdowns.remove(&serial);
-        if self.result_exiting.as_deref() == Some(serial.as_str()) {
-            self.result_exiting = None;
+        if self.transfer_busy() {
+            return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let latest: Arc<Mutex<Option<TransferProgress>>> = Arc::new(Mutex::new(None));
@@ -468,63 +524,59 @@ impl FilesTab {
             let latest = latest.clone();
             Box::new(move |progress| *latest.lock().unwrap() = Some(progress))
         };
-        let task_cancel = cancel.clone();
-        self.active = Some(ActiveTransfer {
-            serial: serial.clone(),
-            direction,
-            done: 0,
-            total,
-            current: String::new(),
-            fraction: None,
-            cancel,
-        });
-        cx.notify();
-        self.poll_task = Some(cx.spawn(async move |this, cx| {
+        let running = match direction {
+            TransferDirection::Push => DeviceText::TransferPushing,
+            TransferDirection::Pull => DeviceText::TransferPulling,
+        };
+        let toast = TaskToast::start(
+            window,
+            cx,
+            text::text(running),
+            transfer_detail(&serial, 0, total, ""),
+            text::text(DeviceText::TransferCancel),
+            {
+                let cancel = cancel.clone();
+                move || cancel.store(true, Ordering::Relaxed)
+            },
+        );
+        let progress_toast = toast.clone();
+        let progress_serial = serial.clone();
+        self.transfer_poll = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(80))
                     .await;
-                let progress = latest.lock().unwrap().clone();
-                let alive = this
-                    .update(cx, |this, cx| {
-                        let Some(active) = this.active.as_mut() else {
-                            return false;
-                        };
-                        if let Some(progress) = progress
-                            && (active.done != progress.done
-                                || active.current != progress.current
-                                || active.fraction != progress.fraction)
-                        {
-                            active.done = progress.done;
-                            active.current = progress.current;
-                            active.fraction = progress.fraction;
-                            cx.notify();
-                        }
-                        true
-                    })
-                    .unwrap_or(false);
-                if !alive {
+                let Some(progress) = latest.lock().unwrap().take() else {
+                    continue;
+                };
+                let Some(toast) = &progress_toast else {
+                    break;
+                };
+                let updated = this.update(cx, |_, cx| {
+                    toast.progress(
+                        transfer_detail(&progress_serial, progress.done, total, &progress.current),
+                        transfer_ratio(progress.done, total, progress.fraction),
+                        cx,
+                    );
+                });
+                if updated.is_err() {
                     break;
                 }
             }
         }));
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { make(reporter, task_cancel).await })
+                .background_spawn(async move { make(reporter, cancel).await })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.poll_task = None;
-                this.active = None;
+                this.transfer_poll = None;
                 let report = match result {
                     Ok(report) => report,
                     Err(error) => TransferReport {
                         succeeded: Vec::new(),
                         failed: vec![TransferFailure {
-                            name: text::text(match direction {
-                                TransferDirection::Push => DeviceText::TransferPushing,
-                                TransferDirection::Pull => DeviceText::TransferPulling,
-                            })
-                            .into(),
+                            name: text::text(running).into(),
                             error,
                         }],
                         cancelled: false,
@@ -533,13 +585,8 @@ impl FilesTab {
                 let refreshed = direction == TransferDirection::Push
                     && this.serial.as_deref() == Some(serial.as_str())
                     && this.directory.path == remote_dir;
-                // 全部成功 → 短暂消息，5s 倒计时后自动退出；含失败/取消 → 驻留待手动关闭。
-                let success = report.failed.is_empty() && !report.cancelled;
-                this.outcomes
-                    .insert(serial.clone(), TransferOutcome { direction, report });
-                if success {
-                    this.result_countdowns.insert(serial, RESULT_DISMISS_SECS);
-                    this.ensure_result_countdown(cx);
+                if let Some(toast) = toast {
+                    show_transfer_result(toast, direction, &serial, report, cx);
                 }
                 if refreshed {
                     this.reload(cx);
@@ -550,72 +597,43 @@ impl FilesTab {
         .detach();
     }
 
-    fn cancel_transfer(&mut self, cx: &mut Context<Self>) {
-        if let Some(active) = self.active.as_ref() {
-            active
-                .cancel
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-            cx.notify();
-        }
-    }
-
-    /// 秒级 tick：所有倒计时递减；归零后未显示的直接删除、正在显示的播退出动画。
-    fn ensure_result_countdown(&mut self, cx: &mut Context<Self>) {
-        if self.result_timer.is_some() {
-            return;
-        }
-        self.result_timer = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let alive = this
-                    .update(cx, |this, cx| {
-                        if this.result_countdowns.is_empty() {
-                            this.result_timer = None;
-                            return false;
-                        }
-                        for sec in this.result_countdowns.values_mut() {
-                            *sec = sec.saturating_sub(1);
-                        }
-                        let expired: Vec<String> = this
-                            .result_countdowns
-                            .iter()
-                            .filter(|(_, sec)| **sec == 0)
-                            .map(|(serial, _)| serial.clone())
-                            .collect();
-                        for serial in expired {
-                            this.result_countdowns.remove(&serial);
-                            if this.serial.as_deref() == Some(serial.as_str()) {
-                                this.begin_result_exit(serial, cx);
-                            } else {
-                                this.outcomes.remove(&serial);
-                            }
-                        }
-                        cx.notify();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !alive {
-                    break;
-                }
-            }
-        }));
-    }
-
-    /// 结果条退出：下移淡出 0.15s 后从布局移除；已有退出动画在播则直接删除。
-    fn begin_result_exit(&mut self, serial: String, cx: &mut Context<Self>) {
-        if self.result_exiting.is_some() {
-            self.outcomes.remove(&serial);
-            return;
-        }
-        self.result_countdowns.remove(&serial);
-        self.result_exiting = Some(serial.clone());
+    fn install(&mut self, target: MenuTarget, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu();
         cx.notify();
+        let Some(serial) = self.serial.clone() else {
+            return;
+        };
+        let key = (serial, target.path);
+        if !self.installing.insert(key.clone()) {
+            return;
+        }
+        let detail = SharedString::from(format!("{} · {}", key.0, target.name));
+        let toast = TaskToast::start_indeterminate(
+            window,
+            cx,
+            text::text(DeviceText::InstallingApk),
+            detail.clone(),
+        );
+        let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(RESULT_EXIT).await;
+            let install_key = key.clone();
+            let result = cx
+                .background_spawn(async move {
+                    backend.install_apk(&install_key.0, &install_key.1).await
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
-                this.outcomes.remove(&serial);
-                if this.result_exiting.as_deref() == Some(serial.as_str()) {
-                    this.result_exiting = None;
+                this.installing.remove(&key);
+                if let Some(toast) = toast {
+                    let (status, title, errors) = match result {
+                        Ok(()) => (TaskResult::Success, DeviceText::ApkInstalled, Vec::new()),
+                        Err(error) => (
+                            TaskResult::Error,
+                            DeviceText::ApkInstallFailed,
+                            vec![error.into()],
+                        ),
+                    };
+                    toast.finish(status, text::text(title), detail, errors, cx);
                 }
                 cx.notify();
             });
@@ -629,201 +647,50 @@ impl FilesTab {
         self.menu_pos = None;
     }
 
-    /// 文件 Tab 底部传输条：进行中显示进度与取消，空闲显示该设备最近一次结果。
-    fn transfer_bar(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if let Some(active) = self.active.as_ref() {
-            let label = text::text(match active.direction {
-                TransferDirection::Push => DeviceText::TransferPushing,
-                TransferDirection::Pull => DeviceText::TransferPulling,
-            });
-            let progress = text::format(
-                DeviceText::TransferProgressFmt,
-                &[
-                    ("done", active.done.to_string().as_str()),
-                    ("total", active.total.to_string().as_str()),
-                    ("current", active.current.as_str()),
-                ],
-            );
-            let ratio = transfer_ratio(active.done, active.total, active.fraction);
-            return Some(
-                gpui::div()
-                    .id("files-transfer-bar")
-                    .flex()
-                    .flex_col()
-                    .gap(px(metrics::GAP_XS))
-                    .px(px(metrics::PAD))
-                    .py(px(metrics::GAP_SM))
-                    .border_t_1()
-                    .border_color(t.border)
-                    .child(
-                        gpui::div()
-                            .flex()
-                            .items_center()
-                            .gap(px(metrics::GAP_SM))
-                            .child(
-                                gpui::div()
-                                    .text_size(px(metrics::TEXT_SM))
-                                    .text_color(t.text_secondary)
-                                    .child(SharedString::from(label).test_text(label)),
-                            )
-                            .child(
-                                gpui::div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .text_ellipsis()
-                                    .text_size(px(metrics::TEXT_SM))
-                                    .text_color(t.text_weak)
-                                    .child(
-                                        SharedString::from(progress.clone()).test_text(progress),
-                                    ),
-                            )
-                            .child(button::tiny_danger_icon(
-                                "files-transfer-cancel",
-                                Icon::Close,
-                                text::text(DeviceText::TransferCancel),
-                                t,
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.cancel_transfer(cx);
-                                }),
-                            )),
-                    )
-                    .child(progress::bar(t, ratio, t.primary))
-                    .test_support()
-                    .into_any_element(),
-            );
-        }
-        let outcome = self.serial.as_ref().and_then(|s| self.outcomes.get(s))?;
-        let ok = outcome.report.succeeded.len();
-        let fail = outcome.report.failed.len();
-        let head = if outcome.report.cancelled {
-            text::text(DeviceText::TransferCancelled)
-        } else {
-            text::text(match outcome.direction {
-                TransferDirection::Push => DeviceText::TransferPushDone,
-                TransferDirection::Pull => DeviceText::TransferPullDone,
-            })
-        };
-        let summary = text::format(
-            DeviceText::TransferResultFmt,
-            &[
-                ("ok", ok.to_string().as_str()),
-                ("fail", fail.to_string().as_str()),
-            ],
-        );
-        let failures: Vec<String> = outcome
-            .report
-            .failed
-            .iter()
-            .map(|f| {
-                text::format(
-                    DeviceText::TransferFailedItemFmt,
-                    &[("name", f.name.as_str()), ("error", f.error.as_str())],
-                )
-            })
-            .collect();
-        let serial = self.serial.clone().unwrap_or_default();
-        let exiting = self.result_exiting.as_deref() == Some(serial.as_str());
-        let countdown = (!exiting)
-            .then(|| self.result_countdowns.get(&serial).copied())
-            .flatten();
-        let body = gpui::div()
-            .flex()
-            .flex_col()
-            .gap(px(metrics::GAP_XS))
-            .px(px(metrics::PAD))
-            .py(px(metrics::GAP_SM))
-            .border_t_1()
-            .border_color(t.border)
-            .child(
-                gpui::div()
-                    .flex()
-                    .items_center()
-                    .gap(px(metrics::GAP_SM))
-                    .child(
-                        gpui::div()
-                            .text_size(px(metrics::TEXT_SM))
-                            .text_color(t.text_secondary)
-                            .child(SharedString::from(head).test_text(head)),
-                    )
-                    .child(
-                        gpui::div()
-                            .text_size(px(metrics::TEXT_SM))
-                            .text_color(if fail == 0 { t.text_weak } else { t.error })
-                            .child(SharedString::from(summary.clone()).test_text(summary)),
-                    )
-                    .child(gpui::div().flex_1())
-                    .children(countdown.map(|sec| {
-                        let label = format!("{sec}s");
-                        gpui::div()
-                            .font_family(t.mono.clone())
-                            .text_size(px(metrics::TEXT_XS))
-                            .text_color(t.text_faint)
-                            .child(SharedString::from(label.clone()).test_text(label))
-                    }))
-                    .child(button::icon_button(
-                        "files-transfer-close",
-                        Icon::Close,
-                        t,
-                        cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.begin_result_exit(serial.clone(), cx);
-                        }),
-                    )),
-            )
-            .children(failures.into_iter().map(|line| {
-                gpui::div()
-                    .text_size(px(metrics::TEXT_XS))
-                    .text_color(t.text_faint)
-                    .child(SharedString::from(line.clone()).test_text(line))
-            }));
-        let body = if exiting {
-            body.relative()
-                .with_animation(
-                    "files-result-exit",
-                    Animation::new(RESULT_EXIT).with_easing(ease_in_out),
-                    |d, delta| d.opacity(1. - delta).top(px(delta * 12.)),
-                )
-                .into_any_element()
-        } else {
-            body.into_any_element()
-        };
-        Some(
-            gpui::div()
-                .id("files-transfer-result")
-                .child(body)
-                .test_support()
-                .into_any_element(),
-        )
-    }
-
-    /// 右键行：先做拉取资格检查，通过后才把「拉取到本地」加入可用菜单项。
-    /// 菜单是否显示完全由可用菜单项列表是否为空决定；权限不足只导致该项
-    /// 不进入列表（没有可显示项 → 不渲染菜单），检查未完成或失败同样如此。
     fn open_menu(&mut self, target: MenuTarget, mouse: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.serial.is_none() || self.transfer_busy() {
+        let Some(serial) = self.serial.clone() else {
             return;
-        }
+        };
         self.menu_generation += 1;
         let generation = self.menu_generation;
-        self.menu = None;
+        let can_install = target.is_apk
+            && !self
+                .installing
+                .contains(&(serial.clone(), target.path.clone()));
+        self.menu = can_install.then(|| FileMenu {
+            target: target.clone(),
+            actions: vec![FileAction::Install],
+        });
         // 菜单左上角：x 跟随鼠标，y 取被右键行的下边缘。行等高（TABLE_ROW_H），
         // 由列表容器顶边（canvas 实测，含滚动偏移）与鼠标 y 反推所在行的底边。
         let row_h = px(metrics::TABLE_ROW_H);
         let top = self.list_top.get();
         let n = ((mouse.y - top) / row_h).max(0.).floor();
         self.menu_pos = Some(point(mouse.x, top + row_h * (n + 1.)));
+        cx.notify();
+        if self.transfer_busy() {
+            return;
+        }
         let backend = self.backend.clone();
-        let serial = self.serial.clone().unwrap();
         let path = target.path.clone();
         cx.spawn(async move |this, cx| {
             let pullable = cx
                 .background_spawn(async move { backend.pullable(&serial, &path).await })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                // 检查未完成（已被新右键取代）或失败 / 不可拉取 → 可用项为空，不显示菜单。
-                if this.menu_generation != generation || !matches!(pullable, Ok(true)) {
+                if this.menu_generation != generation
+                    || this.transfer_busy()
+                    || !matches!(pullable, Ok(true))
+                {
                     return;
                 }
-                this.menu = Some(target);
+                this.menu
+                    .get_or_insert_with(|| FileMenu {
+                        target,
+                        actions: Vec::new(),
+                    })
+                    .actions
+                    .push(FileAction::Pull);
                 cx.notify();
             });
         })
@@ -970,6 +837,11 @@ impl Render for FilesTab {
                 path: path.clone(),
                 name: entry.name.clone(),
                 is_dir,
+                is_apk: entry.permissions.starts_with('-')
+                    && entry
+                        .name
+                        .rsplit_once('.')
+                        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("apk")),
             };
             let click_path = path.clone();
             let row = table::row(&t)
@@ -1064,17 +936,12 @@ impl Render for FilesTab {
         });
         // 菜单本体：Positioner 按 (鼠标x, 行底y) 定位，越界自动钳制回窗口内。
         // 树序在遮罩之后、优先级更高，保证 hit test 与绘制都让菜单盖住遮罩。
-        // 菜单是否显示完全由「可用菜单项列表是否为空」决定：当前唯一项
-        // 「拉取到本地」需拉取资格检查通过才会进入列表。资格检查未通过、
-        // 未完成或失败时列表为空，这里就不渲染菜单——不显示的原因是
-        // 「没有可显示的菜单项」，而非「因权限问题隐藏菜单」；权限问题只
-        // 参与拉取资格判断。
-        let menu_overlay = self.menu.as_ref().zip(self.menu_pos).map(|(target, pos)| {
+        let menu_overlay = self.menu.as_ref().zip(self.menu_pos).map(|(menu, pos)| {
             deferred(
                 Positioner::corner(Anchor::TopLeft, pos)
                     .margin(px(8.))
                     .occlude()
-                    .child(context_menu(&t, target.clone(), cx)),
+                    .child(context_menu(&t, menu.clone(), cx)),
             )
             .with_priority(POPUP_PRIORITY)
         });
@@ -1117,8 +984,8 @@ impl Render for FilesTab {
                                             Icon::Upload,
                                             text::text(DeviceText::PushDir),
                                             &t,
-                                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                                this.push(true, cx);
+                                            cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                this.push(true, window, cx);
                                             }),
                                         )
                                         .disabled(self.transfer_busy() || self.serial.is_none()),
@@ -1129,8 +996,8 @@ impl Render for FilesTab {
                                             Icon::Upload,
                                             text::text(DeviceText::PushFile),
                                             &t,
-                                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                                this.push(false, cx);
+                                            cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                this.push(false, window, cx);
                                             }),
                                         )
                                         .disabled(self.transfer_busy() || self.serial.is_none()),
@@ -1228,8 +1095,7 @@ impl Render for FilesTab {
                             )
                             .children(self.loading.then(|| loading_overlay(&t)))
                             .test_support(),
-                    )
-                    .children(self.transfer_bar(&t, cx)),
+                    ),
             )
             .children(scrim)
             .children(menu_overlay)
@@ -1237,16 +1103,11 @@ impl Render for FilesTab {
     }
 }
 
-/// 右键上下文菜单：可用菜单项列表为空时调用方不会渲染此内容。
-/// 当前唯一项为「拉取到本地」，其资格由异步拉取检查决定。
 fn context_menu(
     t: &theme::AppTokens,
-    target: MenuTarget,
+    menu: FileMenu,
     cx: &mut Context<FilesTab>,
 ) -> impl IntoElement {
-    let path = target.path.clone();
-    let name = target.name.clone();
-    let is_dir = target.is_dir;
     gpui::div()
         .id("files-context-menu")
         .flex()
@@ -1257,9 +1118,15 @@ fn context_menu(
         .bg(t.panel)
         .border_1()
         .border_color(t.border)
-        .child(
+        .children(menu.actions.into_iter().map(|action| {
+            let (id, icon, label) = match action {
+                FileAction::Install => ("files-menu-install", Icon::App, DeviceText::InstallApk),
+                FileAction::Pull => ("files-menu-pull", Icon::Download, DeviceText::PullTo),
+            };
+            let label = text::text(label);
+            let target = menu.target.clone();
             gpui::div()
-                .id("files-menu-pull")
+                .id(id)
                 .flex()
                 .items_center()
                 .gap(px(metrics::GAP_SM))
@@ -1269,23 +1136,16 @@ fn context_menu(
                 .text_size(px(metrics::TEXT_MD))
                 .text_color(t.text_secondary)
                 .hover(|el| el.bg(t.hover))
-                .child(button::svg_icon(Icon::Download, 14., t.primary))
-                .child(
-                    SharedString::from(text::text(DeviceText::PullTo))
-                        .test_text(text::text(DeviceText::PullTo)),
+                .child(button::svg_icon(icon, 14., t.primary))
+                .child(SharedString::from(label).test_text(label))
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, window, cx| match action {
+                        FileAction::Install => this.install(target.clone(), window, cx),
+                        FileAction::Pull => this.pull(target.clone(), window, cx),
+                    }),
                 )
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.pull(
-                        MenuTarget {
-                            path: path.clone(),
-                            name: name.clone(),
-                            is_dir,
-                        },
-                        cx,
-                    );
-                }))
-                .test_support(),
-        )
+                .test_support()
+        }))
         .test_support()
 }
 
@@ -1317,7 +1177,7 @@ mod tests {
     use crate::device::*;
     use gpui_kit::gpui::InputEvent as _;
     use gpui_kit::gpui::{
-        AnyWindowHandle, App, Bounds, MouseButton, MouseDownEvent, MouseUpEvent, WindowBounds,
+        AnyWindowHandle, Bounds, MouseButton, MouseDownEvent, MouseUpEvent, WindowBounds,
         WindowOptions, point, size,
     };
     use gpui_kit::test::TestWindowExt;
@@ -1332,12 +1192,16 @@ mod tests {
         destination: Option<String>,
         picks: Vec<&'static str>,
         transfers: Vec<(&'static str, Vec<String>)>,
+        hold_push: bool,
+        failed_item: Option<String>,
     }
 
     #[derive(Default)]
     struct Backend {
         requests: Mutex<Vec<(String, String)>>,
+        executor: Option<gpui_kit::gpui::BackgroundExecutor>,
         transfer: Mutex<TransferStub>,
+        installs: Mutex<Vec<(String, String)>>,
     }
     impl Backend {
         fn configure(&self, stub: TransferStub) {
@@ -1365,6 +1229,11 @@ mod tests {
                 .push((serial.into(), path.into()));
             Box::pin(async move {
                 match path {
+                    "/apks" => Ok(vec![
+                        file("demo.APK", false, 10, 0),
+                        file("folder.apk", true, 0, 1),
+                        file("invalid.apk", false, 10, 2),
+                    ]),
                     "/missing" => Err("目录不存在".into()),
                     "/denied" => Err("权限不足".into()),
                     "/pending" => std::future::pending().await,
@@ -1418,27 +1287,39 @@ mod tests {
                 .map(|path| path.rsplit(['/', '\\']).next().unwrap_or(path).into())
                 .collect::<Vec<String>>();
             self.transfers_record("push", &names);
+            let hold = self.transfer.lock().unwrap().hold_push;
+            let failed_item = self.transfer.lock().unwrap().failed_item.clone();
+            let executor = self.executor.clone();
             Box::pin(async move {
+                let mut report = TransferReport::default();
                 for (index, name) in names.iter().enumerate() {
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                        return Ok(TransferReport {
-                            succeeded: names[..index].into(),
-                            failed: Vec::new(),
-                            cancelled: true,
-                        });
-                    }
                     progress(TransferProgress {
                         done: index,
                         total: names.len(),
                         current: name.clone(),
-                        fraction: None,
+                        fraction: Some((1, 2)),
                     });
+                    if hold {
+                        executor
+                            .as_ref()
+                            .unwrap()
+                            .timer(Duration::from_secs(7))
+                            .await;
+                    }
+                    if cancel.load(Ordering::Relaxed) {
+                        report.cancelled = true;
+                        break;
+                    }
+                    if failed_item.as_ref() == Some(name) {
+                        report.failed.push(TransferFailure {
+                            name: name.clone(),
+                            error: "同名类型冲突".into(),
+                        });
+                    } else {
+                        report.succeeded.push(name.clone());
+                    }
                 }
-                Ok(TransferReport {
-                    succeeded: names,
-                    failed: Vec::new(),
-                    cancelled: false,
-                })
+                Ok(report)
             })
         }
         fn pull_files<'a>(
@@ -1470,6 +1351,21 @@ mod tests {
         }
         fn devices(&self) -> DeviceTask<'_, Vec<DeviceInfo>> {
             unimplemented!()
+        }
+        fn install_apk<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()> {
+            self.installs
+                .lock()
+                .unwrap()
+                .push((serial.into(), path.into()));
+            let executor = self.executor.clone().unwrap();
+            Box::pin(async move {
+                executor.timer(Duration::from_secs(2)).await;
+                if path.ends_with("invalid.apk") {
+                    Err("INSTALL_FAILED_INVALID_APK".into())
+                } else {
+                    Ok(())
+                }
+            })
         }
         fn props<'a>(&self, _: &'a str) -> DeviceTask<'a, Vec<DeviceProp>> {
             unimplemented!()
@@ -1527,7 +1423,10 @@ mod tests {
     fn setup(
         cx: &mut gpui_kit::TestAppContext,
     ) -> (AnyWindowHandle, Entity<FilesTab>, Arc<Backend>) {
-        let backend = Arc::new(Backend::default());
+        let backend = Arc::new(Backend {
+            executor: Some(cx.executor().clone()),
+            ..Default::default()
+        });
         let (window, tab) = cx.update(|cx| {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
@@ -2010,18 +1909,6 @@ mod tests {
         window.render_frame(cx);
     }
 
-    fn active_transfer(total: usize) -> ActiveTransfer {
-        ActiveTransfer {
-            serial: "one".into(),
-            direction: TransferDirection::Push,
-            done: 2,
-            total,
-            current: "a.txt".into(),
-            fraction: None,
-            cancel: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
     #[test]
     fn transfer_ratio_covers_item_and_byte_progress() {
         assert_eq!(transfer_ratio(0, 1, None), 0.);
@@ -2036,7 +1923,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn context_menu_shown_only_when_pullable_check_passes(cx: &mut gpui_kit::TestAppContext) {
+    fn non_apk_menu_requires_pullable_check_to_pass(cx: &mut gpui_kit::TestAppContext) {
         let (window, tab, backend) = setup(cx);
         // 检查未通过（不可拉取）：可用菜单项为空 → 不渲染菜单。
         backend.configure(TransferStub {
@@ -2085,6 +1972,85 @@ mod tests {
         cx.run_until_parked();
         drive(cx, window, |window, _cx| {
             assert!(window.try_find("files-context-menu").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn apk_menu_actions_and_install_toast(cx: &mut gpui_kit::TestAppContext) {
+        let (window, tab, backend) = setup(cx);
+        cx.update(|cx| tab.update(cx, |tab, cx| tab.navigate("/apks".into(), cx)));
+        cx.run_until_parked();
+
+        backend.configure(TransferStub {
+            pullable: Some(Err("拉取检查失败".into())),
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            right_click(window, "files-entry-folder.apk", cx)
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            assert!(window.try_find("files-context-menu").is_none());
+            right_click(window, "files-entry-demo.APK", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            assert!(window.try_find("files-menu-pull").is_none());
+            window.click("files-menu-install", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            assert!(window.try_find("toast-indeterminate-progress").is_some());
+            right_click(window, "files-entry-demo.APK", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, _| {
+            assert!(window.try_find("files-context-menu").is_none());
+        });
+        assert_eq!(
+            *backend.installs.lock().unwrap(),
+            [("one".into(), "/apks/demo.APK".into())]
+        );
+
+        cx.update(|cx| tab.update(cx, |tab, cx| tab.on_activate("two".into(), cx)));
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        drive(cx, window, |window, _| {
+            assert!(window.try_find("toast-indeterminate-progress").is_none());
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                text::text(DeviceText::ApkInstalled),
+            ));
+        });
+
+        cx.update(|cx| tab.update(cx, |tab, cx| tab.navigate("/apks".into(), cx)));
+        cx.run_until_parked();
+        backend.configure(TransferStub {
+            pullable: Some(Ok(true)),
+            ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            right_click(window, "files-entry-invalid.apk", cx)
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            assert!(window.try_find("files-menu-pull").is_some());
+            window.click("files-menu-install", cx);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        drive(cx, window, |window, _| {
+            let texts = crate::resource::text::rendered_texts(window);
+            assert!(window.try_find("toast-indeterminate-progress").is_none());
+            assert!(crate::resource::text::has(
+                &texts,
+                text::text(DeviceText::ApkInstallFailed)
+            ));
+            assert!(crate::resource::text::has(
+                &texts,
+                "INSTALL_FAILED_INVALID_APK"
+            ));
         });
     }
 
@@ -2262,8 +2228,15 @@ mod tests {
         assert_eq!(backend.picks(), ["destination"]);
         assert_eq!(backend.transfers(), [("pull", vec!["a.txt".into()])]);
         drive(cx, window, |window, _cx| {
-            // 拉取完成后结果条显示成功汇总。
-            assert!(window.try_find("files-transfer-result").is_some());
+            // 拉取完成后 Toast 显示成功汇总。
+            assert!(window.try_find("toast-result").is_some());
+            let toast = window.find(("toast", 0_u64)).bounds();
+            let viewport = window.viewport_size();
+            assert_eq!(viewport.width - toast.right(), px(metrics::PAGE_PX));
+            assert_eq!(
+                viewport.height - toast.bottom(),
+                px(metrics::STATUS_H + metrics::PAGE_PX)
+            );
             assert!(crate::resource::text::has(
                 &crate::resource::text::rendered_texts(window),
                 text::text(DeviceText::TransferPullDone)
@@ -2272,7 +2245,7 @@ mod tests {
         });
     }
 
-    /// 全部成功的结果条：显示 5s 倒计时，归零后播退出动画并自动移除。
+    /// 全部成功的 Toast 显示 5s 倒计时，归零后自动移除。
     #[gpui_kit::test]
     fn successful_result_auto_dismisses_after_countdown(cx: &mut gpui_kit::TestAppContext) {
         let (window, _tab, backend) = setup(cx);
@@ -2290,7 +2263,7 @@ mod tests {
         });
         cx.run_until_parked();
         drive(cx, window, |window, _cx| {
-            assert!(window.try_find("files-transfer-result").is_some());
+            assert!(window.try_find("toast-result").is_some());
             assert!(crate::resource::text::has(
                 &crate::resource::text::rendered_texts(window),
                 "5s"
@@ -2305,55 +2278,31 @@ mod tests {
         });
         cx.executor().advance_clock(Duration::from_secs(4));
         drive(cx, window, |window, _cx| {
-            // 倒计时归零：退出动画播放中，条仍在布局里，倒计时文字已撤下。
-            assert!(window.try_find("files-transfer-result").is_some());
-            assert!(!crate::resource::text::has(
-                &crate::resource::text::rendered_texts(window),
-                "1s"
-            ));
-        });
-        cx.executor().advance_clock(Duration::from_millis(200));
-        drive(cx, window, |window, _cx| {
-            assert!(window.try_find("files-transfer-result").is_none());
+            assert!(window.try_find("toast-result").is_none());
         });
     }
 
-    /// 含失败的结果条不自动消失；手动关闭同样播退出动画。
     #[gpui_kit::test]
-    fn failed_result_stays_and_manual_close_animates(cx: &mut gpui_kit::TestAppContext) {
-        let (window, tab, _backend) = setup(cx);
-        drive(cx, window, |window, cx| {
-            tab.update(cx, |tab, _cx| {
-                tab.outcomes.insert(
-                    "one".into(),
-                    TransferOutcome {
-                        direction: TransferDirection::Pull,
-                        report: TransferReport {
-                            succeeded: Vec::new(),
-                            failed: vec![TransferFailure {
-                                name: "a.txt".into(),
-                                error: "boom".into(),
-                            }],
-                            cancelled: false,
-                        },
-                    },
-                );
-            });
-            window.render_frame(cx);
-            assert!(window.try_find("files-transfer-result").is_some());
+    fn partially_failed_transfer_stays_until_manually_closed(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            local_files: vec!["a.txt".into(), "b.log".into()],
+            failed_item: Some("b.log".into()),
+            ..Default::default()
         });
+        drive(cx, window, |window, cx| window.click("files-push-file", cx));
+        cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_secs(6));
         drive(cx, window, |window, cx| {
-            assert!(window.try_find("files-transfer-result").is_some());
-            window.click("files-transfer-close", cx);
+            assert!(window.try_find("toast-result").is_some());
+            let texts = text::rendered_texts(window);
+            assert!(text::has(&texts, "b.log：同名类型冲突"));
+            assert!(text::has(&texts, "one · 成功 1 项，失败 1 项"));
+            assert!(!text::has(&texts, "5s"));
+            window.click("toast-close", cx);
         });
-        drive(cx, window, |window, _cx| {
-            // 手动关闭也走 0.15s 退出动画。
-            assert!(window.try_find("files-transfer-result").is_some());
-        });
-        cx.executor().advance_clock(Duration::from_millis(200));
-        drive(cx, window, |window, _cx| {
-            assert!(window.try_find("files-transfer-result").is_none());
+        drive(cx, window, |window, _| {
+            assert!(window.try_find("toast-result").is_none());
         });
     }
 
@@ -2375,12 +2324,12 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(backend.transfers(), []);
         drive(cx, window, |window, _cx| {
-            assert!(window.try_find("files-transfer-result").is_none());
+            assert!(window.try_find("toast-result").is_none());
         });
     }
 
     #[gpui_kit::test]
-    fn push_starts_transfer_and_shows_progress_bar(cx: &mut gpui_kit::TestAppContext) {
+    fn push_starts_transfer_and_shows_result_toast(cx: &mut gpui_kit::TestAppContext) {
         let (window, _tab, backend) = setup(cx);
         backend.configure(TransferStub {
             local_files: vec!["C:\\tmp\\a.txt".into(), "C:\\tmp\\b.log".into()],
@@ -2397,97 +2346,44 @@ mod tests {
         );
         drive(cx, window, |window, cx| {
             // 完成后进度条切换为结果汇总。
-            assert!(window.try_find("files-transfer-result").is_some());
-            assert!(window.try_find("files-transfer-bar").is_none());
+            assert!(window.try_find("toast-result").is_some());
+            assert!(window.try_find("toast-progress").is_none());
             assert!(crate::resource::text::has(
                 &crate::resource::text::rendered_texts(window),
                 text::text(DeviceText::TransferPushDone)
             ));
-            // 结果可关闭（带退出动画）。
-            window.click("files-transfer-close", cx);
+            // 成功结果也可提前关闭。
+            window.click("toast-close", cx);
         });
-        cx.executor().advance_clock(Duration::from_millis(200));
         drive(cx, window, |window, _cx| {
-            assert!(window.try_find("files-transfer-result").is_none());
+            assert!(window.try_find("toast-result").is_none());
         });
     }
 
     #[gpui_kit::test]
-    fn push_button_disabled_while_transferring(cx: &mut gpui_kit::TestAppContext) {
-        let (window, tab, backend) = setup(cx);
-        drive(cx, window, |window, cx| {
-            tab.update(cx, |tab, cx| {
-                tab.active = Some(active_transfer(5));
-                cx.notify();
-            });
-            window.render_frame(cx);
-            // 进行中：底部显示进度条与取消按钮，推送按钮禁用。
-            assert!(window.try_find("files-transfer-bar").is_some());
-            assert!(window.try_find("files-transfer-cancel").is_some());
-            window.click("files-push-file", cx);
-            window.click("files-push-dir", cx);
-        });
-        cx.run_until_parked();
-        assert!(backend.picks().is_empty());
-        drive(cx, window, |window, cx| {
-            // 取消：置位取消标志，任务结束前按钮仍保持禁用。
-            window.click("files-transfer-cancel", cx);
-        });
-        cx.run_until_parked();
-        drive(cx, window, |_window, cx| {
-            assert!(
-                tab.read(cx)
-                    .active
-                    .as_ref()
-                    .unwrap()
-                    .cancel
-                    .load(std::sync::atomic::Ordering::Relaxed)
-            );
-        });
-    }
-
-    #[gpui_kit::test]
-    fn pull_blocked_while_transferring_and_result_survives_tab_switch(
+    fn progress_stays_visible_and_can_be_cancelled_after_switching_devices(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         let (window, tab, backend) = setup(cx);
         backend.configure(TransferStub {
-            pullable: Some(Ok(true)),
+            local_files: vec!["a.txt".into(), "b.log".into()],
+            hold_push: true,
             ..Default::default()
         });
+        drive(cx, window, |window, cx| window.click("files-push-file", cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(6));
         drive(cx, window, |window, cx| {
-            tab.update(cx, |tab, cx| {
-                tab.active = Some(active_transfer(3));
-                cx.notify();
-            });
-            window.render_frame(cx);
+            assert!(window.try_find("toast-progress").is_some());
+            assert!(text::has(&text::rendered_texts(window), "one\n0/2 · a.txt"));
+            window.click("files-push-file", cx);
+            window.click("files-push-dir", cx);
             right_click(window, "files-entry-a.txt", cx);
         });
         cx.run_until_parked();
+        assert_eq!(backend.picks(), ["files"]);
         drive(cx, window, |window, cx| {
-            // 传输进行中右键不弹出菜单。
             assert!(window.try_find("files-context-menu").is_none());
-            tab.update(cx, |tab, cx| {
-                tab.active = None;
-                tab.outcomes.insert(
-                    "one".into(),
-                    TransferOutcome {
-                        direction: TransferDirection::Pull,
-                        report: TransferReport {
-                            succeeded: vec!["a.txt".into()],
-                            failed: vec![TransferFailure {
-                                name: "z-dir".into(),
-                                error: "同名类型冲突".into(),
-                            }],
-                            cancelled: true,
-                        },
-                    },
-                );
-                cx.notify();
-            });
-            window.render_frame(cx);
-            assert!(window.try_find("files-transfer-result").is_some());
-            // 切走再切回，结果仍可查看。
             tab.update(cx, |tab, cx| {
                 tab.on_deactivate();
                 tab.on_activate("two".into(), cx);
@@ -2495,23 +2391,21 @@ mod tests {
         });
         cx.run_until_parked();
         drive(cx, window, |window, cx| {
-            assert!(window.try_find("files-transfer-result").is_none());
-            tab.update(cx, |tab, cx| {
-                tab.on_deactivate();
-                tab.on_activate("one".into(), cx);
-            });
+            assert!(window.try_find("toast-progress").is_some());
+            window.click("toast-cancel", cx);
         });
-        cx.run_until_parked();
-        drive(cx, window, |window, _cx| {
-            assert!(window.try_find("files-transfer-result").is_some());
-            assert!(crate::resource::text::has(
-                &crate::resource::text::rendered_texts(window),
+        cx.executor().advance_clock(Duration::from_secs(8));
+        drive(cx, window, |window, cx| {
+            assert!(window.try_find("toast-progress").is_none());
+            assert!(window.try_find("toast-result").is_some());
+            assert!(text::has(
+                &text::rendered_texts(window),
                 text::text(DeviceText::TransferCancelled)
             ));
-            assert!(crate::resource::text::has(
-                &crate::resource::text::rendered_texts(window),
-                "z-dir：同名类型冲突"
-            ));
+            window.click("toast-close", cx);
+        });
+        drive(cx, window, |window, _| {
+            assert!(window.try_find("toast-result").is_none());
         });
     }
 }

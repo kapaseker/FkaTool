@@ -498,6 +498,34 @@ pub fn device_path_pullable(serial: &str, path: &str) -> Result<bool> {
     }
 }
 
+pub fn install_device_apk(serial: &str, path: &str) -> Result<()> {
+    if !path.starts_with('/') || path.contains('\0') {
+        bail!(text::text(DeviceText::FilesInvalidPath));
+    }
+    let quoted = path.replace('\'', "'\"'\"'");
+    // 从设备端直接读取 APK，系统安装服务无需访问原路径。
+    let script = format!(
+        r#"p='{quoted}'
+if [ ! -f "$p" ]; then echo "Not a regular file: $p" >&2; exit 1; fi
+exec < "$p" || exit 1
+size=$(stat -Lc %s /proc/self/fd/0) || exit 1
+cat | pm install -r -S "$size""#
+    );
+    let output = new_command("adb")
+        .args(["-s", serial, "shell", "-T", &script])
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() && stdout.lines().any(|line| line.trim() == "Success") {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let details = [stdout.trim(), stderr.trim()].join("\n");
+    if details.trim().is_empty() {
+        bail!("adb: {}", output.status);
+    }
+    bail!("{}", details.trim())
+}
+
 /// 单项传输任务：来源、目的地与展示名；`preflight_error` 为执行前本地检查出的硬失败。
 struct TransferJob {
     name: String,

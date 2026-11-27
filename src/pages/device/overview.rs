@@ -5,8 +5,8 @@ use std::{
 
 use gpui_kit::base::TestTextExt;
 use gpui_kit::gpui::{
-    self, Animation, AnimationExt, AnyElement, ClickEvent, Context, Div, ElementId,
-    InteractiveElement, IntoElement, ParentElement, Render, Styled, Task, Window, px,
+    self, AnyElement, ClickEvent, Context, Div, ElementId, InteractiveElement, IntoElement,
+    ParentElement, Render, Styled, Task, Window, px,
 };
 use gpui_kit::{AppContext, TestSupportExt};
 
@@ -18,7 +18,6 @@ use crate::ui::{button, metrics, panel, progress, scrollbar, table, theme, toast
 
 /// 签名"不确定进度"流光的循环周期：光点从轨道左端滑到右端一轮的时长。
 /// 属循环动画周期，非过渡时长，故不复用 `metrics::ANIM_MS`。
-const SIGNATURE_FLOW_CYCLE_MS: u64 = 1200;
 
 /// 概览 Tab：设备信息（getprop 节选）+ 系统签名。
 pub struct OverviewTab {
@@ -248,26 +247,8 @@ impl OverviewTab {
         let bar = if let Some(ratio) = ratio {
             progress::bar(t, ratio, t.primary).into_any_element()
         } else {
-            gpui::div()
+            progress::indeterminate(t, t.primary)
                 .id("signature-progress-flow")
-                .h(px(metrics::PROGRESS_H))
-                .w_full()
-                .overflow_hidden()
-                .rounded(px(metrics::PROGRESS_H / 2.))
-                .bg(t.progress_track)
-                .child(
-                    gpui::div()
-                        .id("signature-progress-segment")
-                        .h_full()
-                        .w(gpui::relative(0.25))
-                        .rounded(px(metrics::PROGRESS_H / 2.))
-                        .bg(t.primary)
-                        .with_animation(
-                            "signature-flow",
-                            Animation::new(Duration::from_millis(SIGNATURE_FLOW_CYCLE_MS)).repeat(),
-                            |bar, delta| bar.ml(gpui::relative(delta)),
-                        ),
-                )
                 .into_any_element()
         };
         let mut body = gpui::div()

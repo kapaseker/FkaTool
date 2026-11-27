@@ -314,7 +314,7 @@ pub fn ready() -> bool {
 #[wasm_bindgen]
 pub fn set_device_scenario(scope: &str, state: &str) {
     let scenario = match state {
-        "normal" | "nomatch" => Scenario::Normal,
+        "normal" | "nomatch" | "transfer-error" => Scenario::Normal,
         "loading" | "connecting" => Scenario::Loading,
         "empty" => Scenario::Empty,
         "error" => Scenario::Error,
@@ -322,6 +322,9 @@ pub fn set_device_scenario(scope: &str, state: &str) {
     };
     with_preview(|pages, cx| {
         let (backend, page) = &pages.device;
+        if scope == "files" {
+            *backend.transfer_failure.lock().unwrap() = state == "transfer-error";
+        }
         if scope == "device" {
             *backend.devices.lock().unwrap() = scenario;
             page.update(cx, |page, cx| page.refresh_devices(cx));
