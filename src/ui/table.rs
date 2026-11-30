@@ -120,6 +120,7 @@ pub fn td(
     text: impl Into<SharedString>,
     t: &AppTokens,
 ) -> Div {
+    let text: SharedString = text.into();
     let cell = gpui::div()
         .flex()
         .items_center()
@@ -136,7 +137,7 @@ pub fn td(
         .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
         .text_color(t.text_secondary)
         .text_ellipsis()
-        .child(text.into())
+        .child(text.clone().test_text(text.as_ref()))
 }
 
 /// 表内提示（空态 / 无匹配 / 加载中）。
@@ -188,13 +189,15 @@ pub fn error(
 pub fn skeleton(t: &AppTokens, widths: &[f32]) -> Div {
     let mut rows = gpui::div().flex().flex_col().gap(px(GAP_LG)).py(px(PAD_X));
     for width in widths {
-        rows = rows.child(
-            gpui::div()
-                .h(px(10.))
-                .w(gpui::relative(*width))
-                .rounded(px(RADIUS_SM))
-                .bg(t.progress_track),
-        );
+        rows = rows.child(skeleton_bar(t, *width));
     }
     rows
+}
+
+pub fn skeleton_bar(t: &AppTokens, width: f32) -> Div {
+    gpui::div()
+        .h(px(10.))
+        .w(gpui::relative(width))
+        .rounded(px(RADIUS_SM))
+        .bg(t.progress_track)
 }

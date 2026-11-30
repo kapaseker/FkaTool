@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 ui-test = []
 
 [dependencies]
+async-channel = "2.5"
 console_error_panic_hook = "0.1"
 gpui-kit = { version = "=0.9.1", default-features = false }
 log = "0.4"

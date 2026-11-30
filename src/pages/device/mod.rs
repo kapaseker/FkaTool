@@ -17,12 +17,14 @@ use crate::resource::text::{self, CommonText, DeviceText};
 use crate::ui::state::LoadState;
 use crate::ui::{button, dialog, input, list_row, metrics, panel, scrollbar, table, theme, toast};
 
+mod apps;
 mod disk;
 mod files;
 mod overview;
 mod perf;
 mod props;
 
+use apps::AppsTab;
 use disk::DiskTab;
 use files::FilesTab;
 use overview::OverviewTab;
@@ -36,6 +38,7 @@ pub enum Tab {
     Disk,
     Files,
     Perf,
+    Apps,
 }
 
 impl Tab {
@@ -46,6 +49,7 @@ impl Tab {
             Tab::Disk => text::text(DeviceText::TabDisk),
             Tab::Files => text::text(DeviceText::TabFiles),
             Tab::Perf => text::text(DeviceText::TabPerf),
+            Tab::Apps => text::text(DeviceText::TabApps),
         }
     }
 
@@ -56,11 +60,12 @@ impl Tab {
             Tab::Disk => "tab-disk",
             Tab::Files => "tab-files",
             Tab::Perf => "tab-perf",
+            Tab::Apps => "tab-apps",
         }
     }
 }
 
-/// 设备页：232px 设备列 + 概览 / 属性 / 磁盘 / 文件 / 性能 五个 Tab。
+/// 设备页：232px 设备列 + 当前设备的详情 Tab。
 pub struct DevicePage {
     backend: Arc<dyn DeviceBackend>,
     devices: LoadState<Vec<DeviceInfo>>,
@@ -75,6 +80,7 @@ pub struct DevicePage {
     disk: Entity<DiskTab>,
     files: Entity<FilesTab>,
     perf: Entity<PerfTab>,
+    apps: Entity<AppsTab>,
     wifi_open: bool,
     wifi_input: Entity<InputState>,
     wifi_history: Vec<String>,
@@ -111,6 +117,7 @@ impl DevicePage {
             disk: cx.new(|_| DiskTab::new(backend.clone())),
             files: cx.new(|cx| FilesTab::new(backend.clone(), window, cx)),
             perf: cx.new(|cx| PerfTab::new(backend.clone(), window, cx)),
+            apps: cx.new(|cx| AppsTab::new(backend.clone(), window, cx)),
             backend,
             devices: LoadState::Idle,
             devices_generation: 0,
@@ -151,6 +158,8 @@ impl DevicePage {
             Tab::Disk => self.disk.update(cx, |tab, _| tab.on_deactivate()),
             Tab::Files => self.files.update(cx, |tab, _| tab.on_deactivate()),
             Tab::Perf => self.perf.update(cx, |tab, _| tab.on_deactivate()),
+            // Keep loading the current device's app names when browsing other tabs.
+            Tab::Apps => {}
         }
     }
 
@@ -166,6 +175,7 @@ impl DevicePage {
             Tab::Disk => self.disk.update(cx, |tab, cx| tab.on_activate(serial, cx)),
             Tab::Files => self.files.update(cx, |tab, cx| tab.on_activate(serial, cx)),
             Tab::Perf => self.perf.update(cx, |tab, cx| tab.on_activate(serial, cx)),
+            Tab::Apps => self.apps.update(cx, |tab, cx| tab.on_activate(serial, cx)),
         }
     }
 
@@ -197,6 +207,10 @@ impl DevicePage {
     #[cfg(target_arch = "wasm32")]
     pub fn refresh_preview_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab == tab {
+            if tab == Tab::Apps {
+                self.apps.update(cx, |tab, cx| tab.reload(cx));
+                return;
+            }
             self.stop_polling(cx);
             self.activate_tab(cx);
         }
@@ -224,6 +238,7 @@ impl DevicePage {
             return;
         }
         self.stop_polling(cx);
+        self.apps.update(cx, |tab, _| tab.clear_device());
         self.selected = Some(serial);
         self.activate_tab(cx);
         cx.notify();
@@ -263,12 +278,14 @@ impl DevicePage {
                     .is_some_and(|serial| self.online_device(serial).is_some());
                 if !keep && self.selected.is_some() {
                     self.stop_polling(cx);
+                    self.apps.update(cx, |tab, _| tab.clear_device());
                     self.selected = None;
                 }
             }
             Err(error) => {
                 self.devices = LoadState::Failed(error);
                 self.stop_polling(cx);
+                self.apps.update(cx, |tab, _| tab.clear_device());
                 self.selected = None;
             }
         }
@@ -589,6 +606,7 @@ impl DevicePage {
             Tab::Disk => self.disk.clone().into_any_element(),
             Tab::Files => self.files.clone().into_any_element(),
             Tab::Perf => self.perf.clone().into_any_element(),
+            Tab::Apps => self.apps.clone().into_any_element(),
         };
         Some(
             gpui::div()
@@ -613,7 +631,14 @@ impl DevicePage {
             .border_b_1()
             .border_color(t.border);
 
-        for tab in [Tab::Overview, Tab::Props, Tab::Disk, Tab::Files, Tab::Perf] {
+        for tab in [
+            Tab::Overview,
+            Tab::Props,
+            Tab::Disk,
+            Tab::Files,
+            Tab::Perf,
+            Tab::Apps,
+        ] {
             bar = bar.child(self.tab_button(tab, t, cx));
         }
 
@@ -626,6 +651,9 @@ impl DevicePage {
             }),
             Tab::Files => self.tab_refresh("tab-refresh-files", t, cx, |this, cx| {
                 this.files.update(cx, |tab, cx| tab.reload(cx))
+            }),
+            Tab::Apps => self.tab_refresh("tab-refresh-apps", t, cx, |this, cx| {
+                this.apps.update(cx, |tab, cx| tab.reload(cx))
             }),
             Tab::Overview | Tab::Perf => return bar,
         };
@@ -1092,9 +1120,83 @@ mod tests {
             text::text(DeviceText::TabDisk),
             text::text(DeviceText::TabFiles),
             text::text(DeviceText::TabPerf),
+            text::text(DeviceText::TabApps),
         ] {
             assert!(has(&texts, want), "缺少 Tab 文字 {want:?}：{texts:?}");
         }
+    }
+
+    #[gpui_kit::test]
+    fn apps_tab_shows_skeleton_and_filters_by_name_or_package(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        drive(cx, window, |window, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("test-device")]), cx);
+            });
+            window.render_frame(cx);
+            window.click("device-test-device", cx);
+            window.render_frame(cx);
+            window.click("tab-apps", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("apps-loading-skeleton").is_some());
+            assert!(window.try_find("tab-refresh-apps").is_some());
+
+            let apps = page.read(cx).apps.clone();
+            apps.update(cx, |tab, cx| {
+                tab.show_rows_for_test();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("app-row-android").is_some());
+            assert!(window.try_find("app-row-com.android.settings").is_some());
+            assert!(window.try_find("apps-loading-skeleton").is_none());
+            assert!(window.try_find("app-name-loading-android").is_some());
+            assert!(
+                window
+                    .try_find("app-name-loading-com.android.settings")
+                    .is_some()
+            );
+
+            window.click("apps-search", cx);
+            window.input("COM.ANDROID", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("app-row-android").is_none());
+            assert!(
+                window
+                    .try_find("app-name-loading-com.android.settings")
+                    .is_some()
+            );
+            window.press("ctrl-a", cx);
+            window.press("backspace", cx);
+
+            apps.update(cx, |tab, cx| {
+                tab.apply_inventory(crate::device::AppInventoryUpdate::Names(vec![
+                    ("com.example.added".into(), "新应用".into()),
+                    ("com.android.settings".into(), "设置".into()),
+                ]));
+                cx.notify();
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("app-name-loading-android").is_some());
+            assert!(
+                window
+                    .try_find("app-name-loading-com.android.settings")
+                    .is_none()
+            );
+            let texts = rendered_texts(window);
+            assert!(!has(&texts, "读取中…"), "{texts:?}");
+            assert!(has(&texts, "设置"), "{texts:?}");
+            assert!(!has(&texts, "新应用"), "{texts:?}");
+
+            window.click("apps-search", cx);
+            for query in ["设置", "COM.ANDROID"] {
+                window.press("ctrl-a", cx);
+                window.input(query, cx);
+                window.render_frame(cx);
+                assert!(window.try_find("app-row-android").is_none());
+                assert!(window.try_find("app-row-com.android.settings").is_some());
+            }
+        });
     }
 
     #[gpui_kit::test]

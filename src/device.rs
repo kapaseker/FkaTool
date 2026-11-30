@@ -21,6 +21,20 @@ pub struct DeviceInfo {
     pub model: Option<String>,
 }
 
+pub struct InstalledApp {
+    pub package: String,
+    pub name: Option<String>,
+}
+
+pub enum AppInventoryUpdate {
+    Packages(Vec<String>),
+    Names(Vec<(String, String)>),
+}
+
+pub type AppInventoryReporter = Box<dyn FnMut(AppInventoryUpdate) -> bool + Send>;
+
+pub type AppIcon = Arc<gpui_kit::gpui::Image>;
+
 impl fmt::Display for DeviceInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.serial)
@@ -227,6 +241,16 @@ pub trait DeviceBackend: Send + Sync {
         progress: SignatureReporter,
     ) -> DeviceTask<'a, SignatureInfo>;
     fn disks<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DiskInfo>>;
+    fn installed_apps<'a>(
+        &self,
+        serial: &'a str,
+        report: AppInventoryReporter,
+    ) -> DeviceTask<'a, ()>;
+    fn app_icons<'a>(
+        &self,
+        serial: &'a str,
+        packages: &'a [String],
+    ) -> DeviceTask<'a, Vec<Option<AppIcon>>>;
     fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>>;
     /// 打开本地文件多选对话框；取消返回空 Vec（阻塞调用，须在后台线程执行）。
     fn pick_local_files(&self) -> Vec<String>;
@@ -288,6 +312,26 @@ mod native {
     }
 
     impl DeviceBackend for NativeDeviceBackend {
+        fn installed_apps<'a>(
+            &self,
+            serial: &'a str,
+            report: AppInventoryReporter,
+        ) -> DeviceTask<'a, ()> {
+            Box::pin(async move {
+                platform::list_installed_apps(serial, report).map_err(|err| err.to_string())
+            })
+        }
+
+        fn app_icons<'a>(
+            &self,
+            serial: &'a str,
+            packages: &'a [String],
+        ) -> DeviceTask<'a, Vec<Option<AppIcon>>> {
+            Box::pin(async move {
+                platform::read_app_icons(serial, packages).map_err(|err| err.to_string())
+            })
+        }
+
         fn devices(&self) -> DeviceTask<'_, Vec<DeviceInfo>> {
             Box::pin(async { platform::list_adb_devices().map_err(|err| err.to_string()) })
         }

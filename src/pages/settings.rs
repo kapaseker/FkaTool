@@ -5,6 +5,7 @@ use gpui_kit::gpui::{
     self, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window, px,
 };
 
+use crate::resource::icons::Icon;
 use crate::resource::text::{self, SettingsText, ShellText};
 use crate::ui::{button, metrics, panel, theme};
 
@@ -18,7 +19,12 @@ impl Render for SettingsPage {
         let t = theme::app(cx);
         let head = panel::head(
             &t,
-            panel::title(text::text(SettingsText::AboutTitle), &t),
+            gpui::div()
+                .flex()
+                .items_center()
+                .gap(px(metrics::GAP_SM))
+                .child(button::svg_icon(Icon::Info, metrics::ICON_LG, t.primary))
+                .child(panel::title(text::text(SettingsText::AboutTitle), &t)),
             gpui::div(),
         );
         let body = gpui::div()
@@ -44,7 +50,15 @@ impl Render for SettingsPage {
             ));
         let exp_head = panel::head(
             &t,
-            panel::title(text::text(SettingsText::ExperimentalTitle), &t),
+            gpui::div()
+                .flex()
+                .items_center()
+                .gap(px(metrics::GAP_SM))
+                .child(button::svg_icon(Icon::Flask, metrics::ICON_LG, t.primary))
+                .child(panel::title(
+                    text::text(SettingsText::ExperimentalTitle),
+                    &t,
+                )),
             gpui::div(),
         );
         let exp_body = gpui::div()

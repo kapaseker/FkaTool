@@ -1222,6 +1222,22 @@ mod tests {
         }
     }
     impl DeviceBackend for Backend {
+        fn installed_apps<'a>(
+            &self,
+            _: &'a str,
+            _: crate::device::AppInventoryReporter,
+        ) -> DeviceTask<'a, ()> {
+            unreachable!()
+        }
+
+        fn app_icons<'a>(
+            &self,
+            _: &'a str,
+            _: &'a [String],
+        ) -> DeviceTask<'a, Vec<Option<crate::device::AppIcon>>> {
+            unreachable!()
+        }
+
         fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
             self.requests
                 .lock()

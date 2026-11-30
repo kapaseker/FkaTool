@@ -57,6 +57,8 @@ cargo build --release
 
 数据库文件 `data.db` 在运行时的工作目录下自动创建，包含 `launchers`、`repos`、`settings` 三张表。
 
+设备应用列表使用内嵌的 [设备端 JAR](device-helper/app-inventory.jar)。修改 [Java 源码](device-helper/AppInventory.java) 后，用 JDK、Android SDK 36 及 PATH 中的 `d8` 运行 `./scripts/build-app-inventory.ps1` 重新生成 JAR。
+
 ## 测试与 UI 验证
 
 日常 UI 评审使用 GPUI 浏览器预览。它从同一份 Rust 源码构建界面，由 Dock 切换演示状态。保存源码后会重建 WASM，构建成功后浏览器自动刷新。 [浏览器预览说明](ue/preview/README.md)

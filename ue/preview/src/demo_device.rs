@@ -3,10 +3,10 @@ use std::{collections::HashMap, future::pending, sync::Mutex};
 use crate::{
     apk::example,
     device::{
-        DeviceBackend, DeviceFile, DeviceInfo, DevicePermission, DeviceProp, DeviceState,
-        DeviceTask, DiskInfo, ProcessApps, ProcessInfo, PullSource, RestartOutcome, RestartableApp,
-        RuntimeInfo, SignatureInfo, StopOutcome, TransferCancel, TransferFailure, TransferProgress,
-        TransferReport, TransferReporter,
+        AppIcon, AppInventoryReporter, AppInventoryUpdate, DeviceBackend, DeviceFile, DeviceInfo,
+        DevicePermission, DeviceProp, DeviceState, DeviceTask, DiskInfo, ProcessApps, ProcessInfo,
+        PullSource, RestartOutcome, RestartableApp, RuntimeInfo, SignatureInfo, StopOutcome,
+        TransferCancel, TransferFailure, TransferProgress, TransferReport, TransferReporter,
     },
 };
 
@@ -27,6 +27,8 @@ pub struct DemoDeviceBackend {
     pub signature: Mutex<Scenario>,
     pub disks: Mutex<Scenario>,
     pub files: Mutex<Scenario>,
+    pub apps: Mutex<Scenario>,
+    pub app_names_loading: Mutex<bool>,
     pub transfer_failure: Mutex<bool>,
     pub runtime: Mutex<Scenario>,
     pub wifi: Mutex<Scenario>,
@@ -85,6 +87,81 @@ impl DemoDeviceBackend {
 }
 
 impl DeviceBackend for DemoDeviceBackend {
+    fn installed_apps<'a>(
+        &self,
+        serial: &'a str,
+        mut report: AppInventoryReporter,
+    ) -> DeviceTask<'a, ()> {
+        let scenario = *self.apps.lock().unwrap();
+        let names_loading = *self.app_names_loading.lock().unwrap();
+        Box::pin(async move {
+            match scenario {
+                Scenario::Normal => {
+                    let extra = if serial == example::DEVICE {
+                        ("com.android.camera2", "相机")
+                    } else {
+                        ("com.android.documentsui", "文件")
+                    };
+                    let mut packages = [
+                        ("android", "Android 系统"),
+                        ("com.android.settings", "设置"),
+                        ("com.example.fkatool", "FkaTool 示例"),
+                        extra,
+                    ];
+                    packages.sort_unstable();
+                    if !report(AppInventoryUpdate::Packages(
+                        packages
+                            .iter()
+                            .map(|(package, _)| (*package).into())
+                            .collect(),
+                    )) {
+                        return Ok(());
+                    }
+                    let count = if names_loading { 1 } else { packages.len() };
+                    if report(AppInventoryUpdate::Names(
+                        packages[..count]
+                            .iter()
+                            .map(|(package, name)| ((*package).into(), (*name).into()))
+                            .collect(),
+                    )) && names_loading
+                    {
+                        pending().await
+                    } else {
+                        Ok(())
+                    }
+                }
+                Scenario::Loading => pending().await,
+                Scenario::Empty => {
+                    report(AppInventoryUpdate::Packages(Vec::new()));
+                    Ok(())
+                }
+                Scenario::Error => Err("无法读取已安装的应用".into()),
+            }
+        })
+    }
+
+    fn app_icons<'a>(
+        &self,
+        _: &'a str,
+        packages: &'a [String],
+    ) -> DeviceTask<'a, Vec<Option<AppIcon>>> {
+        Box::pin(async move {
+            use gpui_kit::gpui::{Image, ImageFormat};
+            Ok(packages
+                .iter()
+                .map(|package| {
+                    (package == "com.example.fkatool").then(|| {
+                        std::sync::Arc::new(Image::from_bytes(
+                            ImageFormat::Png,
+                            include_bytes!("../../../assets/image/app/icon_fkatool_small.png")
+                                .to_vec(),
+                        ))
+                    })
+                })
+                .collect())
+        })
+    }
+
     fn devices(&self) -> DeviceTask<'_, Vec<DeviceInfo>> {
         let scenario = *self.devices.lock().unwrap();
         Box::pin(async move {
