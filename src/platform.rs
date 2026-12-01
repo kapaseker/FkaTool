@@ -10,7 +10,9 @@ use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 
 mod app_inventory;
-pub use app_inventory::{list_installed_apps, read_app_icons};
+pub use app_inventory::{
+    clear_app_data, list_installed_apps, read_app_icons, uninstall_app,
+};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 pub use crate::repository::{BRANCH_FETCH_CONCURRENCY, GitStatusCode, RepoProject};

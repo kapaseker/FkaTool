@@ -1,155 +1,139 @@
 package fkatool;
 
-import android.app.Application;
-import android.app.Instrumentation;
-import android.content.Context;
 import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
+import android.content.pm.IPackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
-import android.os.Looper;
-import android.os.UserHandle;
+import android.graphics.drawable.DrawableContainer;
+import android.os.ServiceManager;
 import android.util.Base64;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
+import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Collections;
+import java.io.InputStreamReader;
+import java.io.PrintStream;
+import java.lang.reflect.Method;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
-/** 由 ADB 通过 app_process 临时运行，读取指定 Android 用户的应用清单和图标。 */
 public final class AppInventory {
-    private static final int ICON_SIZE = 48;
-    private static final int NAME_BATCH_SIZE = 16;
+    private AppInventory() { }
 
-    /** 参数依次为命令、Android 用户 ID，以及 icons 命令要查询的包名。 */
-    public static void main(String[] args) throws Exception {
-        PackageManager packages = contextForUser(Integer.parseInt(args[1])).getPackageManager();
-        if ("list".equals(args[0])) {
-            writeAppList(packages);
-        } else if ("icons".equals(args[0])) {
-            ByteArrayOutputStream frame = new ByteArrayOutputStream();
-            DataOutputStream output = startFrame(frame, args.length - 2);
-            for (int i = 2; i < args.length; i++) {
-                writeBytes(output, icon(packages, args[i]));
-            }
-            sendFrame(frame);
-        } else {
-            throw new IllegalArgumentException("Unknown inventory request");
-        }
-    }
-
-    private static void writeAppList(PackageManager packages) throws IOException {
-        List<ApplicationInfo> apps = new ArrayList<>(packages.getInstalledApplications(0));
-        // 名称批次沿用首帧的包名顺序，桌面端据此将名称与包名配对。
-        Collections.sort(apps, (a, b) -> a.packageName.compareTo(b.packageName));
-        ByteArrayOutputStream frame = new ByteArrayOutputStream();
-        DataOutputStream output = startFrame(frame, apps.size());
-        for (ApplicationInfo app : apps) {
-            writeText(output, app.packageName);
-        }
-        // 首帧发出供后续名称关联的包名，然后再解析应用名。
-        sendFrame(frame);
-
-        for (int start = 0; start < apps.size(); start += NAME_BATCH_SIZE) {
-            int end = Math.min(start + NAME_BATCH_SIZE, apps.size());
-            output = startFrame(frame, end - start);
-            for (int index = start; index < end; index++) {
-                CharSequence label;
-                try {
-                    label = apps.get(index).loadLabel(packages);
-                } catch (RuntimeException unavailable) {
-                    label = null;
-                }
-                writeText(output, label == null ? "" : label.toString());
-            }
-            sendFrame(frame);
-        }
-    }
-
-    // 每帧由 FKA1、条目数和若干长度前缀字段组成，整数使用大端编码。
-    private static DataOutputStream startFrame(ByteArrayOutputStream frame, int count) throws IOException {
-        frame.reset();
-        DataOutputStream output = new DataOutputStream(frame);
-        output.writeInt(0x464b4131); // FKA1
-        output.writeInt(count);
-        return output;
-    }
-
-    private static void sendFrame(ByteArrayOutputStream frame) {
-        // 每帧编码为一行 Base64，避免 Windows ADB 的换行转换破坏二进制数据。
-        System.out.println(Base64.encodeToString(frame.toByteArray(), Base64.NO_WRAP));
-        System.out.flush();
-    }
-
-    private static Context contextForUser(int user)
-            throws ReflectiveOperationException, PackageManager.NameNotFoundException {
-        // app_process 没有常规的 Application，由 ActivityThread 提供系统 Context。
-        Looper.prepareMainLooper();
-        Class<?> activityThread = Class.forName("android.app.ActivityThread");
-        Constructor<?> constructor = activityThread.getDeclaredConstructor();
-        constructor.setAccessible(true);
-        Object thread = constructor.newInstance();
-        Field currentThread = activityThread.getDeclaredField("sCurrentActivityThread");
-        currentThread.setAccessible(true);
-        currentThread.set(null, thread);
-        Field systemThread = activityThread.getDeclaredField("mSystemThread");
-        systemThread.setAccessible(true);
-        systemThread.setBoolean(thread, true);
-        Context system = (Context) activityThread.getMethod("getSystemContext").invoke(thread);
-        Context context = system;
-        if (user != 0) {
-            UserHandle handle = (UserHandle) UserHandle.class.getMethod("of", int.class).invoke(null, user);
-            context = (Context) Context.class
-                    .getMethod("createContextAsUser", UserHandle.class, int.class)
-                    .invoke(system, handle, 0);
-        }
-
-        // 部分厂商的图标加载器会通过当前 Application 识别 ADB Shell 调用者。
-        Context shell = context.createPackageContext("com.android.shell", 0);
-        Field initialApplication = activityThread.getDeclaredField("mInitialApplication");
-        initialApplication.setAccessible(true);
-        initialApplication.set(thread, Instrumentation.newApplication(Application.class, shell));
-        return shell;
-    }
-
-    private static byte[] icon(PackageManager packages, String name) {
-        Bitmap bitmap = null;
+    public static void main(String[] args) {
+        PrintStream out = new PrintStream(System.out);
+        IPackageManager pm = null;
+        String mode = args.length > 0 ? args[0] : "self-test";
+        String[] rest = new String[Math.max(0, args.length - 2)];
+        if (args.length > 2) System.arraycopy(args, 2, rest, 0, rest.length);
+        int exit = 0;
         try {
-            ApplicationInfo app = packages.getApplicationInfo(name, 0);
-            if (app.icon == 0) {
-                return new byte[0];
+            pm = IPackageManager.Stub.asInterface(ServiceManager.getService("package"));
+            if (mode.equals("list")) {
+                writeAppList(out, pm);
+                return;
             }
-            // 让 Android 解析应用声明的 Drawable，再统一渲染成小尺寸 PNG。
-            Drawable icon = packages.getResourcesForApplication(app).getDrawable(app.icon, null);
-            bitmap = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888);
-            icon.setBounds(0, 0, ICON_SIZE, ICON_SIZE);
-            icon.draw(new Canvas(bitmap));
-            ByteArrayOutputStream png = new ByteArrayOutputStream();
-            if (bitmap.compress(Bitmap.CompressFormat.PNG, 100, png)) {
-                return png.toByteArray();
+            if (mode.equals("icon")) {
+                if (args.length < 3) throw new IllegalArgumentException("usage: icon <user> <package...>");
+                writeIcons(out, pm, rest);
+                return;
             }
-        } catch (PackageManager.NameNotFoundException | RuntimeException unavailable) {
-            // 应用可能在两次查询之间卸载，空结果由桌面端显示默认图标。
+            if (mode.equals("self-test")) {
+                selfTest(out, pm);
+                return;
+            }
+            throw new IllegalArgumentException("unknown mode");
+        } catch (Throwable error) {
+            exit = 1;
+            error.printStackTrace(System.err);
         } finally {
-            if (bitmap != null) {
-                bitmap.recycle();
+            out.flush();
+            System.out.flush();
+            System.err.flush();
+            closeQuietly(out);
+            if (pm != null) closeQuietly(pm.asBinder());
+            Runtime.getRuntime().halt(exit);
+        }
+    }
+
+    private static void writeAppList(PrintStream out, IPackageManager pm) throws Exception {
+        List<ApplicationInfo> apps = pm.getInstalledApplications(0, null, 0);
+        for (ApplicationInfo info : apps) {
+            out.println(info.packageName);
+        }
+        out.flush();
+    }
+
+    private static void writeIcons(PrintStream out, IPackageManager pm, String[] packages) throws Exception {
+        for (String pkg : packages) {
+            try {
+                if (!pkg.matches("[A-Za-z0-9._]+")) throw new IllegalArgumentException("invalid package");
+                Drawable drawable = pm.getApplicationIcon(pkg);
+                if (drawable == null) throw new IllegalStateException("missing icon");
+                if (drawable instanceof DrawableContainer) {
+                    drawable = ((DrawableContainer) drawable).getCurrent();
+                    if (drawable == null) throw new IllegalStateException("missing icon state");
+                }
+                Bitmap bitmap = drawable instanceof BitmapDrawable
+                        ? ((BitmapDrawable) drawable).getBitmap()
+                        : render(drawable);
+                if (bitmap == null) throw new IllegalStateException("unsupported icon");
+                File png = File.createTempFile("fka-icon-", ".png", new File("/data/local/tmp"));
+                try {
+                    writePng(bitmap, png);
+                    out.println(pkg + "\t" + Base64.encodeToString(
+                            java.nio.file.Files.readAllBytes(png.toPath()), Base64.NO_WRAP));
+                    out.flush();
+                } finally {
+                    if (!png.delete()) png.deleteOnExit();
+                }
+            } catch (Throwable error) {
+                out.println(pkg + "\t");
+                out.flush();
+                error.printStackTrace(System.err);
             }
         }
-        return new byte[0];
     }
 
-    private static void writeText(DataOutputStream output, String value) throws IOException {
-        writeBytes(output, value.getBytes(StandardCharsets.UTF_8));
+    private static void selfTest(PrintStream out, IPackageManager pm) throws Exception {
+        List<ApplicationInfo> apps = pm.getInstalledApplications(0, null, 0);
+        if (apps == null) throw new IllegalStateException("missing package list");
+        if (apps.isEmpty()) throw new IllegalStateException("empty package list");
+        for (ApplicationInfo info : apps) {
+            if (info.packageName == null || info.packageName.isEmpty()) {
+                throw new IllegalStateException("missing package name");
+            }
+        }
+        out.println("OK " + apps.size());
     }
 
-    private static void writeBytes(DataOutputStream output, byte[] value) throws IOException {
-        output.writeInt(value.length);
-        output.write(value);
+    private static Bitmap render(Drawable drawable) {
+        int width = drawable.getIntrinsicWidth();
+        int height = drawable.getIntrinsicHeight();
+        if (width <= 0 || height <= 0) return null;
+        width = Math.min(width, 512);
+        height = Math.min(height, 512);
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        drawable.setBounds(0, 0, width, height);
+        drawable.draw(canvas);
+        return bitmap;
+    }
+
+    private static void writePng(Bitmap bitmap, File file) throws Exception {
+        Class<?> type = Class.forName("android.graphics.ImageEncoder");
+        Method method = type.getMethod("encodeToPng", Bitmap.class, File.class, int.class);
+        Boolean success = (Boolean) method.invoke(null, bitmap, file, 100);
+        if (!Boolean.TRUE.equals(success)) throw new IllegalStateException("PNG encoding failed");
+    }
+
+    private static void closeQuietly(AutoCloseable closeable) {
+        try {
+            closeable.close();
+        } catch (Exception ignored) {
+        }
     }
 }

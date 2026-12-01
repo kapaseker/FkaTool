@@ -24,10 +24,13 @@ pub struct DeviceInfo {
 pub struct InstalledApp {
     pub package: String,
     pub name: Option<String>,
+    /// 系统预装应用（`pm list packages -s`），不可卸载。
+    pub system: bool,
 }
 
 pub enum AppInventoryUpdate {
-    Packages(Vec<String>),
+    /// 首帧：当前 Android 用户 + 按包名排序的应用条目（含系统标记）。
+    Packages { user: u32, apps: Vec<InstalledApp> },
     Names(Vec<(String, String)>),
 }
 
@@ -287,6 +290,10 @@ pub trait DeviceBackend: Send + Sync {
         process: &ProcessInfo,
     ) -> Result<RestartOutcome, String>;
     fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String>;
+    /// 清除指定 Android 用户下应用的全部数据（`pm clear`）。
+    fn clear_app_data(&self, serial: &str, package: &str, user: u32) -> Result<(), String>;
+    /// 为指定 Android 用户卸载应用（`pm uninstall`）。
+    fn uninstall_app(&self, serial: &str, package: &str, user: u32) -> Result<(), String>;
     fn action(&self, serial: &str, action: &str) -> Result<(), String>;
     fn connect_wifi<'a>(&self, address: &'a str) -> DeviceTask<'a, String>;
     fn wifi_history(&self) -> Vec<String>;
@@ -449,6 +456,14 @@ mod native {
 
         fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String> {
             platform::kill_process(serial, process).map_err(|err| format!("{err:#}"))
+        }
+
+        fn clear_app_data(&self, serial: &str, package: &str, user: u32) -> Result<(), String> {
+            platform::clear_app_data(serial, package, user)
+        }
+
+        fn uninstall_app(&self, serial: &str, package: &str, user: u32) -> Result<(), String> {
+            platform::uninstall_app(serial, package, user)
         }
 
         fn action(&self, serial: &str, action: &str) -> Result<(), String> {

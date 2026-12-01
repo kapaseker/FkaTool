@@ -8,7 +8,7 @@ use super::metrics::{GAP, GAP_XL, PAD, PAD_X, PANEL_HEADER_H, RADIUS, TEXT_MD};
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
 
-/// 统一弹窗外壳：遮罩 + 居中面板（标题 / 内容 / 底部动作）。
+/// 统一弹窗外壳：遮罩 + 居中面板（标题 / 内容 / 底部动作），默认 420×440。
 #[allow(clippy::too_many_arguments)]
 pub fn modal(
     cx: &mut App,
@@ -20,6 +20,34 @@ pub fn modal(
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_open_change: impl Fn(bool, DialogChangeReason, &mut Window, &mut App) + 'static,
 ) -> Dialog {
+    modal_sized(
+        cx,
+        title,
+        body,
+        footer,
+        t,
+        focus,
+        on_close,
+        on_open_change,
+        px(420.),
+        px(440.),
+    )
+}
+
+/// 弹窗外壳的尺寸可变版本：内容较高的列表类弹窗（如设备选择）用更大的画布。
+#[allow(clippy::too_many_arguments)]
+pub fn modal_sized(
+    cx: &mut App,
+    title: impl Into<SharedString>,
+    body: impl IntoElement,
+    footer: Option<impl IntoElement>,
+    t: &AppTokens,
+    focus: FocusHandle,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_open_change: impl Fn(bool, DialogChangeReason, &mut Window, &mut App) + 'static,
+    width: gpui::Pixels,
+    max_height: gpui::Pixels,
+) -> Dialog {
     let title = title.into();
     Dialog::new(cx)
         .open(true)
@@ -30,8 +58,8 @@ pub fn modal(
             DialogPopup::new()
                 .flex()
                 .flex_col()
-                .w(px(420.))
-                .max_h(px(440.))
+                .w(width)
+                .max_h(max_height)
                 .rounded(px(RADIUS))
                 .border_1()
                 .border_color(t.border)
@@ -63,9 +91,12 @@ pub fn modal(
                         )),
                 )
                 // 原型 `.modal-body`：padding 14/12、纵向 gap 12。
+                // flex_1 + min_h 0：内容超出 max_h 时收缩的是内容区，标题与底栏始终可见。
                 .child(
                     gpui::div()
                         .flex()
+                        .flex_1()
+                        .min_h(px(0.))
                         .flex_col()
                         .gap(px(GAP_XL))
                         .px(px(PAD))

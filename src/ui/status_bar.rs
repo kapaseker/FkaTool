@@ -27,14 +27,21 @@ pub enum RotPhase {
     FadingIn,
 }
 
-/// 24px 状态栏：左侧轮播各工具状态（点击打开工具可用性）、当前设备、右侧版本。
+/// 状态栏设备区域：由设备页状态推导的文案 + 是否已连接（圆点色）。
+pub struct DeviceStatus {
+    pub label: SharedString,
+    pub connected: bool,
+}
+
+/// 24px 状态栏：左侧轮播各工具状态（点击打开工具可用性）、当前设备（点击打开设备弹窗）、右侧版本。
 pub fn status_bar(
     t: &AppTokens,
     badges: &[ToolBadge],
     index: usize,
     phase: RotPhase,
-    device: Option<&str>,
+    device: DeviceStatus,
     on_tools_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_device_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Div {
     let cycle = if badges.is_empty() {
         0
@@ -77,20 +84,19 @@ pub fn status_bar(
         }
     };
 
-    // 当前设备：圆点 + 序列号，行高与工具轮播一致（10px）。
-    let device_text =
-        SharedString::from(device.unwrap_or(text::text(ShellText::NoDeviceConnected)));
-    let device_dot = if device.is_some() {
-        t.success
-    } else {
-        t.text_dim
-    };
+    // 当前设备：圆点 + 状态文案/序列号，点击打开设备选择弹窗；行高与工具轮播一致（10px）。
+    let device_text = device.label;
+    let device_dot = if device.connected { t.success } else { t.text_dim };
     let device_item = gpui::div()
         .id("status-device")
         .aria_label(device_text.clone())
         .flex()
         .items_center()
         .gap(px(GAP_SM))
+        .cursor_pointer()
+        .text_color(t.text_dim)
+        .hover(|s| s.text_color(t.text_secondary))
+        .on_click(on_device_click)
         .child(gpui::div().size(px(6.)).rounded_full().bg(device_dot))
         .child(
             gpui::div()
@@ -100,7 +106,6 @@ pub fn status_bar(
                 .text_size(px(TEXT_XS))
                 .line_height(px(10.))
                 .font_family(t.mono.clone())
-                .text_color(t.text_dim)
                 .whitespace_nowrap()
                 .child(device_text),
         )
@@ -158,20 +163,31 @@ pub fn status_bar(
 
 #[cfg(test)]
 mod tests {
-    use super::{RotPhase, status_bar};
+    use super::{DeviceStatus, RotPhase, status_bar};
     use crate::ui::theme;
     use gpui_kit::TestAppContext;
     use gpui_kit::gpui::{Context, IntoElement, Render, Window};
     use gpui_kit::test::TestWindowExt;
 
     struct Fixture {
-        device: Option<&'static str>,
+        device: DeviceStatus,
     }
 
     impl Render for Fixture {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let t = theme::app(cx);
-            status_bar(&t, &[], 0, RotPhase::Idle, self.device, |_, _, _| {})
+            status_bar(
+                &t,
+                &[],
+                0,
+                RotPhase::Idle,
+                DeviceStatus {
+                    label: self.device.label.clone(),
+                    connected: self.device.connected,
+                },
+                |_, _, _| {},
+                |_, _, _| {},
+            )
         }
     }
 
@@ -179,7 +195,10 @@ mod tests {
     fn status_bar_shows_current_device_serial(cx: &mut TestAppContext) {
         cx.update(crate::ui::init);
         let (_view, cx) = cx.add_window_view(|_, _| Fixture {
-            device: Some("emulator-5554"),
+            device: DeviceStatus {
+                label: "emulator-5554".into(),
+                connected: true,
+            },
         });
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -190,10 +209,16 @@ mod tests {
     #[gpui_kit::test]
     fn status_bar_shows_placeholder_without_device(cx: &mut TestAppContext) {
         cx.update(crate::ui::init);
-        let (_view, cx) = cx.add_window_view(|_, _| Fixture { device: None });
+        let (_view, cx) = cx.add_window_view(|_, _| Fixture {
+            device: DeviceStatus {
+                label: crate::resource::text::text(crate::resource::text::ShellText::DeviceNone)
+                    .into(),
+                connected: false,
+            },
+        });
         cx.update(|window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("status-device").label(), Some("未连接设备"));
+            assert_eq!(window.find("status-device").label(), Some("请连接设备"));
         });
     }
 }

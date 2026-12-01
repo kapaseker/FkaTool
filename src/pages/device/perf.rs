@@ -670,6 +670,7 @@ impl PerfTab {
             &self.search,
             Some(Icon::Search),
             t,
+            cx,
         ));
 
         let weak = cx.entity().downgrade();

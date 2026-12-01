@@ -21,6 +21,18 @@ pub enum DeviceText {
     AppsEmpty,
     AppsNoMatch,
     AppsReadFailed,
+    // 应用操作（清除数据 / 卸载）
+    AppClearData,
+    AppUninstall,
+    AppClearDataConfirmTitle,
+    AppUninstallConfirmTitle,
+    AppClearDataAction,
+    AppUninstallAction,
+    AppClearDataMessage,
+    AppUninstallMessage,
+    AppClearDataDone,
+    AppUninstallDone,
+    AppActionFailed,
     FileName,
     FileSize,
     FileModified,
@@ -68,6 +80,8 @@ pub enum DeviceText {
     ReloadDevices,
     LoadingDevices,
     SelectDeviceFirst,
+    /// 设备选择弹窗标题与空态引导按钮。
+    SelectDevice,
     // 概览
     DeviceInfoTitle,
     TransportLabel,
@@ -209,6 +223,17 @@ impl DeviceText {
         DeviceText::AppsEmpty,
         DeviceText::AppsNoMatch,
         DeviceText::AppsReadFailed,
+        DeviceText::AppClearData,
+        DeviceText::AppUninstall,
+        DeviceText::AppClearDataConfirmTitle,
+        DeviceText::AppUninstallConfirmTitle,
+        DeviceText::AppClearDataAction,
+        DeviceText::AppUninstallAction,
+        DeviceText::AppClearDataMessage,
+        DeviceText::AppUninstallMessage,
+        DeviceText::AppClearDataDone,
+        DeviceText::AppUninstallDone,
+        DeviceText::AppActionFailed,
         DeviceText::FileName,
         DeviceText::FileSize,
         DeviceText::FileModified,
@@ -253,6 +278,7 @@ impl DeviceText {
         DeviceText::ReloadDevices,
         DeviceText::LoadingDevices,
         DeviceText::SelectDeviceFirst,
+        DeviceText::SelectDevice,
         DeviceText::DeviceInfoTitle,
         DeviceText::TransportLabel,
         DeviceText::TransportUsb,
@@ -386,6 +412,21 @@ impl TextEntry for DeviceText {
             DeviceText::AppsEmpty => "没有已安装的应用",
             DeviceText::AppsNoMatch => "没有匹配的应用",
             DeviceText::AppsReadFailed => "无法读取已安装的应用",
+            DeviceText::AppClearData => "清除数据",
+            DeviceText::AppUninstall => "卸载",
+            DeviceText::AppClearDataConfirmTitle => "清除数据",
+            DeviceText::AppUninstallConfirmTitle => "卸载应用",
+            DeviceText::AppClearDataAction => "确认清除",
+            DeviceText::AppUninstallAction => "确认卸载",
+            DeviceText::AppClearDataMessage => {
+                "将在设备 {serial} 上清除应用「{name}（{package}）」的全部本地数据，此操作不可恢复。"
+            }
+            DeviceText::AppUninstallMessage => {
+                "将在设备 {serial} 上卸载应用「{name}（{package}）」，其本地数据将一并丢失。"
+            }
+            DeviceText::AppClearDataDone => "已清除数据：{name}",
+            DeviceText::AppUninstallDone => "已卸载：{name}",
+            DeviceText::AppActionFailed => "操作失败：{error}",
             DeviceText::FileName => "名称",
             DeviceText::FileSize => "大小",
             DeviceText::FileModified => "修改时间",
@@ -433,6 +474,7 @@ impl TextEntry for DeviceText {
             DeviceText::ReloadDevices => "重新加载设备",
             DeviceText::LoadingDevices => "正在加载设备列表...",
             DeviceText::SelectDeviceFirst => "请先选择设备",
+            DeviceText::SelectDevice => "选择设备",
             // 概览
             DeviceText::DeviceInfoTitle => "设备信息",
             DeviceText::TransportLabel => "传输方式",
@@ -578,10 +620,15 @@ impl TextEntry for DeviceText {
             | DeviceText::ErrOpenSettingsNonZero
             | DeviceText::ErrOpenDeveloperNonZero
             | DeviceText::ErrReadSignatureFailed
-            | DeviceText::KillFailed => &["error"],
+            | DeviceText::KillFailed
+            | DeviceText::AppActionFailed => &["error"],
             DeviceText::SecondsFmt => &["secs"],
             DeviceText::KillSummary => &["pid", "user"],
             DeviceText::KillSuccess | DeviceText::RestartSuccess => &["name"],
+            DeviceText::AppClearDataDone | DeviceText::AppUninstallDone => &["name"],
+            DeviceText::AppClearDataMessage | DeviceText::AppUninstallMessage => {
+                &["serial", "name", "package"]
+            }
             DeviceText::ErrCreateDirFailed => &["path"],
             DeviceText::ErrPullFrameworkFailed => &["serial"],
             DeviceText::ErrPullFrameworkNonZero => &["serial", "error"],

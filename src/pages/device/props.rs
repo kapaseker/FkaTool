@@ -248,6 +248,7 @@ impl PropsTab {
             search,
             Some(Icon::Search),
             t,
+            cx,
         )));
         if self.sub == SubTab::Permissions {
             left = left.child(

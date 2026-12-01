@@ -26,7 +26,12 @@ pub enum ShellText {
     ToolUnknown,
     Installed,
     NotInstalled,
-    NoDeviceConnected,
+    /// 状态栏设备区域：首次扫描未返回。
+    DeviceConnecting,
+    /// 状态栏设备区域：扫描完成但无设备（含扫描失败）。
+    DeviceNone,
+    /// 状态栏设备区域：有设备但未选中。
+    DeviceSelect,
     ErrAdbMissing,
 }
 
@@ -47,7 +52,9 @@ impl ShellText {
         ShellText::ToolUnknown,
         ShellText::Installed,
         ShellText::NotInstalled,
-        ShellText::NoDeviceConnected,
+        ShellText::DeviceConnecting,
+        ShellText::DeviceNone,
+        ShellText::DeviceSelect,
         ShellText::ErrAdbMissing,
     ];
 }
@@ -69,7 +76,9 @@ impl TextEntry for ShellText {
             ShellText::ToolUnknown => "{tool} -",
             ShellText::Installed => " ✓",
             ShellText::NotInstalled => " ×",
-            ShellText::NoDeviceConnected => "未连接设备",
+            ShellText::DeviceConnecting => "连接中",
+            ShellText::DeviceNone => "请连接设备",
+            ShellText::DeviceSelect => "选择你的设备",
             ShellText::ErrAdbMissing => "设备连接工具不可用，请在「工具可用性」中检查",
         }
     }

@@ -72,6 +72,7 @@ const SMOKE: Scenario = Scenario {
 const SCENARIOS: &[&Scenario] = &[
     &SMOKE,
     &STARTUP,
+    &INPUT_CLEAR,
     &STARTUP_TOASTS,
     &STARTUP_FULL,
     &APK,
@@ -96,13 +97,15 @@ const SCENARIOS: &[&Scenario] = &[
     &SETTINGS,
 ];
 
-/// 设备页脚本：切到设备页停留（真实 adb devices），截图核对设备列/Tab 条/空态。
+/// 设备页脚本：切到设备页，再从状态栏打开设备选择弹窗，截图核对空态/弹窗列表/Tab 条。
 const DEVICE: Scenario = Scenario {
     name: "device",
     steps: &[
         Step::Wait(800),
         Step::Click("rail-device"),
-        Step::Wait(2500),
+        Step::Wait(2000),
+        Step::Click("status-device"),
+        Step::Wait(2000),
     ],
     hold: Duration::from_secs(6),
 };
@@ -113,7 +116,11 @@ const DEVICE_FILES: Scenario = Scenario {
         Step::Wait(800),
         Step::Click("rail-device"),
         Step::Wait(1500),
+        Step::Click("status-device"),
+        Step::Wait(800),
         Step::SelectDevice,
+        Step::Wait(300),
+        Step::Click("dialog-close"),
         Step::Wait(500),
         Step::Click("tab-files"),
         Step::Wait(2000),
@@ -132,7 +139,11 @@ const DEVICE_FILES_LOADING: Scenario = Scenario {
         Step::Wait(800),
         Step::Click("rail-device"),
         Step::Wait(1500),
+        Step::Click("status-device"),
+        Step::Wait(800),
         Step::SelectDevice,
+        Step::Wait(300),
+        Step::Click("dialog-close"),
         Step::Wait(500),
         Step::Click("tab-files"),
         Step::Wait(2000),
@@ -148,7 +159,11 @@ const DEVICE_FILES_ERROR: Scenario = Scenario {
         Step::Wait(800),
         Step::Click("rail-device"),
         Step::Wait(1500),
+        Step::Click("status-device"),
+        Step::Wait(800),
         Step::SelectDevice,
+        Step::Wait(300),
+        Step::Click("dialog-close"),
         Step::Wait(500),
         Step::Click("tab-files"),
         Step::Wait(2000),
@@ -168,7 +183,11 @@ const DEVICE_PERF: Scenario = Scenario {
         Step::Wait(800),
         Step::Click("rail-device"),
         Step::Wait(1500),
+        Step::Click("status-device"),
+        Step::Wait(800),
         Step::SelectDevice,
+        Step::Wait(300),
+        Step::Click("dialog-close"),
         Step::Wait(1000),
         Step::Click("tab-perf"),
         Step::Wait(3000),
@@ -176,12 +195,12 @@ const DEVICE_PERF: Scenario = Scenario {
     hold: Duration::from_secs(12),
 };
 
-/// 设备页 WiFi ADB 弹窗：打开弹窗停留，截图核对弹窗文案。
+/// 设备选择弹窗内的 WiFi ADB 弹窗：状态栏打开设备弹窗，再叠加 WiFi 弹窗，截图核对文案。
 const DEVICE_WIFI: Scenario = Scenario {
     name: "device-wifi",
     steps: &[
         Step::Wait(800),
-        Step::Click("rail-device"),
+        Step::Click("status-device"),
         Step::Wait(1200),
         Step::Click("device-wifi"),
         Step::Wait(500),
@@ -368,6 +387,23 @@ const STARTUP: Scenario = Scenario {
         Step::Click("rail-device"),
     ],
     hold: Duration::from_secs(3),
+};
+
+/// 输入框清除按钮：启动弹窗名称框输入非空文字后长时间停留，截图核对尾部清除图标可见且不与文字重叠。
+/// 名称框未订阅 InputEvent::Change，正好验证真实渲染下的自动重绘路径。
+const INPUT_CLEAR: Scenario = Scenario {
+    name: "input-clear",
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-startup"),
+        Step::Wait(300),
+        Step::Click("startup-add"),
+        Step::Wait(300),
+        Step::Click("launcher-name"),
+        Step::Type("记事本"),
+        Step::Wait(300),
+    ],
+    hold: Duration::from_secs(8),
 };
 
 /// APK 页错误态脚本：读取不存在的路径，验证异步链路与错误面板。

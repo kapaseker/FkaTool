@@ -3,19 +3,22 @@ use std::sync::Arc;
 use gpui_kit::AppContext;
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::input::{InputEvent, InputState};
-use gpui_kit::base::{Button, DialogChangeReason, TestTextExt};
+use gpui_kit::base::{DialogChangeReason, TestTextExt};
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Task, Window, px, relative,
+    StatefulInteractiveElement, Styled, Task, Window, px,
 };
 
 use crate::device::{DeviceBackend, DeviceInfo, DeviceState};
 use crate::resource::icons::Icon;
-use crate::resource::text::{self, CommonText, DeviceText};
+use crate::resource::text::{self, CommonText, DeviceText, ShellText};
 use crate::ui::state::LoadState;
-use crate::ui::{button, dialog, input, list_row, metrics, panel, scrollbar, table, theme, toast};
+use crate::ui::{button, dialog, input, list_row, metrics, scrollbar, table, theme, toast};
+
+/// 记住的上次手动选择的设备序列号（settings 表键名）。
+const LAST_DEVICE_KEY: &str = "last_device_serial";
 
 mod apps;
 mod disk;
@@ -65,7 +68,7 @@ impl Tab {
     }
 }
 
-/// 设备页：232px 设备列 + 当前设备的详情 Tab。
+/// 设备页：当前设备的详情 Tab；设备列表迁入状态栏触发的设备选择模态弹窗。
 pub struct DevicePage {
     backend: Arc<dyn DeviceBackend>,
     devices: LoadState<Vec<DeviceInfo>>,
@@ -74,6 +77,10 @@ pub struct DevicePage {
     selected: Option<String>,
     search: Entity<InputState>,
     query: String,
+    /// 设备选择弹窗是否打开（由 AppShell 跨页渲染）。
+    dialog_open: bool,
+    /// 启动后尚未拿到首个扫描结果：首个结果到达时尝试恢复记忆设备。
+    remember_pending: bool,
     tab: Tab,
     overview: Entity<OverviewTab>,
     props: Entity<PropsTab>,
@@ -125,6 +132,8 @@ impl DevicePage {
             selected: None,
             search,
             query: String::new(),
+            dialog_open: false,
+            remember_pending: true,
             tab: Tab::Overview,
             wifi_open: false,
             wifi_input,
@@ -232,6 +241,20 @@ impl DevicePage {
         self.selected.as_deref()
     }
 
+    /// 状态栏设备区域：文案（连接中/请连接设备/选择你的设备/序列号）与圆点是否亮绿。
+    pub fn status_bar_state(&self) -> (SharedString, bool) {
+        if let Some(serial) = &self.selected {
+            return (serial.clone().into(), true);
+        }
+        let label = match &self.devices {
+            LoadState::Idle | LoadState::Loading => text::text(ShellText::DeviceConnecting),
+            LoadState::Failed(_) => text::text(ShellText::DeviceNone),
+            LoadState::Ready(devices) if devices.is_empty() => text::text(ShellText::DeviceNone),
+            LoadState::Ready(_) => text::text(ShellText::DeviceSelect),
+        };
+        (label.into(), false)
+    }
+
     fn select_device(&mut self, serial: String, cx: &mut Context<Self>) {
         // 再次点击已选中的设备不做任何处理；取消选择仅在设备离线时发生。
         if self.selected.as_deref() == Some(serial.as_str()) {
@@ -239,6 +262,8 @@ impl DevicePage {
         }
         self.stop_polling(cx);
         self.apps.update(cx, |tab, _| tab.clear_device());
+        // 手动点选 = 用户主动意愿：写入记忆，仅下次启动时用于自动恢复。
+        self.backend.save_setting(LAST_DEVICE_KEY, &serial);
         self.selected = Some(serial);
         self.activate_tab(cx);
         cx.notify();
@@ -281,8 +306,24 @@ impl DevicePage {
                     self.apps.update(cx, |tab, _| tab.clear_device());
                     self.selected = None;
                 }
+                // 仅启动后的首个扫描结果尝试恢复记忆设备；不在场则不降级补选。
+                if self.remember_pending {
+                    self.remember_pending = false;
+                    if self.selected.is_none() {
+                        let remembered = self.backend.setting(LAST_DEVICE_KEY);
+                        let hit = remembered
+                            .as_deref()
+                            .and_then(|serial| self.online_device(serial))
+                            .map(|device| device.serial.clone());
+                        if let Some(serial) = hit {
+                            self.selected = Some(serial);
+                            self.activate_tab(cx);
+                        }
+                    }
+                }
             }
             Err(error) => {
+                self.remember_pending = false;
                 self.devices = LoadState::Failed(error);
                 self.stop_polling(cx);
                 self.apps.update(cx, |tab, _| tab.clear_device());
@@ -325,41 +366,124 @@ impl DevicePage {
         .detach();
     }
 
-    // ---- 设备列 ----
+    // ---- 设备选择弹窗 ----
 
-    fn device_column(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
-        gpui::div()
-            .w(px(metrics::DEVICE_COL_W))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(t.device_column_bg)
-            .border_r_1()
-            .border_color(t.border_strong)
-            .child(self.device_column_head(t, cx))
-            .child(self.device_list(t, cx))
-            .child(self.device_column_foot(t, cx))
+    /// 从状态栏或设备页空态打开：打开即刷新，保证列表是活的。
+    pub fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog_open = true;
+        window.focus(&self.dialog_focus, cx);
+        self.refresh_devices(cx);
+        cx.notify();
     }
 
-    fn device_column_head(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+    fn close_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dialog_open = false;
+        cx.notify();
+    }
+
+    /// 供 AppShell 跨页叠加渲染的弹窗集合（设备选择在下、WiFi 在上）。
+    pub fn dialogs(&mut self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        if let Some(element) = self.device_dialog(t, cx) {
+            out.push(element);
+        }
+        if let Some(element) = self.wifi_dialog(t, cx) {
+            out.push(element);
+        }
+        out
+    }
+
+    fn device_dialog(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.dialog_open {
+            return None;
+        }
+        let close = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_dialog(cx));
+        let weak = cx.entity().downgrade();
+        let on_open_change =
+            move |open: bool, _reason: DialogChangeReason, _window: &mut Window, cx: &mut App| {
+                if !open {
+                    let _ = weak.update(cx, |this, cx| this.close_dialog(cx));
+                }
+            };
+        let body = self.device_dialog_body(t, cx);
+        let footer = self.device_dialog_footer(t, cx);
+        Some(
+            dialog::modal_sized(
+                cx,
+                text::text(DeviceText::SelectDevice),
+                body,
+                Some(footer),
+                t,
+                self.dialog_focus.clone(),
+                close,
+                on_open_change,
+                px(480.),
+                px(480.),
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn device_dialog_body(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> AnyElement {
         let refresh = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
-        gpui::div()
+        let head = gpui::div()
+            .flex_shrink_0()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .px(px(10.))
-            .py(px(10.))
+            .gap(px(metrics::GAP_LG))
             .child(gpui::div().flex_1().min_w(px(0.)).child(input::field(
                 "device-search",
                 &self.search,
                 Some(Icon::Search),
                 t,
+                cx,
             )))
             .child(button::icon_button(
                 "device-refresh",
                 Icon::Refresh,
                 t,
                 refresh,
+            ));
+        gpui::div()
+            .flex()
+            .flex_1()
+            .min_h(px(0.))
+            .flex_col()
+            .gap(px(metrics::GAP))
+            .child(head)
+            .child(self.device_list(t, cx))
+            .into_any_element()
+    }
+
+    fn device_dialog_footer(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_wifi(window, cx));
+        let status = if self.devices.is_loading() {
+            text::text(DeviceText::LoadingDevices).to_string()
+        } else {
+            text::format(
+                DeviceText::OnlineCount,
+                &[("count", &self.online_count().to_string())],
+            )
+        };
+        gpui::div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(metrics::GAP))
+            .child(
+                gpui::div()
+                    .text_size(px(metrics::TEXT_XS))
+                    .font_family(t.sans.clone())
+                    .text_color(t.text_dim)
+                    .child(SharedString::from(status.clone()).test_text(status)),
+            )
+            .child(gpui::div().flex_1())
+            .child(button::secondary_icon(
+                "device-wifi",
+                Icon::Wifi,
+                text::text(DeviceText::WifiTitle),
+                t,
+                open,
             ))
     }
 
@@ -480,7 +604,7 @@ impl DevicePage {
             this.select_device(serial.clone(), cx)
         });
 
-        // 原型行高 60：list_row::row 上下内边距各 7px，内容取 60-14。
+        // 弹窗紧凑行：list_row::row 上下内边距各 7px，内容 34px，总高约 48px。
         let content = gpui::div()
             .flex()
             .flex_col()
@@ -488,7 +612,7 @@ impl DevicePage {
             .gap(px(metrics::GAP_XS))
             .min_w(px(0.))
             .flex_1()
-            .h(px(metrics::DEVICE_ROW_H - 14.))
+            .h(px(34.))
             .child(
                 gpui::div()
                     .flex()
@@ -539,61 +663,6 @@ impl DevicePage {
             on_click,
             content,
         )
-    }
-
-    fn device_column_foot(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
-        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_wifi(window, cx));
-        // 原型 .dev-foot：30px 高、透明底、1px 虚线 #2a323a 描边、
-        // 11px text_weak、hover 描边与文字变琥珀。
-        let foot = Button::new("device-wifi")
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(6.))
-            .h(px(30.))
-            .mx(px(10.))
-            .my(px(8.))
-            .rounded(px(4.))
-            .border_1()
-            .border_dashed()
-            .border_color(t.control_border)
-            .text_color(t.text_weak)
-            .font_family(t.sans.clone())
-            .text_size(px(11.))
-            .line_height(relative(1.35))
-            .cursor_pointer()
-            .group("device-wifi-foot")
-            .hover(|s| s.border_color(t.primary).text_color(t.primary))
-            .on_click(open)
-            // svg 不继承父级 text.color，用 group_hover 让图标跟着按钮一起变琥珀。
-            .child(
-                gpui::svg()
-                    .path(Icon::Wifi.path())
-                    .size(px(13.))
-                    .text_color(t.text_weak)
-                    .group_hover("device-wifi-foot", |s| s.text_color(t.primary)),
-            )
-            .child(text::text(DeviceText::WifiTitle));
-        // 原型 .dev-status：分割线在按钮与状态行之间，26px 高、左右 12px、10px text_dim。
-        let status = gpui::div()
-            .h(px(26.))
-            .flex()
-            .items_center()
-            .px(px(12.))
-            .border_t_1()
-            .border_color(t.border_strong)
-            .text_size(px(10.))
-            .font_family(t.sans.clone())
-            .text_color(t.text_dim)
-            .child(if self.devices.is_loading() {
-                text::text(DeviceText::LoadingDevices).to_string()
-            } else {
-                text::format(
-                    DeviceText::OnlineCount,
-                    &[("count", &self.online_count().to_string())],
-                )
-            });
-        gpui::div().flex().flex_col().child(foot).child(status)
     }
 
     // ---- 主区 ----
@@ -816,6 +885,7 @@ impl DevicePage {
                         &self.wifi_input,
                         None,
                         t,
+                        cx,
                     )))
                     .child(button::secondary(
                         "wifi-connect",
@@ -951,6 +1021,33 @@ fn wifi_placeholder_detail(t: &theme::AppTokens, color: gpui::Hsla) -> Div {
         .text_color(color)
 }
 
+impl DevicePage {
+    /// 未选中设备时的页级空态：提示 + 打开设备选择弹窗的引导按钮。
+    fn empty_state(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
+        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_dialog(window, cx));
+        gpui::div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(metrics::GAP_XL))
+            .child(
+                gpui::div()
+                    .text_size(px(metrics::TEXT_MD))
+                    .font_family(t.sans.clone())
+                    .text_color(t.text_faint)
+                    .child(text::text(DeviceText::SelectDeviceFirst)),
+            )
+            .child(button::primary(
+                "device-pick",
+                text::text(DeviceText::SelectDevice),
+                t,
+                open,
+            ))
+    }
+}
+
 impl Render for DevicePage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme::app(cx);
@@ -971,35 +1068,26 @@ impl Render for DevicePage {
             }
             LoadState::Ready(_) => match self.main_area(&t, cx) {
                 Some(area) => area.into_any_element(),
-                None => panel::centered(&t, text::text(DeviceText::SelectDeviceFirst))
-                    .into_any_element(),
+                None => self.empty_state(&t, cx).into_any_element(),
             },
         };
 
         gpui::div()
             .flex()
+            .flex_col()
             .h_full()
             .w_full()
-            .child(self.device_column(&t, cx))
-            .child(
-                gpui::div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(right),
-            )
-            .children(self.wifi_dialog(&t, cx))
+            .child(right)
+            .children(self.dialogs(&t, cx))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::DevicePage;
+    use super::{DevicePage, LAST_DEVICE_KEY};
     use crate::db::Db;
     use crate::device::{DeviceInfo, DeviceState, DiskInfo, NativeDeviceBackend};
-    use crate::resource::text::{self, CommonText, DeviceText, has, rendered_texts};
+    use crate::resource::text::{self, CommonText, DeviceText, ShellText, has, rendered_texts};
     use gpui_kit::AppContext;
     use gpui_kit::TestAppContext;
     use gpui_kit::gpui::{
@@ -1069,29 +1157,38 @@ mod tests {
 
     #[gpui_kit::test]
     fn selection_is_manual_and_clears_when_device_is_gone(cx: &mut TestAppContext) {
-        cx.update(crate::ui::init);
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
         let db = Arc::new(Db::in_memory().unwrap());
         let (page, cx) = cx.add_window_view(|window, cx| {
             DevicePage::new(Arc::new(NativeDeviceBackend::new(db)), window, cx)
         });
 
-        // 刷新后保持无选择，即使有在线设备。
+        // 刷新后保持无选择，即使有在线设备（无记忆时不自动选中）。
         cx.update(|_, cx| {
             page.update(cx, |page, cx| {
+                page.dialog_open = true;
                 page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
             });
         });
         cx.update(|window, cx| window.render_frame(cx));
         cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), None));
 
-        // 点击选中，再次点击保持选中。
+        // 点击选中，再次点击保持选中；弹窗保持打开。
         cx.update(|window, cx| window.click("device-emulator-5554", cx));
         cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554")));
-        cx.update(|window, cx| window.click("device-emulator-5554", cx));
-        cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554")));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("device-emulator-5554", cx);
+        });
+        cx.update(|_, cx| {
+            assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554"));
+            assert!(page.read(cx).dialog_open, "选中后弹窗不应关闭");
+        });
 
         // 选中后设备从列表消失 → 清空，不自动切到其它设备。
-        cx.update(|window, cx| window.click("device-emulator-5554", cx));
         cx.update(|_, cx| {
             page.update(cx, |page, cx| {
                 page.apply_devices(0, Ok(vec![device("emulator-5556")]), cx);
@@ -1101,10 +1198,102 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn manual_selection_is_remembered_and_restored_on_next_startup(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let db = Arc::new(Db::in_memory().unwrap());
+        db.set_setting(LAST_DEVICE_KEY, "device-b").unwrap();
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            DevicePage::new(Arc::new(NativeDeviceBackend::new(db.clone())), window, cx)
+        });
+
+        // 首个扫描结果：记忆设备在线 → 自动选中，无需点击。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("device-a"), device("device-b")]), cx);
+            });
+        });
+        cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), Some("device-b")));
+
+        // 恢复选中不重写记忆；手动换机才覆盖。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.dialog_open = true;
+                page.apply_devices(0, Ok(vec![device("device-a"), device("device-b")]), cx);
+            });
+            page.update(cx, |page, cx| {
+                page.select_device("device-a".into(), cx);
+            });
+        });
+        assert_eq!(
+            db.get_setting(LAST_DEVICE_KEY).unwrap().as_deref(),
+            Some("device-a")
+        );
+
+        // 记忆设备不在场：不降级补选其它设备。
+        let (page2, cx) = cx.add_window_view(|window, cx| {
+            DevicePage::new(Arc::new(NativeDeviceBackend::new(db.clone())), window, cx)
+        });
+        cx.update(|_, cx| {
+            page2.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("device-b")]), cx);
+            });
+        });
+        cx.update(|_, cx| assert_eq!(page2.read(cx).selected_serial(), None));
+    }
+
+    #[gpui_kit::test]
+    fn status_bar_state_follows_scan_and_selection(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let db = Arc::new(Db::in_memory().unwrap());
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            DevicePage::new(Arc::new(NativeDeviceBackend::new(db)), window, cx)
+        });
+
+        // 启动未扫描：连接中。
+        cx.update(|_, cx| {
+            let (label, online) = page.read(cx).status_bar_state();
+            assert_eq!(label.as_ref(), text::text(ShellText::DeviceConnecting));
+            assert!(!online);
+        });
+
+        // 扫描为空：请连接设备。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| page.apply_devices(0, Ok(vec![]), cx));
+            let (label, _) = page.read(cx).status_bar_state();
+            assert_eq!(label.as_ref(), text::text(ShellText::DeviceNone));
+        });
+
+        // 有设备未选中：选择你的设备。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx)
+            });
+            let (label, _) = page.read(cx).status_bar_state();
+            assert_eq!(label.as_ref(), text::text(ShellText::DeviceSelect));
+        });
+
+        // 选中后：序列号 + 亮绿点。
+        cx.update(|_, cx| {
+            page.update(cx, |page, cx| {
+                page.select_device("emulator-5554".into(), cx)
+            });
+            let (label, online) = page.read(cx).status_bar_state();
+            assert_eq!(label.as_ref(), "emulator-5554");
+            assert!(online);
+        });
+    }
+
+    #[gpui_kit::test]
     fn main_tabs_use_device_text_labels(cx: &mut TestAppContext) {
         let (window, page) = setup(cx);
         drive(cx, window, |_, cx| {
             page.update(cx, |page, cx| {
+                page.dialog_open = true;
                 page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
             });
         });
@@ -1131,10 +1320,12 @@ mod tests {
         let (window, page) = setup(cx);
         drive(cx, window, |window, cx| {
             page.update(cx, |page, cx| {
+                page.dialog_open = true;
                 page.apply_devices(0, Ok(vec![device("test-device")]), cx);
             });
             window.render_frame(cx);
             window.click("device-test-device", cx);
+            page.update(cx, |page, _| page.dialog_open = false);
             window.render_frame(cx);
             window.click("tab-apps", cx);
             window.render_frame(cx);
@@ -1204,11 +1395,12 @@ mod tests {
         let (window, page) = setup(cx);
         drive(cx, window, |window, cx| {
             page.update(cx, |page, cx| {
+                page.dialog_open = true;
                 page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
             });
             window.render_frame(cx);
             window.click("device-emulator-5554", cx);
-            window.render_frame(cx);
+            page.update(cx, |page, _| page.dialog_open = false);
             window.render_frame(cx);
 
             let info = window.find("overview-device-info").bounds();
@@ -1243,6 +1435,7 @@ mod tests {
         // 在线 + 离线设备：状态 chip 文字来自 DeviceText。
         drive(cx, window, |_, cx| {
             page.update(cx, |page, cx| {
+                page.dialog_open = true;
                 page.apply_devices(
                     0,
                     Ok(vec![device("emulator-5554"), offline_device("1A2B3C4D")]),
@@ -1302,6 +1495,7 @@ mod tests {
         let (window, page) = setup(cx);
         drive(cx, window, |_, cx| {
             page.update(cx, |page, cx| {
+                page.dialog_open = true;
                 page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
             });
         });
@@ -1331,12 +1525,14 @@ mod tests {
         let (window, page) = setup(cx);
         drive(cx, window, |_, cx| {
             page.update(cx, |page, cx| {
+                page.dialog_open = true;
                 page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
             });
         });
         drive(cx, window, |window, cx| {
             window.render_frame(cx);
             window.click("device-emulator-5554", cx);
+            page.update(cx, |page, _| page.dialog_open = false);
             window.render_frame(cx);
             window.click("tab-disk", cx);
         });
@@ -1384,6 +1580,7 @@ mod tests {
         let (window, page) = setup(cx);
         drive(cx, window, |window, cx| {
             page.update(cx, |page, cx| {
+                page.dialog_open = true;
                 page.apply_devices(
                     0,
                     Ok((0..100).map(|i| device(&format!("fixture-{i}"))).collect()),

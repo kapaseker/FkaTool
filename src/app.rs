@@ -374,11 +374,15 @@ impl gpui::Render for AppShell {
             .map(ToolReport::badges)
             .unwrap_or_default();
 
-        let device = self
-            .device_page
-            .read(cx)
-            .selected_serial()
-            .map(str::to_string);
+        let (device_label, device_connected) = self.device_page.read(cx).status_bar_state();
+        // 设备选择 / WiFi 弹窗：设备页激活时由页面自己叠加渲染，
+        // 其他页面由外壳代渲染，保证任何页面都能从状态栏打开。
+        let device_dialogs = if matches!(self.page, Page::Device) {
+            Vec::new()
+        } else {
+            self.device_page
+                .update(cx, |page, cx| page.dialogs(&t, cx))
+        };
 
         let refresh = cx.listener(|shell, _, _, cx| shell.refresh_tools(true, cx));
         let tools_dialog = self.tools_dialog.render(
@@ -415,9 +419,17 @@ impl gpui::Render for AppShell {
                 &badges,
                 self.rotation.index,
                 self.rotation.phase,
-                device.as_deref(),
+                status_bar::DeviceStatus {
+                    label: device_label,
+                    connected: device_connected,
+                },
                 cx.listener(|this, _, window, cx| this.tools_dialog.open(window, cx)),
+                cx.listener(|this, _, window, cx| {
+                    this.device_page
+                        .update(cx, |page, cx| page.open_dialog(window, cx));
+                }),
             ))
+            .children(device_dialogs)
             .children(tools_dialog)
     }
 }

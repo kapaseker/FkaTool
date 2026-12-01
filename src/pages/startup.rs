@@ -477,7 +477,7 @@ impl StartupPage {
                     .flex_col()
                     .gap(px(metrics::GAP_SM))
                     .child(field_label(text::text(CommonText::FieldName), t))
-                    .child(input::field("launcher-name", &self.name_input, None, t)),
+                    .child(input::field("launcher-name", &self.name_input, None, t, cx)),
             )
             .child(
                 gpui::div()
@@ -495,6 +495,7 @@ impl StartupPage {
                                 &self.path_input,
                                 None,
                                 t,
+                                cx,
                             )))
                             .child(button::secondary(
                                 "launcher-pick",

@@ -17,7 +17,7 @@ const MOUNT_COLUMN_W: f32 = 196.;
 const FILESYSTEM_COLUMN_W: f32 = 144.;
 
 fn column_scale(viewport: f32) -> f32 {
-    let available = viewport - metrics::RAIL_W - metrics::DEVICE_COL_W - 2. * metrics::PAGE_PX - 2.;
+    let available = viewport - metrics::RAIL_W - 2. * metrics::PAGE_PX - 2.;
     let columns = 3. * STORAGE_COLUMN_W + PERCENT_COLUMN_W + MOUNT_COLUMN_W;
     ((available - FILESYSTEM_COLUMN_W) / columns).clamp(0.55, 1.)
 }
@@ -25,10 +25,12 @@ fn column_scale(viewport: f32) -> f32 {
 #[cfg(test)]
 #[test]
 fn disk_columns_leave_space_for_filesystem_at_minimum_width() {
+    // 设备列迁入状态栏弹窗后，960 视口下各列无需收缩即容得下文件系统列。
     let scale = column_scale(960.);
+    assert_eq!(scale, 1.);
     let used = (3. * STORAGE_COLUMN_W + PERCENT_COLUMN_W + MOUNT_COLUMN_W) * scale;
-    let available = 960. - metrics::RAIL_W - metrics::DEVICE_COL_W - 2. * metrics::PAGE_PX - 2.;
-    assert!((available - used - FILESYSTEM_COLUMN_W).abs() < 0.1);
+    let available = 960. - metrics::RAIL_W - 2. * metrics::PAGE_PX - 2.;
+    assert!(available - used >= FILESYSTEM_COLUMN_W);
     assert_eq!(column_scale(1180.), 1.);
 }
 

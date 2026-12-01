@@ -1177,7 +1177,7 @@ impl RepoPage {
                     .flex_col()
                     .gap(px(metrics::GAP_SM))
                     .child(field_label(text::text(CommonText::FieldName), t))
-                    .child(input::field("repo-name", &self.name_input, None, t)),
+                    .child(input::field("repo-name", &self.name_input, None, t, cx)),
             )
             .child(
                 gpui::div()
@@ -1195,6 +1195,7 @@ impl RepoPage {
                                 &self.path_input,
                                 None,
                                 t,
+                                cx,
                             )))
                             // 原型选择目录按钮无图标。
                             .child(button::secondary(

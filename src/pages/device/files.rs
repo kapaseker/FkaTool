@@ -977,6 +977,7 @@ impl Render for FilesTab {
                                         &self.path_input,
                                         Some(Icon::Folder),
                                         &t,
+                                        cx,
                                     )))
                                     .child(
                                         button::secondary_icon(
@@ -1235,6 +1236,14 @@ mod tests {
             _: &'a str,
             _: &'a [String],
         ) -> DeviceTask<'a, Vec<Option<crate::device::AppIcon>>> {
+            unreachable!()
+        }
+
+        fn clear_app_data(&self, _: &str, _: &str, _: u32) -> Result<(), String> {
+            unreachable!()
+        }
+
+        fn uninstall_app(&self, _: &str, _: &str, _: u32) -> Result<(), String> {
             unreachable!()
         }
 
