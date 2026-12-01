@@ -31,10 +31,12 @@ pub fn modal(
         on_open_change,
         px(420.),
         px(440.),
+        "dialog-close",
     )
 }
 
 /// 弹窗外壳的尺寸可变版本：内容较高的列表类弹窗（如设备选择）用更大的画布。
+/// `close_id`：关闭按钮元素 id，叠加显示的弹窗必须各不相同，否则点击会路由到同 id 的下层按钮。
 #[allow(clippy::too_many_arguments)]
 pub fn modal_sized(
     cx: &mut App,
@@ -47,6 +49,7 @@ pub fn modal_sized(
     on_open_change: impl Fn(bool, DialogChangeReason, &mut Window, &mut App) + 'static,
     width: gpui::Pixels,
     max_height: gpui::Pixels,
+    close_id: impl Into<SharedString>,
 ) -> Dialog {
     let title = title.into();
     Dialog::new(cx)
@@ -84,7 +87,7 @@ pub fn modal_sized(
                                 .child(title.clone().test_text(title)),
                         )
                         .child(super::button::icon_button(
-                            "dialog-close",
+                            close_id.into(),
                             Icon::Close,
                             t,
                             on_close,

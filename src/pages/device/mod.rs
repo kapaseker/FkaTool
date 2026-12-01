@@ -419,6 +419,7 @@ impl DevicePage {
                 on_open_change,
                 px(480.),
                 px(480.),
+                "device-dialog-close",
             )
             .into_any_element(),
         )
@@ -1053,7 +1054,9 @@ impl Render for DevicePage {
         let t = theme::app(cx);
 
         let right: AnyElement = match &self.devices {
-            LoadState::Loading | LoadState::Idle => {
+            // 已选中设备时列表刷新不影响详情区：Loading 期间维持详情展示，
+            // 设备掉线由 apply_devices 置空选择后自然回到骨架屏 / 空态。
+            LoadState::Loading | LoadState::Idle if self.selected.is_none() => {
                 let mut content = gpui::div().flex().flex_col().p(px(18.));
                 content = content.child(table::skeleton(&t, &[0.4, 0.9, 0.9, 0.7, 0.6]));
                 content.into_any_element()
@@ -1066,7 +1069,7 @@ impl Render for DevicePage {
                     .child(table::error(&t, error.clone(), retry))
                     .into_any_element()
             }
-            LoadState::Ready(_) => match self.main_area(&t, cx) {
+            _ => match self.main_area(&t, cx) {
                 Some(area) => area.into_any_element(),
                 None => self.empty_state(&t, cx).into_any_element(),
             },
@@ -1088,6 +1091,7 @@ mod tests {
     use crate::db::Db;
     use crate::device::{DeviceInfo, DeviceState, DiskInfo, NativeDeviceBackend};
     use crate::resource::text::{self, CommonText, DeviceText, ShellText, has, rendered_texts};
+    use crate::ui::state::LoadState;
     use gpui_kit::AppContext;
     use gpui_kit::TestAppContext;
     use gpui_kit::gpui::{
@@ -1285,6 +1289,30 @@ mod tests {
             let (label, online) = page.read(cx).status_bar_state();
             assert_eq!(label.as_ref(), "emulator-5554");
             assert!(online);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn detail_tabs_survive_device_list_refresh(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.dialog_open = true;
+                page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
+            });
+        });
+        drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            window.click("device-emulator-5554", cx);
+            page.update(cx, |page, _| page.dialog_open = false);
+            window.render_frame(cx);
+        });
+
+        // 列表刷新中（弹窗点刷新只会进入 Loading）：详情区维持 Tab 展示，不回落骨架屏。
+        drive(cx, window, |window, cx| {
+            page.update(cx, |page, _| page.devices = LoadState::Loading);
+            window.render_frame(cx);
+            assert!(window.try_find("tab-overview").is_some());
         });
     }
 
@@ -1573,6 +1601,32 @@ mod tests {
             text::format(DeviceText::SecondsFmt, &[("secs", "1")]),
             "1 秒"
         );
+    }
+
+    #[gpui_kit::test]
+    fn stacked_wifi_close_does_not_hit_device_dialog(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.dialog_open = true;
+                page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
+            });
+        });
+        drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            window.click("device-wifi", cx);
+            window.render_frame(cx);
+            assert!(page.read(cx).wifi_open, "WiFi 弹窗应已打开");
+        });
+
+        // WiFi 弹窗的 ×（dialog-close）只关 WiFi，不得路由到下层设备弹窗。
+        drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            window.click("dialog-close", cx);
+            window.render_frame(cx);
+            assert!(!page.read(cx).wifi_open, "WiFi 弹窗应已关闭");
+            assert!(page.read(cx).dialog_open, "设备弹窗不应被误关");
+        });
     }
 
     #[gpui_kit::test]
