@@ -26,3 +26,34 @@ Windows 原生应用可以把 Android 设备文件拖到资源管理器文件夹
 如果目标是「文件行直接拖出，放手后下载」，优先用单个普通文件验证虚拟文件协议。可以先用本地文件隔离 GPUI 与 OLE 的对接问题，再接入真实 ADB 拉取。目录拖出要处理子项枚举及相对路径，多项拖出要处理流索引和部分失败。首轮实机验证以资源管理器文件夹和桌面为目标，检查正常落盘、Esc 取消、拖回窗口、慢文件和设备断开。验证 ADB 报告的同时，应检查目标文件内容。
 
 以上以 Windows 原生版和资源管理器或桌面为范围。第三方目标是否接受取决于它支持的交换格式。浏览器预览若要模拟操作，需要走浏览器的拖拽接口。本次查阅源码、Windows API 和示例，FkaTool 的 GPUI 接入和 Explorer 在当前 Windows 环境的行为尚待实机验证。
+
+## 可行性评估（结论：可做，本轮暂缓）
+
+文件和文件夹都能拖出，但走不通 GPUI 现成的 `external_drag_payload` 通道，需要应用层直接接 Windows OLE；两者可行的机制不同。
+
+补充核查（锁定版本 gpui-pre 0.3.12 / gpui-pre-windows 0.3.12）：
+
+- Windows 后端只处理拖入：`OleInitialize` 在 `platform.rs`，`RegisterDragDrop` 在 `window.rs`；`can_start_external_drag` / `start_external_drag` 仍是 trait 默认 `false`，Windows 侧未重写。
+- `ExternalDragPayload` 只有 `Files(FileDragPaths)`，元素是真实磁盘路径 `(PathBuf, bool)`，表达不了设备上未下载的内容；即使给依赖打补丁也不支持虚拟文件。
+- 手势触发点已具备：按下时 `SetCapture`、松开时 `ReleaseCapture`，指针移出窗口后仍能收到 `WM_MOUSEMOVE`；GPUI 自己也是在「左键按下且移出视口」时尝试提升（`promote_external_drag_to_platform`），只是被默认 `false` 拦掉。应用层可用 `window.on_mouse_event` 做同样的判定。
+- `gpui::Window` 实现 `HasWindowHandle`（raw-window-handle 0.6），Windows 后端已用 `windows` 0.62，自写 OLE 不会引入重复版本编译。
+- 拖回自身窗口时，GPUI 的 drop target 只读 `CF_HDROP`，虚拟文件拿不到路径，原型阶段可接受但要避免误判为拖入。
+- 拉取可直接复用：`PullSource` / `pull_files` / `TransferReporter` / `TransferCancel`，以及文件页的进度 toast 与取消。
+
+| 路线 | 文件 | 文件夹 | 关键限制 |
+| --- | --- | --- | --- |
+| 本地临时文件 + `CF_HDROP`（复用 `pull_files`） | 可行，风险最低 | 天然可行，Explorer 递归复制 | 数据必须在鼠标仍按住时就绪，大文件「拖出去再下载」不成立，只能预缓存或拖动时预拉取等待 |
+| 虚拟文件 `FILEDESCRIPTORW` + `FILECONTENTS`（`IStream`） | 唯一支持「放手后按需下载」 | 虚拟目录语义未文档化，Explorer 行为不可靠 | 需自写 `IDataObject` / `IDropSource`，处理 `lindex`、`Preferred DropEffect`、取消、断连与临时文件生命周期 |
+
+`drag`（drag-rs）2.1.1 的 raw-window-handle 0.6 与现有依赖匹配，但它只能传本地真实路径，只算本地方案的现成实现。
+
+主要风险：
+
+1. 不能在 GPUI 回调里直接调用 `DoDragDrop`。它同步进入 OLE 模态循环，而 Windows 后端在 wndproc 里直接回调 GPUI 输入处理，会重入已借出的 `App` / `Window`。建议先 `ReleaseCapture`，再把 `DoDragDrop` 放到事件派发之外或独立 STA 线程，拖回自身窗口与慢文件需实机验证。
+2. 目录只能走本地方案（预拉取 + `CF_HDROP`），虚拟目录没有稳定契约。
+3. Windows 无 headless 渲染器，拖拽只能用真实窗口、以资源管理器或桌面为目标验证，拖拽循环期间的重绘与响应只能实测。
+4. ADB 拉取成功只代表文件到临时位置，不等于 Explorer 已落盘，两类结果要分开统计。
+
+若后续重启，顺序建议：单文件本地方案打通手势、捕获、OLE 对接与拖回；再做单文件虚拟流；目录只做预拉取；最后补多选、取消、断连与异步提取。
+
+本轮不实现：问题集中在 OLE 与 GPUI 消息循环的重入、目录协议和大量实机状态，收益与成本暂不匹配。重新启动时以本节的核查结论和风险清单为起点。
