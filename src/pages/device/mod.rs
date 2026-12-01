@@ -226,6 +226,25 @@ impl DevicePage {
     }
 
     #[cfg(target_arch = "wasm32")]
+    pub fn set_preview_file_drag(&mut self, hovering: bool, cx: &mut Context<Self>) {
+        if hovering {
+            if self.tab == Tab::Files {
+                self.refresh_preview_tab(Tab::Files, cx);
+            } else {
+                self.set_tab(Tab::Files, cx);
+            }
+            if self.selected.is_none()
+                && let Some(device) = self.devices.ready().and_then(|devices| {
+                    devices.iter().find(|device| device.state == DeviceState::Online)
+                })
+            {
+                self.select_device(device.serial.clone(), cx);
+            }
+        }
+        self.files.update(cx, |tab, cx| tab.set_preview_drop_hover(hovering, cx));
+    }
+
+    #[cfg(target_arch = "wasm32")]
     pub fn set_preview_property_search(
         &mut self,
         query: &str,

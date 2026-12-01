@@ -8,7 +8,7 @@
 //! 系统临时目录下的 `fka-tool-ui-test.log`。
 
 // 未启用特性时脚本数据不会被读取，属预期。
-#![cfg_attr(not(feature = "ui-test"), allow(dead_code))]
+#![cfg_attr(not(feature = "ui-test"), allow(dead_code, unused_imports))]
 
 use std::time::Duration;
 

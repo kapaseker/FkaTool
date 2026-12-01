@@ -4,9 +4,10 @@ use crate::{
     apk::example,
     device::{
         AppIcon, AppInventoryReporter, AppInventoryUpdate, DeviceBackend, DeviceFile, DeviceInfo,
-        DevicePermission, DeviceProp, DeviceState, DeviceTask, DiskInfo, ProcessApps, ProcessInfo,
-        PullSource, RestartOutcome, RestartableApp, RuntimeInfo, SignatureInfo, StopOutcome,
-        TransferCancel, TransferFailure, TransferProgress, TransferReport, TransferReporter,
+        DevicePermission, DeviceProp, DeviceState, DeviceTask, DiskInfo, InstalledApp, ProcessApps,
+        ProcessInfo, PullSource, RestartOutcome, RestartableApp, RuntimeInfo, SignatureInfo,
+        StopOutcome, TransferCancel, TransferFailure, TransferProgress, TransferReport,
+        TransferReporter,
     },
 };
 
@@ -109,12 +110,17 @@ impl DeviceBackend for DemoDeviceBackend {
                         extra,
                     ];
                     packages.sort_unstable();
-                    if !report(AppInventoryUpdate::Packages(
-                        packages
+                    if !report(AppInventoryUpdate::Packages {
+                        user: 0,
+                        apps: packages
                             .iter()
-                            .map(|(package, _)| (*package).into())
+                            .map(|&(package, _)| InstalledApp {
+                                package: package.into(),
+                                name: None,
+                                system: !package.starts_with("com.example."),
+                            })
                             .collect(),
-                    )) {
+                    }) {
                         return Ok(());
                     }
                     let count = if names_loading { 1 } else { packages.len() };
@@ -132,12 +138,23 @@ impl DeviceBackend for DemoDeviceBackend {
                 }
                 Scenario::Loading => pending().await,
                 Scenario::Empty => {
-                    report(AppInventoryUpdate::Packages(Vec::new()));
+                    report(AppInventoryUpdate::Packages {
+                        user: 0,
+                        apps: Vec::new(),
+                    });
                     Ok(())
                 }
                 Scenario::Error => Err("无法读取已安装的应用".into()),
             }
         })
+    }
+
+    fn clear_app_data(&self, _: &str, _: &str, _: u32) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn uninstall_app(&self, _: &str, _: &str, _: u32) -> Result<(), String> {
+        Ok(())
     }
 
     fn app_icons<'a>(

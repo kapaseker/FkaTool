@@ -138,7 +138,12 @@ impl Render for BrowserFrame {
             .ready()
             .map(ToolReport::badges)
             .unwrap_or_default();
-        let device = self.device.read(cx).selected_serial().map(str::to_owned);
+        let (device_label, device_connected) = self.device.read(cx).status_bar_state();
+        let device_dialogs = if self.page == Page::Device {
+            Vec::new()
+        } else {
+            self.device.update(cx, |page, cx| page.dialogs(&t, cx))
+        };
         let refresh = cx.listener(|frame, _, _, cx| frame.refresh_tools(cx));
         let tools_dialog = self.tools_dialog.render(
             &self.tools,
@@ -174,9 +179,18 @@ impl Render for BrowserFrame {
                 &badges,
                 self.rotation.index,
                 self.rotation.phase,
-                device.as_deref(),
+                status_bar::DeviceStatus {
+                    label: device_label,
+                    connected: device_connected,
+                },
                 cx.listener(|frame, _, window, cx| frame.tools_dialog.open(window, cx)),
+                cx.listener(|frame, _, window, cx| {
+                    frame
+                        .device
+                        .update(cx, |page, cx| page.open_dialog(window, cx));
+                }),
             ))
+            .children(device_dialogs)
             .children(tools_dialog)
     }
 }
@@ -314,7 +328,7 @@ pub fn ready() -> bool {
 #[wasm_bindgen]
 pub fn set_device_scenario(scope: &str, state: &str) {
     let scenario = match state {
-        "normal" | "nomatch" | "transfer-error" | "names-loading" => Scenario::Normal,
+        "normal" | "nomatch" | "transfer-error" | "names-loading" | "drag-in" => Scenario::Normal,
         "loading" | "connecting" => Scenario::Loading,
         "empty" => Scenario::Empty,
         "error" => Scenario::Error,
@@ -324,6 +338,13 @@ pub fn set_device_scenario(scope: &str, state: &str) {
         let (backend, page) = &pages.device;
         if scope == "files" {
             *backend.transfer_failure.lock().unwrap() = state == "transfer-error";
+            if state == "drag-in" {
+                *backend.files.lock().unwrap() = scenario;
+                pages.frame.update(cx, |frame, cx| frame.switch_page(Page::Device, cx));
+                page.update(cx, |page, cx| page.set_preview_file_drag(true, cx));
+                return;
+            }
+            page.update(cx, |page, cx| page.set_preview_file_drag(false, cx));
         }
         if scope == "apps" {
             *backend.app_names_loading.lock().unwrap() = state == "names-loading";

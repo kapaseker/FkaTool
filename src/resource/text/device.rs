@@ -68,6 +68,7 @@ pub enum DeviceText {
     PickPushFilesTitle,
     PickPushFoldersTitle,
     PickPullDestTitle,
+    FilesDropPush,
 
     // 设备列
     SearchPlaceholder,
@@ -268,6 +269,7 @@ impl DeviceText {
         DeviceText::PickPushFilesTitle,
         DeviceText::PickPushFoldersTitle,
         DeviceText::PickPullDestTitle,
+        DeviceText::FilesDropPush,
         DeviceText::SearchPlaceholder,
         DeviceText::OnlineCount,
         DeviceText::StatusOnline,
@@ -463,6 +465,7 @@ impl TextEntry for DeviceText {
             DeviceText::PickPushFilesTitle => "选择要推送的文件",
             DeviceText::PickPushFoldersTitle => "选择要推送的目录",
             DeviceText::PickPullDestTitle => "选择拉取目的地",
+            DeviceText::FilesDropPush => "释放推送到当前目录",
             // 设备列
             DeviceText::SearchPlaceholder => "搜索序列号或型号",
             DeviceText::OnlineCount => "{count} 台设备在线",

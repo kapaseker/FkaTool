@@ -15,10 +15,10 @@ use gpui_kit::base::{
 };
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
-    self, Anchor, Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Entity,
-    InteractiveElement, IntoElement, MouseDownEvent, ParentElement, Pixels, Point, Render,
-    ScrollWheelEvent, SharedString, StatefulInteractiveElement, Styled, Task, Window, anchored,
-    canvas, deferred, ease_in_out, point, px,
+    self, Anchor, Animation, AnimationExt, AnyElement, App, ClickEvent, Context, DragMoveEvent,
+    Entity, ExternalPaths, FileDropEvent, InteractiveElement, IntoElement, MouseDownEvent,
+    ParentElement, Pixels, Point, Render, ScrollEvent, SharedString, StatefulInteractiveElement,
+    Styled, Task, Window, anchored, canvas, deferred, ease_in_out, point, px,
 };
 use gpui_kit::{AppContext, TestSupportExt};
 
@@ -187,6 +187,8 @@ pub struct FilesTab {
     menu: Option<FileMenu>,
     /// 菜单左上角（窗口坐标）：x 取右键鼠标位置，y 取被右键行的下边缘。
     menu_pos: Option<Point<Pixels>>,
+    /// 外部文件拖拽正悬停在页面上（显示推送提示遮罩）。
+    drop_hover: bool,
     /// 行列表容器顶边 y（canvas 每帧刷新，含滚动偏移），用于换算行底边。
     list_top: Rc<Cell<Pixels>>,
     menu_generation: u64,
@@ -229,6 +231,7 @@ impl FilesTab {
             installing: HashSet::new(),
             menu: None,
             menu_pos: None,
+            drop_hover: false,
             list_top: Rc::new(Cell::new(px(0.))),
             menu_generation: 0,
         }
@@ -258,6 +261,12 @@ impl FilesTab {
             self.remembered
                 .insert(serial, DirectorySession { current, ancestors });
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn set_preview_drop_hover(&mut self, hovering: bool, cx: &mut Context<Self>) {
+        self.drop_hover = hovering;
+        cx.notify();
     }
 
     fn take_frame(&mut self) -> DirectoryFrame {
@@ -452,6 +461,45 @@ impl FilesTab {
             });
         })
         .detach();
+    }
+
+    /// 拖拽入口：外部拖入的本地文件/目录直接推送到当前目录。
+    fn push_dropped(
+        &mut self,
+        paths: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(serial) = self.serial.clone() else {
+            return;
+        };
+        if paths.is_empty() || self.transfer_busy() {
+            return;
+        }
+        let remote_dir = self.directory.path.clone();
+        self.close_menu();
+        let total = paths.len();
+        let backend = self.backend.clone();
+        let serial_for_task = serial.clone();
+        let dir_for_task = remote_dir.clone();
+        let make = move |reporter: TransferReporter,
+                         cancel: TransferCancel|
+              -> DeviceTask<'static, TransferReport> {
+            Box::pin(async move {
+                backend
+                    .push_files(&serial_for_task, &dir_for_task, paths, reporter, cancel)
+                    .await
+            })
+        };
+        self.start_transfer(
+            TransferDirection::Push,
+            serial,
+            remote_dir,
+            total,
+            make,
+            window,
+            cx,
+        );
     }
 
     /// 拉取入口（上下文菜单项触发）：先选本地目的地，关闭选择框不启动任务。
@@ -919,7 +967,7 @@ impl Render for FilesTab {
                             cx.stop_propagation();
                             cx.notify();
                         }))
-                        .on_scroll_wheel(cx.listener(|this, _: &ScrollWheelEvent, _, cx| {
+                        .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                             this.close_menu();
                             cx.stop_propagation();
                             cx.notify();
@@ -955,6 +1003,28 @@ impl Render for FilesTab {
             .pt(px(metrics::PAGE_PT))
             .px(px(metrics::PAGE_PX))
             .pb(px(metrics::PAGE_PX))
+            // 外部文件拖入：悬停时显示推送提示遮罩，释放即推送到当前目录。
+            .on_drag_move::<ExternalPaths>(cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
+                if !this.drop_hover {
+                    this.drop_hover = true;
+                    cx.notify();
+                }
+            }))
+            .on_file_drop_exit(cx.listener(|this, _: &FileDropEvent, _, cx| {
+                if this.drop_hover {
+                    this.drop_hover = false;
+                    cx.notify();
+                }
+            }))
+            .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.drop_hover = false;
+                let dropped = paths
+                    .paths()
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                this.push_dropped(dropped, window, cx);
+            }))
             .child(
                 panel::panel(&t)
                     .flex()
@@ -1098,6 +1168,7 @@ impl Render for FilesTab {
                             .test_support(),
                     ),
             )
+            .children(self.drop_hover.then(|| drop_overlay(&t)))
             .children(scrim)
             .children(menu_overlay)
             .test_support()
@@ -1172,16 +1243,41 @@ fn loading_overlay(t: &theme::AppTokens) -> impl IntoElement {
         .test_support()
 }
 
+/// 外部文件拖入悬停提示：半透明高亮 + 提示文字，不遮挡命中（释放需落在下层 drop 目标上）。
+fn drop_overlay(t: &theme::AppTokens) -> impl IntoElement {
+    let label = text::text(DeviceText::FilesDropPush);
+    gpui::div()
+        .id("files-drop-overlay")
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(t.primary.alpha(0.06))
+        .border_2()
+        .border_color(t.primary)
+        .child(
+            gpui::div()
+                .id("files-drop-hint")
+                .text_size(px(metrics::TEXT_XL))
+                .text_color(t.primary)
+                .child(SharedString::from(label).test_text(label))
+                .test_support(),
+        )
+        .test_support()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::device::*;
     use gpui_kit::gpui::InputEvent as _;
     use gpui_kit::gpui::{
-        AnyWindowHandle, Bounds, MouseButton, MouseDownEvent, MouseUpEvent, WindowBounds,
-        WindowOptions, point, size,
+        AnyWindowHandle, Bounds, ExternalPaths, FileDropEvent, MouseButton, MouseDownEvent,
+        MouseUpEvent, WindowBounds, WindowOptions, point, size,
     };
     use gpui_kit::test::TestWindowExt;
+    use std::path::PathBuf;
     use std::sync::Mutex;
 
     /// 传输测试桩配置：pullable 的返回、pick 的返回值与调用记录。
@@ -2386,6 +2482,50 @@ mod tests {
         drive(cx, window, |window, _cx| {
             assert!(window.try_find("toast-result").is_none());
         });
+    }
+
+    #[gpui_kit::test]
+    fn dropping_external_files_pushes_into_current_directory(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, tab, backend) = setup(cx);
+        let position = point(px(360.), px(250.));
+        let entered = |paths: &[&str]| {
+            let mut external = ExternalPaths::default();
+            external.0.extend(paths.iter().map(PathBuf::from));
+            FileDropEvent::Entered { position, paths: external }.to_platform_input()
+        };
+        // 拖入悬停显示提示遮罩，释放即推送到当前目录。
+        drive(cx, window, |window, cx| {
+            window.dispatch_event(entered(&["C:\\tmp\\demo.apk"]), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("files-drop-overlay").is_some());
+            window.dispatch_event(FileDropEvent::Submit { position }.to_platform_input(), cx);
+            window.render_frame(cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            assert_eq!(tab.read(cx).directory.path, "/");
+            assert!(window.try_find("files-drop-overlay").is_none());
+        });
+        assert_eq!(
+            backend.transfers(),
+            [("push", vec!["demo.apk".into()])]
+        );
+        // 拖拽中途移出窗口：遮罩消失且不触发推送。
+        drive(cx, window, |window, cx| {
+            window.dispatch_event(entered(&["C:\\tmp\\a.txt"]), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("files-drop-overlay").is_some());
+            window.dispatch_event(FileDropEvent::Exited.to_platform_input(), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("files-drop-overlay").is_none());
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            backend.transfers(),
+            [("push", vec!["demo.apk".into()])]
+        );
     }
 
     #[gpui_kit::test]

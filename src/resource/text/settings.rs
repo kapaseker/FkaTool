@@ -1,6 +1,6 @@
 //! 设置页文字资源（关于软件 / 实验性栏目）。
 
-use super::{ShellText, TextEntry};
+use super::TextEntry;
 
 /// 设置页文字 ID。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

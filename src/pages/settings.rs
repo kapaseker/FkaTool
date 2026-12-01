@@ -1,5 +1,4 @@
 use gpui_kit::base::TestTextExt;
-use gpui_kit::AppContext;
 use gpui_kit::TestSupportExt;
 use gpui_kit::gpui::{
     self, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window, px,
