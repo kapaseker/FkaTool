@@ -537,23 +537,9 @@ impl DevicePage {
                     .collect();
                 if rows.is_empty() {
                     if devices.is_empty() && query.is_empty() {
-                        // 原型 .ph 空态：未检测到设备 + 重新加载按钮。
-                        let reload = cx
-                            .listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
-                        let mut empty = gpui::div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(metrics::GAP));
-                        empty =
-                            empty.child(table::hint(t, text::text(DeviceText::NoConnectedDevice)));
-                        empty = empty.child(button::tiny(
-                            "device-reload",
-                            text::text(DeviceText::ReloadDevices),
-                            t,
-                            reload,
-                        ));
-                        list = list.child(empty);
+                        // 空态：文案已引导点击刷新按钮，无需额外的重新加载按钮。
+                        list =
+                            list.child(table::hint(t, text::text(DeviceText::NoConnectedDevice)));
                     } else {
                         list =
                             list.child(table::hint(t, text::text(DeviceText::NoMatchingDevices)));
@@ -1503,7 +1489,7 @@ mod tests {
             "缺少离线 chip：{texts:?}"
         );
 
-        // 无设备且无过滤词：空态区分文案 + 重新加载按钮。
+        // 无设备且无过滤词：空态文案引导点击刷新，不再提供独立的重新加载按钮。
         drive(cx, window, |_, cx| {
             page.update(cx, |page, cx| page.apply_devices(0, Ok(vec![]), cx));
         });
@@ -1518,7 +1504,7 @@ mod tests {
             has(&texts, text::text(DeviceText::NoConnectedDevice)),
             "缺少无设备空态：{texts:?}"
         );
-        assert!(reload, "无设备空态应带重新加载按钮");
+        assert!(!reload, "无设备空态不应再有重新加载按钮");
 
         // 有设备但过滤词无匹配：另一条空态文案。
         drive(cx, window, |_, cx| {
