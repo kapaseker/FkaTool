@@ -1,4 +1,6 @@
+use anyhow::Context;
 use rusqlite::{Connection, Result, params};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 pub use crate::launcher::Launcher;
@@ -10,15 +12,15 @@ pub struct Db {
 }
 
 impl Db {
-    /// 创建数据库连接并初始化启动器表。
+    /// 创建数据库连接并初始化表，数据存放在 `%LOCALAPPDATA%\FkaTool\data.db`。
     ///
     /// 入参：
     /// - 无。
     ///
     /// 出参：
-    /// - `Result<Self>`: 成功返回数据库访问实例，失败返回数据库错误。
-    pub fn new() -> Result<Self> {
-        Self::from_connection(Connection::open("data.db")?)
+    /// - `anyhow::Result<Self>`: 成功返回数据库访问实例，失败返回目录创建或数据库错误。
+    pub fn new() -> anyhow::Result<Self> {
+        Ok(Self::from_connection(Connection::open(data_path()?)?)?)
     }
 
     /// 测试专用：内存数据库，避免在仓库目录落 `data.db`。
@@ -232,4 +234,14 @@ impl Db {
         }
         Ok(())
     }
+}
+
+/// 解析用户数据库路径为 `%LOCALAPPDATA%\FkaTool\data.db`，并确保目录存在。
+fn data_path() -> anyhow::Result<PathBuf> {
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .context("环境变量 LOCALAPPDATA 不可用")?
+        .join("FkaTool");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir.join("data.db"))
 }
