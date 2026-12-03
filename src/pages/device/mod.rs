@@ -94,6 +94,7 @@ pub struct DevicePage {
     wifi_connecting: bool,
     wifi_error: Option<String>,
     wifi_task: Option<Task<()>>,
+    wifi_focus: FocusHandle,
     dialog_focus: FocusHandle,
     scroll: scrollbar::VerticalScroll,
 }
@@ -141,6 +142,7 @@ impl DevicePage {
             wifi_connecting: false,
             wifi_error: None,
             wifi_task: None,
+            wifi_focus: cx.focus_handle(),
             dialog_focus: cx.focus_handle(),
             scroll: scrollbar::VerticalScroll::default(),
         }
@@ -440,6 +442,7 @@ impl DevicePage {
                 px(480.),
                 "device-dialog-close",
             )
+            .layer(0, !self.wifi_open)
             .into_any_element(),
         )
     }
@@ -789,14 +792,17 @@ impl DevicePage {
         self.wifi_open = true;
         self.wifi_error = None;
         self.wifi_connecting = false;
-        window.focus(&self.dialog_focus, cx);
+        window.focus(&self.wifi_focus, cx);
         cx.notify();
     }
 
-    fn close_wifi(&mut self, cx: &mut Context<Self>) {
+    fn close_wifi(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.wifi_task = None;
         self.wifi_open = false;
         self.wifi_connecting = false;
+        if self.dialog_open {
+            window.focus(&self.dialog_focus, cx);
+        }
         cx.notify();
     }
 
@@ -805,7 +811,7 @@ impl DevicePage {
             return None;
         }
 
-        let cancel = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_wifi(cx));
+        let cancel = cx.listener(|this, _: &ClickEvent, window, cx| this.close_wifi(window, cx));
         // 原型 .modal-foot 仅正常态出现（只有「取消」）；连接中/错误态整条隐藏，
         // 「连接」按钮在 body 内与输入框同行。
         let footer = if self.wifi_connecting || self.wifi_error.is_some() {
@@ -820,12 +826,12 @@ impl DevicePage {
         };
 
         let body = self.wifi_body(t, cx);
-        let close = cx.listener(|this, _: &ClickEvent, _window, cx| this.close_wifi(cx));
+        let close = cx.listener(|this, _: &ClickEvent, window, cx| this.close_wifi(window, cx));
         let weak = cx.entity().downgrade();
         let on_open_change =
-            move |open: bool, _reason: DialogChangeReason, _window: &mut Window, cx: &mut App| {
+            move |open: bool, _reason: DialogChangeReason, window: &mut Window, cx: &mut App| {
                 if !open {
-                    let _ = weak.update(cx, |this, cx| this.close_wifi(cx));
+                    let _ = weak.update(cx, |this, cx| this.close_wifi(window, cx));
                 }
             };
 
@@ -836,10 +842,11 @@ impl DevicePage {
                 body,
                 footer,
                 t,
-                self.dialog_focus.clone(),
+                self.wifi_focus.clone(),
                 close,
                 on_open_change,
             )
+            .layer(1, true)
             .into_any_element(),
         )
     }
@@ -966,7 +973,7 @@ impl DevicePage {
         self.wifi_connecting = true;
         self.wifi_error = None;
         cx.notify();
-        window.focus(&self.dialog_focus, cx);
+        window.focus(&self.wifi_focus, cx);
 
         let target = ip.trim().to_string();
         let backend = self.backend.clone();
@@ -979,6 +986,9 @@ impl DevicePage {
                 match result {
                     Ok(address) => {
                         this.wifi_open = false;
+                        if this.dialog_open {
+                            window.focus(&this.dialog_focus, cx);
+                        }
                         toast::success(
                             window,
                             cx,
@@ -1622,6 +1632,9 @@ mod tests {
             window.click("device-wifi", cx);
             window.render_frame(cx);
             assert!(page.read(cx).wifi_open, "WiFi 弹窗应已打开");
+            assert!(window.try_find("dialog-0").is_some());
+            assert!(window.try_find("dialog-1").is_some());
+            assert!(page.read(cx).wifi_focus.is_focused(window));
         });
 
         // WiFi 弹窗的 ×（dialog-close）只关 WiFi，不得路由到下层设备弹窗。
@@ -1631,6 +1644,7 @@ mod tests {
             window.render_frame(cx);
             assert!(!page.read(cx).wifi_open, "WiFi 弹窗应已关闭");
             assert!(page.read(cx).dialog_open, "设备弹窗不应被误关");
+            assert!(page.read(cx).dialog_focus.is_focused(window));
         });
     }
 

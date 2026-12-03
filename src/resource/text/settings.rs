@@ -41,7 +41,9 @@ impl TextEntry for SettingsText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resource::text::{assert_falls_back_to_zh, assert_templates_match_params, text};
+    use crate::resource::text::{
+        ShellText, assert_falls_back_to_zh, assert_templates_match_params, text,
+    };
 
     #[test]
     fn templates_match_declared_params() {
