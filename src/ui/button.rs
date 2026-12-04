@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use gpui_kit::base::Button;
 use gpui_kit::gpui::{
     self, App, ClickEvent, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -59,6 +61,7 @@ fn primary_base(
         .line_height(relative(TEXT_LINE_HEIGHT))
         .cursor_pointer()
         .hover(|s| s.bg(t.primary_hover))
+        .press_feedback(t.primary_pressed)
         .on_click(on_click)
 }
 
@@ -118,6 +121,7 @@ fn secondary_base(
                 .border_color(t.control_border_hover)
                 .text_color(t.text)
         })
+        .press_feedback(t.pressed)
         .on_click(on_click)
 }
 
@@ -137,6 +141,7 @@ pub fn icon_button(
         .cursor_pointer()
         .text_color(t.text_weak)
         .hover(|s| s.bg(t.selected).text_color(t.text))
+        .press_feedback(t.pressed)
         .on_click(on_click)
         .child(
             gpui::svg()
@@ -176,19 +181,22 @@ fn tiny_base(
         TinyTone::Neutral => b
             .border_color(t.control_border)
             .text_color(t.text_secondary)
-            .hover(|s| s.bg(t.hover).border_color(t.control_border_hover)),
+            .hover(|s| s.bg(t.hover).border_color(t.control_border_hover))
+            .press_feedback(t.pressed),
         // 原型 `.btn.tiny.primary`：琥珀底、深色文字、半粗。
         TinyTone::Primary => b
             .border_color(t.primary)
             .bg(t.primary)
             .text_color(t.primary_fg)
             .font_weight(FontWeight::SEMIBOLD)
-            .hover(|s| s.bg(t.primary_hover).border_color(t.primary_hover)),
+            .hover(|s| s.bg(t.primary_hover).border_color(t.primary_hover))
+            .press_feedback(t.primary_pressed),
         // 原型 `.btn.tiny.danger`：错误色描边与文字。
         TinyTone::Danger => b
             .border_color(t.error_border)
             .text_color(t.error)
-            .hover(|s| s.bg(t.error_bg).border_color(t.error_border)),
+            .hover(|s| s.bg(t.error_bg).border_color(t.error_border))
+            .press_feedback(t.danger_pressed),
     };
     b.on_click(on_click)
 }
@@ -264,6 +272,7 @@ pub fn danger(
         .text_size(px(TEXT_MD))
         .cursor_pointer()
         .hover(|s| s.bg(t.error_bg).border_color(t.error_border))
+        .press_feedback(t.danger_pressed)
         .on_click(on_click)
         .child(label.clone().test_text(label))
 }
@@ -295,6 +304,7 @@ pub fn icon_small(
         .justify_center()
         .cursor_pointer()
         .hover(|s| s.bg(t.hover))
+        .press_feedback(t.pressed)
         .on_click(on_click)
         .child(svg_icon(icon, 13., color))
 }

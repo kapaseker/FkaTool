@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -739,6 +741,7 @@ impl RepoPage {
                                     .cursor_pointer()
                                     .text_color(t.text_weak)
                                     .hover(|s| s.text_color(t.primary))
+                                    .press_feedback(t.pressed)
                                     .on_click(crumb_back)
                                     .child(text::text(ShellText::NavRepo)),
                             )
@@ -968,8 +971,9 @@ impl RepoPage {
 
                 table::row(t)
                     .id(ElementId::from(format!("project-{index}")))
-                    .when(selected, |row| row.bg(t.selected))
+                    .when(selected, |row| row.bg(t.selected).hover(|s| s.bg(t.selected)))
                     .cursor_pointer()
+                    .press_feedback(t.pressed)
                     .on_click(click)
                     .child(table::td(None, false, true, project.path.clone(), t))
                     .child(table::td(None, false, false, project.name.clone(), t))

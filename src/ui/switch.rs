@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use std::time::Duration;
 
 use gpui_kit::TestSupportExt;
@@ -36,10 +38,12 @@ pub fn switch(
 
     gpui::div()
         .id(id)
+        .rounded(px(RADIUS_SM))
         .flex()
         .items_center()
         .gap(px(GAP_SM))
         .cursor_pointer()
+        .press_feedback(t.pressed)
         .on_click(on_click)
         .child(
             gpui::div()

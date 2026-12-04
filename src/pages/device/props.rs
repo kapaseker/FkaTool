@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -219,6 +221,7 @@ impl PropsTab {
             .font_family(t.sans.clone())
             .text_color(if active { t.primary } else { t.text_weak })
             .when(!active, |d| d.hover(|s| s.text_color(t.text_secondary)))
+            .press_feedback(t.pressed)
             .on_click(on_click)
             .child(label)
             .when(active, |d| {

@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use std::sync::Arc;
 
 use gpui_kit::AppContext;
@@ -755,6 +757,7 @@ impl DevicePage {
             .font_family(t.sans.clone())
             .text_color(if active { t.primary } else { t.text_weak })
             .when(!active, |d| d.hover(|s| s.text_color(t.text_secondary)))
+            .press_feedback(t.pressed)
             .on_click(on_click)
             .child(SharedString::from(tab.label()).test_text(tab.label()))
             .when(active, |d| {
@@ -945,6 +948,7 @@ impl DevicePage {
                             s.border_color(t.control_border_hover)
                                 .text_color(t.text_secondary)
                         })
+                        .press_feedback(t.pressed)
                         .on_click(listener)
                         .child(button::svg_icon(Icon::Wifi, 13., t.text_weak))
                         .child(

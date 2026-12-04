@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -728,8 +730,12 @@ impl PerfTab {
             .child(
                 gpui::div()
                     .id("interval-arrow")
+                    .h_full()
+                    .flex()
+                    .items_center()
                     .px(px(8.))
                     .cursor_pointer()
+                    .press_feedback(t.pressed)
                     .on_click(toggle)
                     .text_color(t.text_faint)
                     .child("▾")

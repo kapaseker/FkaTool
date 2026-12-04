@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use gpui_kit::TestSupportExt;
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
@@ -53,7 +55,10 @@ pub fn rail_item(
         .text_color(fg)
         .when(active, |d| d.bg(t.selected))
         // 原型 hover 文字提到 `#cfd5da`；svg 不继承文字色，图标保持静态前景。
-        .hover(|s| s.bg(t.hover).text_color(t.text_secondary))
+        .when(!active, |d| {
+            d.hover(|s| s.bg(t.hover).text_color(t.text_secondary))
+        })
+        .press_feedback(t.pressed)
         .on_click(on_click)
         // 原型 rail 图标 18px，阶梯外一次性值（ICON_* 覆盖 11/12/16，此值仅此处使用）。
         .child(svg_icon(icon, 18., fg))

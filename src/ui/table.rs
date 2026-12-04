@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::TestTextExt;
 use gpui_kit::gpui::prelude::FluentBuilder;
@@ -53,6 +55,7 @@ pub fn sort_th(
         .id(id)
         .gap(px(3.))
         .cursor_pointer()
+        .press_feedback(t.pressed)
         .on_click(on_click);
     let cell = match sorted {
         Some(ascending) => cell.child(

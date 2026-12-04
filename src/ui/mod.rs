@@ -1,6 +1,7 @@
 pub mod button;
 pub mod dialog;
 pub mod input;
+pub mod interaction;
 pub mod list_row;
 pub mod metrics;
 pub mod panel;

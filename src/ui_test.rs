@@ -27,6 +27,8 @@ enum Step {
     /// 进程内合成双击，不移动真实光标。
     DoubleClick(&'static str),
     Press(&'static str),
+    /// 按住目标不松开，供真实窗口截图检查按下态。
+    MouseDown(&'static str),
     /// 悬停到目标元素中心，触发 hover 态。
     Hover(&'static str),
     /// 从目标元素中心按下，按 (dx, dy) 窗口像素拖拽后松开（8 步插值）。
@@ -71,6 +73,9 @@ const SMOKE: Scenario = Scenario {
 
 const SCENARIOS: &[&Scenario] = &[
     &SMOKE,
+    &PRESS_PRIMARY,
+    &PRESS_NEUTRAL,
+    &PRESS_SECONDARY,
     &STARTUP,
     &INPUT_CLEAR,
     &STARTUP_TOASTS,
@@ -96,6 +101,26 @@ const SCENARIOS: &[&Scenario] = &[
     &DEVICE_FILES_LOADING,
     &SETTINGS,
 ];
+
+const PRESS_PRIMARY: Scenario = Scenario {
+    name: "press-primary",
+    steps: &[Step::Wait(800), Step::Click("rail-startup"), Step::Wait(300),
+        Step::MouseDown("startup-add")],
+    hold: Duration::from_secs(30),
+};
+
+const PRESS_NEUTRAL: Scenario = Scenario {
+    name: "press-neutral",
+    steps: &[Step::Wait(800), Step::MouseDown("rail-device")],
+    hold: Duration::from_secs(30),
+};
+
+const PRESS_SECONDARY: Scenario = Scenario {
+    name: "press-secondary",
+    steps: &[Step::Wait(800), Step::OpenTools, Step::Wait(300),
+        Step::MouseDown("tools-refresh")],
+    hold: Duration::from_secs(30),
+};
 
 /// 设备页脚本：切到设备页，再从状态栏打开设备选择弹窗，截图核对空态/弹窗列表/Tab 条。
 const DEVICE: Scenario = Scenario {
@@ -661,6 +686,19 @@ pub fn run(
                     Step::Press(key) => {
                         let _ = cx.update(|window, cx| {
                             window.press(key, cx);
+                        });
+                    }
+                    Step::MouseDown(id) => {
+                        use gpui_kit::gpui::{InputEvent, MouseButton, MouseDownEvent};
+                        let _ = cx.update(|window, cx| {
+                            window.render_frame(cx);
+                            window.hover(*id, cx);
+                            let position = window.find(*id).bounds().center();
+                            window.dispatch_event(MouseDownEvent {
+                                position, button: MouseButton::Left, ..Default::default()
+                            }.to_platform_input(), cx);
+                            window.render_frame(cx);
+                            log(&format!("mouse down {id}"));
                         });
                     }
                     Step::Hover(id) => {

@@ -7,6 +7,8 @@
 //! 拖拽仅在鼠标按下时触发——move/up 走窗口级 Capture 监听（等价原型 thumb 的
 //! setPointerCapture），条带外拖拽不丢事件、条带外松手不漏拖拽态。
 
+use crate::ui::interaction::PressFeedbackExt;
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -308,6 +310,7 @@ fn render_scrollbar(
                 .bg(Hsla::from(rgb(0x39434d)))
                 .hover(|s| s.bg(Hsla::from(rgb(0x4d5966))))
                 .cursor(CursorStyle::PointingHand)
+                .press_feedback(t.pressed)
                 .on_mouse_down(MouseButton::Left, on_thumb_down)
                 .test_support(),
         );
@@ -447,6 +450,7 @@ fn scroll_arrow(
     } else {
         base.hover(|s| s.bg(t.hover))
             .cursor(CursorStyle::PointingHand)
+            .press_feedback(t.pressed)
             .on_click(on_click)
             .test_support()
             .into_any_element()

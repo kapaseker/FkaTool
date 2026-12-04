@@ -4,7 +4,7 @@ use gpui_kit::base::input::{Input, InputState};
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, px,
+    Styled, Window, px,
 };
 
 use super::button::svg_icon;
@@ -64,17 +64,16 @@ pub fn field(
         .child(gpui::div().flex_1().min_w(px(0.)).child(Input::new(input)))
         .when(has_value, move |el| {
             el.child(
-                gpui::svg()
-                    .path(Icon::InputClear.path())
-                    .size(px(13.))
-                    .text_color(t.text_faint)
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(t.text_secondary))
-                    .id("input-clear")
-                    .on_click(move |_event, window, cx| {
+                super::button::icon_small(
+                    "input-clear",
+                    Icon::InputClear,
+                    t.text_faint,
+                    t,
+                    move |_event, window, cx| {
                         clear_input.update(cx, |state, cx| state.set_value("", window, cx));
-                    })
-                    .test_support(),
+                    },
+                )
+                .focusable(false),
             )
         })
         .id(id)

@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use std::time::Duration;
 
 use gpui_kit::TestSupportExt;
@@ -96,6 +98,7 @@ pub fn status_bar(
         .cursor_pointer()
         .text_color(t.text_dim)
         .hover(|s| s.text_color(t.text_secondary))
+        .press_feedback(t.pressed)
         .on_click(on_device_click)
         .child(gpui::div().size(px(6.)).rounded_full().bg(device_dot))
         .child(
@@ -140,6 +143,7 @@ pub fn status_bar(
                         .cursor_pointer()
                         .text_color(t.text_dim)
                         .hover(|s| s.text_color(t.text_secondary))
+                        .press_feedback(t.pressed)
                         .on_click(on_tools_click)
                         .child(gpui::div().size(px(6.)).rounded_full().bg(dot))
                         .child(label),

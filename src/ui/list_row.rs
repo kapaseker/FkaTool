@@ -1,4 +1,7 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use gpui_kit::TestSupportExt;
+use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement,
     ParentElement, StatefulInteractiveElement, Styled, Window, px,
@@ -48,7 +51,8 @@ pub fn row(
         el.opacity(0.45).cursor_default()
     } else {
         el.cursor_pointer()
-            .hover(|s| s.bg(t.hover))
+            .when(!selected, |d| d.hover(|s| s.bg(t.hover)))
+            .press_feedback(t.pressed)
             .on_click(on_click)
     };
 

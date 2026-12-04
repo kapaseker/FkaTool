@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
@@ -850,6 +852,7 @@ impl Render for FilesTab {
                 table::row(&t)
                     .id("files-parent")
                     .cursor_pointer()
+                    .press_feedback(t.pressed)
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         if event.click_count() == 2 {
                             this.open_directory(path.clone(), cx);
@@ -894,7 +897,7 @@ impl Render for FilesTab {
             let click_path = path.clone();
             let row = table::row(&t)
                 .id(SharedString::from(format!("files-entry-{}", entry.name)))
-                .when(is_dir, |row| row.cursor_pointer())
+                .when(is_dir, |row| row.cursor_pointer().press_feedback(t.pressed))
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     if is_dir && event.click_count() == 2 {
                         this.open_directory(click_path.clone(), cx);
@@ -1210,6 +1213,7 @@ fn context_menu(
                 .hover(|el| el.bg(t.hover))
                 .child(button::svg_icon(icon, 14., t.primary))
                 .child(SharedString::from(label).test_text(label))
+                .press_feedback(t.pressed)
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| match action {
                         FileAction::Install => this.install(target.clone(), window, cx),

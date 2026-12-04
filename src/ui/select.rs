@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use std::rc::Rc;
 
 use gpui_kit::gpui::prelude::FluentBuilder;
@@ -40,6 +42,7 @@ pub fn dropdown(
         .bg(t.input_bg)
         .cursor_pointer()
         .hover(|s| s.border_color(t.control_border_hover))
+        .press_feedback(t.pressed)
         .on_click(on_toggle)
         .child(
             gpui::div()
@@ -109,7 +112,8 @@ pub fn dropdown_with_trigger(
                 .rounded(px(RADIUS_SM))
                 .cursor_pointer()
                 .when(index == selected, |d| d.bg(t.selected))
-                .hover(|s| s.bg(t.hover))
+                .when(index != selected, |d| d.hover(|s| s.bg(t.hover)))
+                .press_feedback(t.pressed)
                 .on_click(move |_event, window: &mut Window, cx: &mut App| pick(index, window, cx))
                 .child(
                     gpui::div()

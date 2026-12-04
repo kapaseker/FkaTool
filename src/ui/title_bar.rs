@@ -1,3 +1,5 @@
+use crate::ui::interaction::PressFeedbackExt;
+
 use gpui_kit::base::Button;
 use gpui_kit::gpui::{
     self, App, ClickEvent, FontWeight, InteractiveElement, ParentElement, Styled, Window,
@@ -66,6 +68,11 @@ fn window_controls(t: &AppTokens) -> gpui::Div {
             .text_color(t.text_weak)
             .cursor_pointer()
             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+            .press_feedback(if id.0 == "win-close" {
+                t.danger_pressed
+            } else {
+                t.pressed
+            })
             .on_click(action)
             .child(glyph)
     };
