@@ -924,15 +924,20 @@ pub fn get_apk_signature(apk_path: &Path) -> Result<(String, String)> {
 }
 
 fn read_apk_fingerprint(apk_path: &Path) -> Result<(String, String)> {
-    let apksigner_output = new_command("apksigner")
-        .args([
-            "verify",
-            "--print-certs",
-            apk_path.to_string_lossy().as_ref(),
-        ])
-        .output();
+    // SDK 里的 apksigner 是 .bat，CreateProcess 按 PATH 查找只补 .exe，
+    // 必须先用 where 解析出全路径再执行。
+    let apksigner_output = find_tool_path("apksigner").and_then(|apksigner| {
+        new_command(apksigner.to_string_lossy().as_ref())
+            .args([
+                "verify",
+                "--print-certs",
+                apk_path.to_string_lossy().as_ref(),
+            ])
+            .output()
+            .ok()
+    });
 
-    if let Ok(output) = apksigner_output
+    if let Some(output) = apksigner_output
         && output.status.success()
     {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -972,11 +977,16 @@ fn parse_sha1_sha256(text: &str) -> Option<(String, String)> {
     for line in text.lines() {
         let normalized = line.trim().replace(' ', "");
         let lower = normalized.to_lowercase();
-        if sha1.is_none() && lower.contains("sha1:") {
+        // keytool: "SHA1: xx:yy..."；apksigner: "Signer #1 certificate SHA-1 digest: hex"
+        if sha1.is_none() && (lower.contains("sha1:") || lower.contains("sha-1digest:")) {
             let value = normalized.split_once(':')?.1;
             sha1 = Some(value.to_string());
         }
-        if sha256.is_none() && (lower.contains("sha-256:") || lower.contains("sha256:")) {
+        if sha256.is_none()
+            && (lower.contains("sha-256:")
+                || lower.contains("sha256:")
+                || lower.contains("sha-256digest:"))
+        {
             let value = normalized.split_once(':')?.1;
             sha256 = Some(value.to_string());
         }
@@ -2195,8 +2205,31 @@ fn is_tracked_symlink_path(project_dir: &Path, relative_path: &str) -> bool {
 mod tests {
     use super::{
         ComponentKind, PackagePermissionStatus, parse_manifest_xmltree, parse_package_permissions,
-        parse_repo_manifest,
+        parse_repo_manifest, parse_sha1_sha256,
     };
+
+    #[test]
+    fn fingerprint_parses_apksigner_and_keytool_formats() {
+        let apksigner = "Signer #1 certificate DN: CN=Aurelien Schiltz, OU=Unknown, O=SocialChain\n\
+             Signer #1 certificate SHA-256 digest: edf0ff488ec65fe2626b36ca21311dc8c1119339734ec363d31e053d724ad479\n\
+             Signer #1 certificate SHA-1 digest: 968b5c651cb9ced6f0b0edc6cc71e5cf0c6e7aec\n\
+             Signer #1 certificate MD5 digest: afc52658cf09982da85cbd89be138e6a";
+        assert_eq!(
+            parse_sha1_sha256(apksigner),
+            Some((
+                "968b5c651cb9ced6f0b0edc6cc71e5cf0c6e7aec".into(),
+                "edf0ff488ec65fe2626b36ca21311dc8c1119339734ec363d31e053d724ad479".into(),
+            ))
+        );
+
+        let keytool = "Certificate fingerprints:\n\t SHA1: 96:8B:5C:65\n\t SHA256: ED:F0:FF:48";
+        assert_eq!(
+            parse_sha1_sha256(keytool),
+            Some(("96:8B:5C:65".into(), "ED:F0:FF:48".into()))
+        );
+
+        assert_eq!(parse_sha1_sha256("未签名的 jar 文件"), None);
+    }
 
     const XMLTREE: &str = r#"N: android=http://schemas.android.com/apk/res/android (line=2)
   E: manifest (line=2)
