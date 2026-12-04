@@ -15,7 +15,7 @@ use crate::apk::example;
 use crate::apk::{ApkBackend, ApkComponent, ApkManifest, PackagePermissionStatus, Signature};
 use crate::resource::icons::Icon;
 use crate::resource::strings;
-use crate::resource::text::{self, ApkText, CommonText};
+use crate::resource::text::{self, ApkText, CommonText, DeviceText};
 use crate::ui::state::LoadState;
 use crate::ui::{button, metrics, panel, scrollbar, table, theme, toast};
 
@@ -41,6 +41,7 @@ pub struct ApkPage {
     manifest: LoadState<ApkManifest>,
     grants: GrantState,
     device: Option<String>,
+    installing: bool,
     generation: u64,
     task: Option<Task<()>>,
     grants_generation: u64,
@@ -64,6 +65,7 @@ impl ApkPage {
             manifest: LoadState::Idle,
             grants: GrantState::Idle,
             device: None,
+            installing: false,
             generation: 0,
             task: None,
             grants_generation: 0,
@@ -200,6 +202,56 @@ impl ApkPage {
         }));
     }
 
+    fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.installing {
+            return;
+        }
+        let (Some(serial), Some(path)) = (self.device.clone(), self.apk_path.clone()) else {
+            return;
+        };
+        self.installing = true;
+        let detail = gpui::SharedString::from(format!("{} · {}", serial, file_name(&path)));
+        let toast = toast::TaskToast::start_indeterminate(
+            window,
+            cx,
+            text::text(DeviceText::InstallingApk),
+            detail.clone(),
+        );
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let target = serial.clone();
+            let result = cx
+                .background_spawn(async move { backend.install(&target, &path).await })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.installing = false;
+                let (status, title, errors) = match result {
+                    Ok(()) => {
+                        if this.device.as_ref() == Some(&serial) {
+                            this.refresh_grants(cx);
+                        }
+                        (
+                            toast::TaskResult::Success,
+                            DeviceText::ApkInstalled,
+                            Vec::new(),
+                        )
+                    }
+                    Err(error) => (
+                        toast::TaskResult::Error,
+                        DeviceText::ApkInstallFailed,
+                        vec![error.into()],
+                    ),
+                };
+                if let Some(toast) = toast {
+                    toast.finish(status, text::text(title), detail, errors, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn retry(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.apk_path.clone() else {
             return;
@@ -266,7 +318,26 @@ impl ApkPage {
                         t,
                         cx.listener(|this, _: &ClickEvent, _window, cx| this.pick_file(cx)),
                     ),
-                )),
+                ))
+                .children(has_path.then(|| {
+                    probe(
+                        "apk-install",
+                        button::secondary_icon(
+                            "apk-install-button",
+                            Icon::Download,
+                            text::text(if self.installing {
+                                ApkText::Installing
+                            } else {
+                                ApkText::Install
+                            }),
+                            t,
+                            cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.install(window, cx)
+                            }),
+                        )
+                        .disabled(self.device.is_none() || self.installing),
+                    )
+                })),
         );
 
         panel::panel(t).child(head).child(body)
@@ -914,9 +985,9 @@ mod tests {
     use super::{ApkPage, GrantState, file_name};
     use crate::apk::{ApkComponent, ApkManifest, ComponentKind, NativeApkBackend};
     use crate::ui::state::LoadState;
-    use gpui_kit::TestAppContext;
-    use gpui_kit::gpui::{point, px};
+    use gpui_kit::gpui::{self, WindowOptions, point, px};
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
+    use gpui_kit::{AppContext, TestAppContext};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -924,6 +995,133 @@ mod tests {
         fn default() -> Self {
             Self::new(Arc::new(NativeApkBackend))
         }
+    }
+
+    struct InstallBackend {
+        executor: gpui::BackgroundExecutor,
+        calls: std::sync::Mutex<Vec<(String, String)>>,
+        fail: std::sync::atomic::AtomicBool,
+    }
+
+    impl crate::apk::ApkBackend for InstallBackend {
+        fn install<'a>(&self, serial: &'a str, path: &'a str) -> crate::apk::InstallTask<'a> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((serial.into(), path.into()));
+            let executor = self.executor.clone();
+            let fail = self.fail.load(std::sync::atomic::Ordering::Relaxed);
+            Box::pin(async move {
+                executor.timer(std::time::Duration::from_secs(2)).await;
+                if fail {
+                    Err("INSTALL_FAILED_INVALID_APK".into())
+                } else {
+                    Ok(())
+                }
+            })
+        }
+        fn pick_file(&self) -> Option<String> {
+            None
+        }
+        fn signature<'a>(&self, _: &'a str) -> crate::apk::SignatureTask<'a> {
+            unimplemented!()
+        }
+        fn manifest(&self, _: &str) -> Result<ApkManifest, String> {
+            unimplemented!()
+        }
+        fn permissions(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> Result<crate::apk::PackagePermissionStatus, String> {
+            Ok(crate::apk::PackagePermissionStatus::Installed(
+                HashMap::new(),
+            ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn install_uses_original_target_and_reports_results(cx: &mut TestAppContext) {
+        let backend = Arc::new(InstallBackend {
+            executor: cx.executor().clone(),
+            calls: Default::default(),
+            fail: false.into(),
+        });
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+            gpui_kit::open_window(
+                WindowOptions {
+                    show: false,
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| cx.new(|_| ApkPage::new(backend.clone())),
+            )
+            .unwrap()
+        });
+        let drive = |cx: &mut TestAppContext| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("apk-install-button").is_some());
+                window.click("apk-install-button", cx);
+            })
+            .unwrap();
+        };
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("apk-install-button").is_none());
+            assert!(window.try_find("apk-install").is_none());
+        })
+        .unwrap();
+        cx.update(|cx| view.update(cx, |page, _| page.apk_path = Some("E:\\demo.apk".into())));
+        drive(cx); // No device.
+        assert!(backend.calls.lock().unwrap().is_empty());
+        cx.update(|cx| view.update(cx, |page, _| page.device = Some("one".into())));
+        drive(cx);
+        cx.run_until_parked();
+        drive(cx); // Busy button cannot submit twice.
+        cx.run_until_parked();
+        assert_eq!(
+            *backend.calls.lock().unwrap(),
+            [("one".into(), "E:\\demo.apk".into())]
+        );
+        cx.update(|cx| {
+            view.update(cx, |page, _| {
+                page.device = Some("two".into());
+                page.apk_path = Some("E:\\other.apk".into());
+                page.on_deactivate();
+            })
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(!view.read(cx).installing);
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                crate::resource::text::text(crate::resource::text::DeviceText::ApkInstalled)
+            ));
+        })
+        .unwrap();
+        backend
+            .fail
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        drive(cx);
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(!view.read(cx).installing);
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                "INSTALL_FAILED_INVALID_APK"
+            ));
+        })
+        .unwrap();
     }
 
     #[test]

@@ -44,7 +44,11 @@ pub type Signature = (String, String);
 pub type SignatureTask<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<Signature, String>> + Send + 'a>>;
 
+pub type InstallTask<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>;
+
 pub trait ApkBackend: Send + Sync {
+    fn install<'a>(&self, serial: &'a str, path: &'a str) -> InstallTask<'a>;
     fn pick_file(&self) -> Option<String>;
     fn signature<'a>(&self, path: &'a str) -> SignatureTask<'a>;
     fn manifest(&self, path: &str) -> Result<ApkManifest, String>;
@@ -55,13 +59,20 @@ pub trait ApkBackend: Send + Sync {
 mod native {
     use std::path::Path;
 
-    use super::{ApkBackend, ApkManifest, PackagePermissionStatus, SignatureTask};
+    use super::{ApkBackend, ApkManifest, InstallTask, PackagePermissionStatus, SignatureTask};
     use crate::platform;
     use crate::resource::text::{self, ApkText};
 
     pub struct NativeApkBackend;
 
     impl ApkBackend for NativeApkBackend {
+        fn install<'a>(&self, serial: &'a str, path: &'a str) -> InstallTask<'a> {
+            Box::pin(async move {
+                platform::install_local_apk(serial, Path::new(path))
+                    .map_err(|error| error.to_string())
+            })
+        }
+
         fn pick_file(&self) -> Option<String> {
             rfd::FileDialog::new()
                 .set_title(text::text(ApkText::SelectApkFile))

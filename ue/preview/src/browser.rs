@@ -271,7 +271,7 @@ pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
             device_backend.executor = Some(cx.background_executor().clone());
             let device_backend = Arc::new(device_backend);
             let startup_backend = Arc::new(DemoLauncherBackend::default());
-            let apk_backend = Arc::new(DemoApkBackend::default());
+            let apk_backend = Arc::new(DemoApkBackend::new(cx.background_executor().clone()));
             repo_backend.set_populated(true);
             startup_backend.set_populated(true);
             let (window, frame) =
@@ -282,7 +282,6 @@ pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
                         cx.new(|cx| StartupPage::new(startup_backend.clone(), window, cx));
                     let apk = cx.new(|_| ApkPage::new(apk_backend.clone()));
                     device.update(cx, |page, cx| page.on_activate(cx));
-                    apk.update(cx, |page, cx| page.open_path(example::PATH.into(), cx));
                     cx.new(|cx| {
                         cx.observe(&device, |this: &mut BrowserFrame, page, cx| {
                             let serial = page.read(cx).selected_serial().map(str::to_owned);
