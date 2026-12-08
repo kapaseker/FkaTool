@@ -35,6 +35,28 @@ fn collect_images(dir: &Path, base: &Path, entries: &mut Vec<String>) {
 }
 
 fn main() {
+    // 将 Cargo.toml 的 [package.metadata.wix] name 透传为编译期环境变量，
+    // 供 ShellText::AppTitle 使用，使显示名与 MSI 名称共用单一事实源。
+    // ponytail: 按行扫描只认 `name = "..."` 标准写法；升级路径是换 toml crate 解析。
+    let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
+    let manifest =
+        fs::read_to_string(Path::new(&manifest_dir).join("Cargo.toml")).expect("读取 Cargo.toml 失败");
+    let mut in_wix = false;
+    let mut wix_name: Option<String> = None;
+    for line in manifest.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_wix = line == "[package.metadata.wix]";
+        } else if in_wix && line.split('=').next().map(str::trim) == Some("name") {
+            wix_name = line
+                .split_once('=')
+                .map(|(_, v)| v.trim().trim_matches('"').to_owned());
+            break;
+        }
+    }
+    let wix_name = wix_name.expect("Cargo.toml 缺少 [package.metadata.wix] name");
+    println!("cargo:rustc-env=FKA_APP_NAME={}", wix_name);
+
     println!("cargo:rerun-if-changed=assets/app.rc");
     println!("cargo:rerun-if-changed=assets/app.ico");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
@@ -43,7 +65,6 @@ fn main() {
             .expect("failed to embed application icon");
     }
 
-    let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
     let image_dir = Path::new(&manifest_dir).join("assets").join("image");
 
     println!("cargo:rerun-if-changed=assets/image");

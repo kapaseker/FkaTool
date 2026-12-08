@@ -62,7 +62,7 @@ impl ShellText {
 impl TextEntry for ShellText {
     fn zh(self) -> &'static str {
         match self {
-            ShellText::AppTitle => "FkaTool",
+            ShellText::AppTitle => env!("FKA_APP_NAME"),
             ShellText::AppVersion => "{app} {version}",
             ShellText::NavDevice => "设备",
             ShellText::NavStartup => "启动",
