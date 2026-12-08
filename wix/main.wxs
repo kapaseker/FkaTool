@@ -79,6 +79,7 @@
             />
 
         <MajorUpgrade
+            AllowSameVersionUpgrades='yes'
             Schedule='afterInstallInitialize'
             DowngradeErrorMessage='A newer version of [ProductName] is already installed. Setup will now exit.'/>
 
@@ -110,22 +111,6 @@
                     -->
 
                     <Directory Id='Bin' Name='bin'>
-                        <Component Id='StartMenuShortcut' Guid='*'>
-                            <Shortcut
-                                Id='ApplicationStartMenuShortcut'
-                                Name='FkaTool'
-                                Target='[Bin]fka_tool.exe'
-                                WorkingDirectory='Bin'/>
-                            <RemoveFolder Id='RemoveStartMenuFolder' On='uninstall'/>
-                            <RemoveFolder Id='RemoveApplicationFolder' Directory='APPLICATIONFOLDER' On='uninstall'/>
-                            <RegistryValue
-                                Root='HKCU'
-                                Key='Software\kapaseker\FkaTool'
-                                Name='StartMenuShortcut'
-                                Type='integer'
-                                Value='1'
-                                KeyPath='yes'/>
-                        </Component>
                         <Component Id='binary0' Guid='{C2629DFB-2CE5-4410-A5A6-64EDE680FD4C}'>
                             <!-- per-user 安装要求组件 KeyPath 使用 HKCU 注册表项（ICE38） -->
                             <RegistryValue
@@ -143,6 +128,43 @@
                         </Component>
                     </Directory>
                 </Directory>
+            </Directory>
+            <Directory Id='ProgramMenuFolder' Name='Programs'>
+                <Directory Id='ProgramMenuDir' Name='FkaTool'>
+                    <Component Id='StartMenuShortcut' Guid='*'>
+                        <Shortcut
+                            Id='ApplicationStartMenuShortcut'
+                            Name='FkaTool'
+                            Target='[Bin]fka_tool.exe'
+                            WorkingDirectory='Bin'/>
+                        <RemoveFolder Id='RemoveStartMenuFolder' On='uninstall'/>
+                        <RemoveFolder Id='RemoveBinFolder' Directory='Bin' On='uninstall'/>
+                        <RemoveFolder Id='RemoveApplicationFolder' Directory='APPLICATIONFOLDER' On='uninstall'/>
+                        <RegistryValue
+                            Root='HKCU'
+                            Key='Software\kapaseker\FkaTool'
+                            Name='StartMenuShortcut'
+                            Type='integer'
+                            Value='1'
+                            KeyPath='yes'/>
+                    </Component>
+                </Directory>
+            </Directory>
+            <Directory Id='DesktopFolder' Name='Desktop'>
+                <Component Id='DesktopShortcut' Guid='*'>
+                    <Shortcut
+                        Id='ApplicationDesktopShortcut'
+                        Name='FkaTool'
+                        Target='[Bin]fka_tool.exe'
+                        WorkingDirectory='Bin'/>
+                    <RegistryValue
+                        Root='HKCU'
+                        Key='Software\kapaseker\FkaTool'
+                        Name='DesktopShortcut'
+                        Type='integer'
+                        Value='1'
+                        KeyPath='yes'/>
+                </Component>
             </Directory>
         </Directory>
 
@@ -164,6 +186,7 @@
 
             <ComponentRef Id='binary0'/>
             <ComponentRef Id='StartMenuShortcut'/>
+            <ComponentRef Id='DesktopShortcut'/>
         </Feature>
 
         <SetProperty Id='ARPINSTALLLOCATION' Value='[APPLICATIONFOLDER]' After='CostFinalize'/>
@@ -190,23 +213,8 @@
         -->
         <!--<Property Id='ARPHELPLINK' Value='ChangeMe'/>-->
 
-        <UI>
-            <UIRef Id='WixUI_FeatureTree'/>
-            
-            <!--
-              Enabling the EULA dialog in the installer is a three step process:
+        <!-- 无对话框序列：双击 MSI 直接安装，仅显示进度条（对齐 weisome 的一键安装体验） -->
 
-                1. Comment out or remove the two `Publish` tags that follow the
-                   `WixVariable` tag.
-                2. Uncomment the `<WixVariable Id='WixUILicenseRtf' Value='Path\to\Eula.rft'>` tag further down
-                3. Replace the `Value` attribute of the `WixVariable` tag with
-                   the path to a RTF file that will be used as the EULA and
-                   displayed in the license agreement dialog.
-            -->
-            <Publish Dialog='WelcomeDlg' Control='Next' Event='NewDialog' Value='CustomizeDlg' Order='99'>1</Publish>
-            <Publish Dialog='CustomizeDlg' Control='Back' Event='NewDialog' Value='WelcomeDlg' Order='99'>1</Publish>
-
-        </UI>
 
         
         <!--
