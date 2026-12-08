@@ -3,6 +3,12 @@ name = "fka_tool"
 description = "Fxxk Android Source Development Tool"
 version = "0.1.0"
 edition = "2024"
+authors = ["kapaseker"]
+
+# GitHub Actions 发布流水线的 MSI 元数据（安装布局见 wix/main.wxs，per-user 免 UAC）
+[package.metadata.wix]
+name = "FkaTool"
+eula = false
 
 [features]
 # 开启 `cargo run --features ui-test -- --ui-test <场景>` 的真窗口点击注入。

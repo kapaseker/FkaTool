@@ -1,0 +1,80 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  msi:
+    name: Build Windows MSI
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Cargo.toml 的 version 是唯一事实源，tag 必须与之一致（详见 AGENTS.md 发布流程）
+      - name: Validate tag and version
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          if ('${{ github.event_name }}' -eq 'push') {
+            $tag = '${{ github.ref_name }}'
+            if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
+              Write-Error "tag 必须为 vMAJOR.MINOR.PATCH 格式（无预发布后缀），实际: $tag"
+              exit 1
+            }
+            if ($tag.Substring(1) -ne $ver) {
+              Write-Error "tag 版本 ($tag) 与 Cargo.toml 版本 ($ver) 不一致"
+              exit 1
+            }
+          }
+          "APP_VERSION=$ver" >> $env:GITHUB_ENV
+
+      - name: Ensure WiX Toolset & cargo-wix
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            $dir = Join-Path ${env:ProgramFiles(x86)} 'WiX Toolset v3.14\bin'
+            if (Test-Path $dir) {
+              $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding ascii -Append
+            } else {
+              choco install wixtoolset -y
+            }
+          }
+          cargo install cargo-wix --locked
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Package MSI
+        run: cargo wix --no-build
+
+      - name: Rename MSI
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem target/wix/*.msi | Select-Object -First 1
+          Rename-Item $msi.FullName "FkaTool-$env:APP_VERSION-win-x64.msi"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FkaTool-${{ env.APP_VERSION }}-win-x64-msi
+          path: target/wix/*.msi
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/wix/*.msi

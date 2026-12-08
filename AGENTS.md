@@ -26,6 +26,16 @@
 - **改演示数据或浏览器外壳**：编辑 `ue/preview/src/` 中的演示后端，或 `ue/preview/web/index.html` 中的 Dock 和模拟窗口控件。
 - **评审**：遵循上文“效果验证”的原型优先规则，用 Dock 走通改动涉及的状态；原生验证作为必要补充。
 
+## 发布流程（GitHub Actions）
+
+- **版本唯一事实源是 `Cargo.toml` 的 `version`**（App 内 `CARGO_PKG_VERSION` 与 MSI ProductVersion 都来自它）。
+- 发版步骤：先修改 `Cargo.toml` 的 `version` 并提交 → 打 tag → 推送 tag。
+- tag 必须严格匹配 `vMAJOR.MINOR.PATCH`（如 `v0.2.0`），**不允许预发布后缀**（MSI 版本只接受三段数字）。
+- CI 会校验 tag 去 `v` 后与 `Cargo.toml` 版本完全相等，不一致直接失败；**两者不匹配时禁止推送发版 tag**，任何自动化流程 bump 版本号时必须同步修改 `Cargo.toml`。
+- 推送 `v*` tag 触发 `.github/workflows/release.yml`：windows-latest、`rust-toolchain.toml` 钉死工具链、`cargo test --release` → `cargo build --release` → cargo-wix 打 per-user MSI（免 UAC）→ 自动发布 GitHub Release（产物名 `FkaTool-<version>-win-x64.msi`）。
+- **MSI 安装布局以入库的 `wix/main.wxs` 为准**（per-user、装到 `%LOCALAPPDATA%\FkaTool`、开始菜单快捷方式、无 EULA、无 PATH 修改），cargo-wix 自动优先使用该文件；改安装行为要直接编辑它，`Cargo.toml` 的 `[package.metadata.wix]` 仅控制显示名与产物名。
+- `workflow_dispatch` 手动触发仅产出 artifact，不发布 Release，用于流水线调试。
+
 ## Agent skills
 
 ### Issue tracker
