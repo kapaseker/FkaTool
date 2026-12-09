@@ -13,7 +13,7 @@ use crate::{
     apk_page::ApkPage,
     demo_apk::{ApkScenario, DemoApkBackend},
     demo_db::{DemoRepoBackend, Git, Manifest},
-    demo_device::{DemoDeviceBackend, Scenario},
+    demo_device::{DemoDeviceBackend, DetailScenario, Scenario},
     demo_launcher::DemoLauncherBackend,
     device_page::{DevicePage, Tab},
     repo::RepoPage,
@@ -344,6 +344,26 @@ pub fn ready() -> bool {
 
 #[wasm_bindgen]
 pub fn set_device_scenario(scope: &str, state: &str) {
+    if scope == "runtime-detail" {
+        let scenario = match state {
+            "normal" => DetailScenario::Normal,
+            "loading" => DetailScenario::Loading,
+            "error" => DetailScenario::Error,
+            "gone" => DetailScenario::Gone,
+            "sparse" => DetailScenario::Sparse,
+            _ => return,
+        };
+        with_preview(|pages, cx| {
+            let (backend, page) = &pages.device;
+            *backend.detail.lock().unwrap() = scenario;
+            backend.reset_detail_tick();
+            pages
+                .frame
+                .update(cx, |frame, cx| frame.switch_page(Page::Device, cx));
+            page.update(cx, |page, cx| page.preview_reload_perf_detail(cx));
+        });
+        return;
+    }
     let scenario = match state {
         "normal" | "nomatch" | "transfer-error" | "names-loading" | "drag-in" => Scenario::Normal,
         "loading" | "connecting" => Scenario::Loading,
@@ -422,6 +442,28 @@ pub fn set_device_scenario(scope: &str, state: &str) {
                 }
             });
         });
+    });
+}
+
+/// 原型验证辅助：直接切换设备页 Tab（overview/props/disk/files/perf/apps）。
+#[wasm_bindgen]
+pub fn set_device_tab(tab: &str) {
+    let target = match tab {
+        "overview" => Tab::Overview,
+        "props" => Tab::Props,
+        "disk" => Tab::Disk,
+        "files" => Tab::Files,
+        "perf" => Tab::Perf,
+        "apps" => Tab::Apps,
+        _ => return,
+    };
+    with_preview(|pages, cx| {
+        let (backend, page) = &pages.device;
+        let _ = backend;
+        pages
+            .frame
+            .update(cx, |frame, cx| frame.switch_page(Page::Device, cx));
+        page.update(cx, |page, cx| page.preview_set_tab(target, cx));
     });
 }
 

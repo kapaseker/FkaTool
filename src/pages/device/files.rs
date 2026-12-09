@@ -1520,6 +1520,13 @@ mod tests {
         fn kill_process(&self, _: &str, _: &ProcessInfo) -> Result<StopOutcome, String> {
             unimplemented!()
         }
+        fn process_detail<'a>(
+            &self,
+            _: &'a str,
+            _: &'a ProcessInfo,
+        ) -> DeviceTask<'a, Option<ProcessDetail>> {
+            unimplemented!()
+        }
         fn action(&self, _: &str, _: &str) -> Result<(), String> {
             unimplemented!()
         }

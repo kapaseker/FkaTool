@@ -139,6 +139,37 @@ impl ProcessInfo {
     }
 }
 
+/// 进程内存明细的单条分类行（对应 `dumpsys meminfo` 的分类表）。
+#[derive(Debug, Clone, Default)]
+pub struct MemCategory {
+    pub name: String,
+    pub pss_kb: u64,
+    pub private_dirty_kb: u64,
+    pub private_clean_kb: u64,
+    pub swap_pss_kb: u64,
+}
+
+/// 单进程性能明细：进程信息 + 内存摘要 + 分类明细。
+#[derive(Debug, Clone, Default)]
+pub struct ProcessDetail {
+    pub user: String,
+    pub uid: Option<u32>,
+    pub cpu_percent: f32,
+    pub rss_kb: u64,
+    pub threads: u32,
+    pub vm_swap_kb: u64,
+    pub start_time: String,
+    pub cmdline: String,
+    pub java_heap_kb: u64,
+    pub native_heap_kb: u64,
+    pub code_kb: u64,
+    pub stack_kb: u64,
+    pub graphics_kb: u64,
+    pub system_kb: u64,
+    pub total_pss_kb: u64,
+    pub categories: Vec<MemCategory>,
+}
+
 #[derive(Debug, Clone)]
 pub struct RestartableApp {
     pub package: String,
@@ -290,6 +321,12 @@ pub trait DeviceBackend: Send + Sync {
         process: &ProcessInfo,
     ) -> Result<RestartOutcome, String>;
     fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String>;
+    /// 单进程性能明细（`dumpsys meminfo` + `/proc/<pid>/status`）；`Ok(None)` 表示进程已结束。
+    fn process_detail<'a>(
+        &self,
+        serial: &'a str,
+        process: &'a ProcessInfo,
+    ) -> DeviceTask<'a, Option<ProcessDetail>>;
     /// 清除指定 Android 用户下应用的全部数据（`pm clear`）。
     fn clear_app_data(&self, serial: &str, package: &str, user: u32) -> Result<(), String>;
     /// 为指定 Android 用户卸载应用（`pm uninstall`）。
@@ -456,6 +493,16 @@ mod native {
 
         fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String> {
             platform::kill_process(serial, process).map_err(|err| format!("{err:#}"))
+        }
+
+        fn process_detail<'a>(
+            &self,
+            serial: &'a str,
+            process: &'a ProcessInfo,
+        ) -> DeviceTask<'a, Option<ProcessDetail>> {
+            Box::pin(async move {
+                platform::fetch_process_detail(serial, process).map_err(|err| format!("{err:#}"))
+            })
         }
 
         fn clear_app_data(&self, serial: &str, package: &str, user: u32) -> Result<(), String> {

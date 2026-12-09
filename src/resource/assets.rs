@@ -40,6 +40,7 @@ impl AssetSource for Assets {
             "icon_forward.svg" => Some(image::ICON_FORWARD),
             "icon_git.svg" => Some(image::ICON_GIT),
             "icon_info.svg" => Some(image::ICON_INFO),
+            "icon_more-vertical.svg" => Some(image::ICON_MORE_VERTICAL),
             "icon_permissions.svg" => Some(image::ICON_PERMISSIONS),
             "icon_phone.svg" => Some(image::ICON_PHONE),
             "icon_play.svg" => Some(image::ICON_PLAY),

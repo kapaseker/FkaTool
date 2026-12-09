@@ -1374,7 +1374,7 @@ pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
     Ok(disks)
 }
 
-use crate::device::{ProcessApps, RestartOutcome, RestartableApp, StopOutcome};
+use crate::device::{MemCategory, ProcessApps, ProcessDetail, RestartOutcome, RestartableApp, StopOutcome};
 pub use crate::device::{ProcessInfo, RuntimeInfo};
 
 pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
@@ -1551,6 +1551,162 @@ fn parse_process_line(line: &str) -> Option<ProcessInfo> {
         time,
         args,
     })
+}
+
+/// 单进程性能详情：`dumpsys meminfo` + `/proc` 状态。Ok(None) 表示进程已结束。
+pub fn fetch_process_detail(serial: &str, process: &ProcessInfo) -> Result<Option<ProcessDetail>> {
+    let output = new_command("adb")
+        .args(["-s", serial, "shell", "dumpsys", "meminfo", &process.pid])
+        .output()
+        .context(text::text(DeviceText::ErrRunMeminfoFailed))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        warn!("dumpsys meminfo stderr: {}", stderr);
+        bail!(text::format(
+            DeviceText::ErrMeminfoNonZero,
+            &[("error", &stderr)]
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let Some(mut detail) = parse_meminfo(&stdout, &process.pid) else {
+        return Ok(None); // 输出里没有该进程块：进程已结束
+    };
+    detail.user = process.user.clone();
+    detail.uid = process.android_app_uid();
+    detail.cpu_percent = process.cpu_percent;
+    detail.cmdline = process.args.clone();
+
+    // RSS/线程/Swap/启动时间尽力而为：/proc 读取失败不影响其余明细展示。
+    let shell = format!(
+        "cat /proc/{pid}/status 2>/dev/null; echo ---STAT---; stat -c %y /proc/{pid} 2>/dev/null",
+        pid = process.pid
+    );
+    if let Ok(output) = new_command("adb")
+        .args(["-s", serial, "shell", &shell])
+        .output()
+        && let Some((status_text, stat_text)) =
+            String::from_utf8_lossy(&output.stdout).split_once("---STAT---")
+    {
+        parse_proc_status(status_text, &mut detail);
+        detail.start_time = parse_start_time(stat_text);
+    }
+    Ok(Some(detail))
+}
+
+/// 解析 `dumpsys meminfo <pid>` 输出：分类表 + App Summary。找不到进程块返回 None。
+fn parse_meminfo(stdout: &str, pid: &str) -> Option<ProcessDetail> {
+    let marker = format!("** MEMINFO in pid {pid} ");
+    let body = &stdout[stdout.find(&marker)?..];
+    let mut detail = ProcessDetail::default();
+    let mut in_table = false;
+    let mut in_summary = false;
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("App Summary") {
+            in_table = false;
+            in_summary = true;
+            continue;
+        }
+        if in_summary {
+            // 形如 "Java Heap:  28672 ..."，取冒号后第一个数字（Pss 列）。
+            let Some((key, value)) = trimmed.split_once(':') else {
+                continue;
+            };
+            let Some(value) = value
+                .split_whitespace()
+                .next()
+                .and_then(|token| token.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            match key.trim() {
+                "Java Heap" => detail.java_heap_kb = value,
+                "Native Heap" => detail.native_heap_kb = value,
+                "Code" => detail.code_kb = value,
+                "Stack" => detail.stack_kb = value,
+                "Graphics" => detail.graphics_kb = value,
+                "System" => detail.system_kb = value,
+                "TOTAL PSS" => detail.total_pss_kb = value,
+                _ => {}
+            }
+            continue;
+        }
+        if trimmed.contains('-') && trimmed.chars().all(|c| c == '-' || c.is_whitespace()) {
+            in_table = true;
+            continue;
+        }
+        if !in_table {
+            continue;
+        }
+        if trimmed.is_empty() {
+            in_table = false;
+            continue;
+        }
+        // 形如 ".so mmap  9216  128  8192  64 ..."：首个纯数字前是类别名，之后依次
+        // PSS / Private Dirty / Private Clean / SwapPss。
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        let Some(first_number) = tokens.iter().position(|token| {
+            !token.is_empty() && token.bytes().all(|c| c.is_ascii_digit())
+        }) else {
+            continue;
+        };
+        if first_number == 0 {
+            continue;
+        }
+        let numbers: Vec<u64> = tokens[first_number..]
+            .iter()
+            .filter_map(|token| token.parse().ok())
+            .collect();
+        let Some(&pss) = numbers.first() else {
+            continue;
+        };
+        detail.categories.push(MemCategory {
+            name: tokens[..first_number].join(" "),
+            pss_kb: pss,
+            private_dirty_kb: numbers.get(1).copied().unwrap_or_default(),
+            private_clean_kb: numbers.get(2).copied().unwrap_or_default(),
+            swap_pss_kb: numbers.get(3).copied().unwrap_or_default(),
+        });
+    }
+    // 老设备缺 App Summary 时退回分类表 TOTAL 行。
+    if detail.total_pss_kb == 0 {
+        detail.total_pss_kb = detail
+            .categories
+            .iter()
+            .find(|row| row.name == "TOTAL")
+            .map_or(0, |row| row.pss_kb);
+    }
+    Some(detail)
+}
+
+fn parse_proc_status(text: &str, detail: &mut ProcessDetail) {
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let Some(number) = value
+            .split_whitespace()
+            .next()
+            .and_then(|token| token.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        match key.trim() {
+            "VmRSS" => detail.rss_kb = number,
+            "VmSwap" => detail.vm_swap_kb = number,
+            "Threads" => detail.threads = number as u32,
+            _ => {}
+        }
+    }
+}
+
+/// `stat -c %y` 输出 "2026-12-09 10:24:31.665 +0800" -> "10:24:31"。
+fn parse_start_time(stat: &str) -> String {
+    stat.split_whitespace()
+        .nth(1)
+        .and_then(|time| time.split('.').next())
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[cfg(test)]
@@ -2693,5 +2849,74 @@ mod signature_progress_tests {
         ));
         assert!(matches!(events.last(), Some(SignatureProgress::Parsing)));
         assert!(info.pulled_apk_path.metadata().unwrap().len() > 0);
+    }
+
+    #[test]
+    fn parse_meminfo_extracts_summary_and_categories() {
+        let stdout = "Applications Memory Usage (in Kilobytes):\n\
+             Uptime: 12345 Realtime: 67890\n\n\
+             ** MEMINFO in pid 3975 [com.example.demo] **\n\
+             \x20                  Pss  Private  Private  SwapPss      Rss\n\
+             \x20                Total    Dirty    Clean    Dirty    Total\n\
+             \x20               ------   ------   ------   ------   ------\n\
+             \x20 Native Heap    41980    41472      512      256    43800\n\
+             \x20 Dalvik Heap    28672    28160      512      128    29600\n\
+             \x20 .so mmap       9216      128     8192       64    12288\n\
+             \x20 EGL mtrack    32768    32768        0        0    32768\n\
+             \x20 Unknown       22528    21504     1024      384    24576\n\
+             \x20 TOTAL        157052   128256    24320     1044   170624\n\n\
+             \x20App Summary\n\
+             \x20               ------\n\
+             \x20 Java Heap:     28672     28160      512      128\n\
+             \x20 Native Heap:   41980     41472      512      256\n\
+             \x20 Code:          29696       128    27264      168\n\
+             \x20 Stack:          1024      1024        0        0\n\
+             \x20 Graphics:      32768     32768        0        0\n\
+             \x20 System:        22912     21760     1152      396\n\
+             \x20 TOTAL PSS:    157052    128256    24320     1044   TOTAL RSS: 170624\n";
+        let detail = super::parse_meminfo(stdout, "3975").expect("应解析出进程块");
+        assert_eq!(detail.java_heap_kb, 28672);
+        assert_eq!(detail.native_heap_kb, 41980);
+        assert_eq!(detail.code_kb, 29696);
+        assert_eq!(detail.stack_kb, 1024);
+        assert_eq!(detail.graphics_kb, 32768);
+        assert_eq!(detail.system_kb, 22912);
+        assert_eq!(detail.total_pss_kb, 157052);
+        let names: Vec<&str> = detail.categories.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["Native Heap", "Dalvik Heap", ".so mmap", "EGL mtrack", "Unknown", "TOTAL"]);
+        let so = &detail.categories[2];
+        assert_eq!((so.pss_kb, so.private_dirty_kb, so.private_clean_kb, so.swap_pss_kb), (9216, 128, 8192, 64));
+    }
+
+    #[test]
+    fn parse_meminfo_falls_back_to_total_row_without_summary() {
+        let stdout = "** MEMINFO in pid 4078 [com.example.worker] **\n\
+             \x20               ------   ------\n\
+             \x20 Unknown        5632     5376\n\
+             \x20 TOTAL         31744    25248\n";
+        let detail = super::parse_meminfo(stdout, "4078").expect("应解析出进程块");
+        assert_eq!(detail.total_pss_kb, 31744);
+    }
+
+    #[test]
+    fn parse_meminfo_without_process_block_reports_gone() {
+        let stdout = "Applications Memory Usage (in Kilobytes):\nUptime: 12345\n";
+        assert!(super::parse_meminfo(stdout, "999999").is_none());
+        // pid 前缀不能误匹配：查 397 时不应命中 3975 的块。
+        let other = "** MEMINFO in pid 3975 [com.example.demo] **\n";
+        assert!(super::parse_meminfo(other, "397").is_none());
+    }
+
+    #[test]
+    fn parse_proc_status_reads_rss_swap_threads_and_start_time() {
+        let status = "Name:\tpkg.example\nUmask:\t0077\nState:\tS (sleeping)\n\
+             VmRSS:\t  214532 kB\nVmSwap:\t    8192 kB\nThreads:\t42\n";
+        let mut detail = crate::device::ProcessDetail::default();
+        super::parse_proc_status(status, &mut detail);
+        assert_eq!((detail.rss_kb, detail.vm_swap_kb, detail.threads), (214532, 8192, 42));
+        assert_eq!(
+            super::parse_start_time("2026-12-09 10:24:31.665000000 +0800"),
+            "10:24:31"
+        );
     }
 }

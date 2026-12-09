@@ -27,6 +27,7 @@ mod disk;
 mod files;
 mod overview;
 mod perf;
+mod perf_detail;
 mod props;
 
 use apps::AppsTab;
@@ -170,7 +171,7 @@ impl DevicePage {
             Tab::Props => self.props.update(cx, |tab, _| tab.on_deactivate()),
             Tab::Disk => self.disk.update(cx, |tab, _| tab.on_deactivate()),
             Tab::Files => self.files.update(cx, |tab, _| tab.on_deactivate()),
-            Tab::Perf => self.perf.update(cx, |tab, _| tab.on_deactivate()),
+            Tab::Perf => self.perf.update(cx, |tab, cx| tab.on_deactivate(cx)),
             // Keep loading the current device's app names when browsing other tabs.
             Tab::Apps => {}
         }
@@ -208,6 +209,23 @@ impl DevicePage {
             .update(cx, |tab, cx| tab.show_loading_for_test(cx));
     }
 
+    /// 原型 Dock：直接切换设备页 Tab，供自动化验证使用。
+    /// 未选设备时自动选中第一个在线设备，跳过 canvas 内的选择操作。
+    #[cfg(target_arch = "wasm32")]
+    pub fn preview_set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.selected.is_none()
+            && let Some(device) =
+                self.devices
+                    .ready()
+                    .and_then(|devices| devices.iter().find(|device| {
+                        device.state == DeviceState::Online
+                    }))
+        {
+            self.select_device(device.serial.clone(), cx);
+        }
+        self.set_tab(tab, cx);
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub fn preview_signature(&mut self, cx: &mut Context<Self>) {
         self.set_tab(Tab::Overview, cx);
@@ -227,6 +245,14 @@ impl DevicePage {
             self.stop_polling(cx);
             self.activate_tab(cx);
         }
+    }
+
+    /// 原型 Dock 切换进程详情演示态：未打开则自动进入第一个应用进程的详情。
+    #[cfg(target_arch = "wasm32")]
+    pub fn preview_reload_perf_detail(&mut self, cx: &mut Context<Self>) {
+        self.preview_set_tab(Tab::Perf, cx);
+        self.perf
+            .update(cx, |tab, cx| tab.preview_open_or_reload_detail(cx));
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -680,6 +706,17 @@ impl DevicePage {
 
     fn main_area(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<Div> {
         self.selected.as_ref()?;
+        // 进程详情打开时占据整个主区（独立页面，无 Tab 条）。
+        if self.tab == Tab::Perf && self.perf.read(cx).detail_open() {
+            return Some(
+                gpui::div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .child(self.perf.clone()),
+            );
+        }
         let content: AnyElement = match self.tab {
             Tab::Overview => self.overview.clone().into_any_element(),
             Tab::Props => self.props.clone().into_any_element(),

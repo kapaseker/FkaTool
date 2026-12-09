@@ -26,8 +26,10 @@ use crate::ui::{
     button, dialog, input, list_row, metrics, panel, progress, scrollbar, select, table, toast,
 };
 
+use super::perf_detail::PerfDetailTab;
+
 const INTERVALS: [u64; 5] = [1, 5, 10, 20, 50];
-const PROCESS_ACTIONS_WIDTH: f32 = 72.;
+const PROCESS_ACTIONS_WIDTH: f32 = 96.;
 fn interval_value(value: u64) -> String {
     if value % 10 == 0 {
         (value / 10).to_string()
@@ -163,6 +165,8 @@ pub struct PerfTab {
     process_apps: ProcessApps,
     process_actions: HashSet<(String, String)>,
     kill_target: Option<ProcessInfo>,
+    /// 打开的进程详情页（独立整页，跨 rail 切换保留）。
+    detail: Option<Entity<PerfDetailTab>>,
     dialog_focus: FocusHandle,
     session: u64,
     poll_task: Option<Task<()>>,
@@ -233,6 +237,7 @@ impl PerfTab {
             process_apps: ProcessApps::default(),
             process_actions: HashSet::new(),
             kill_target: None,
+            detail: None,
             dialog_focus: cx.focus_handle(),
             session: 0,
             poll_task: None,
@@ -242,6 +247,17 @@ impl PerfTab {
     }
 
     pub fn on_activate(&mut self, serial: String, cx: &mut Context<Self>) {
+        // 详情页在场且设备未变：恢复详情轮询，列表暂停；换设备则关闭详情。
+        if let Some(detail) = self.detail.clone() {
+            if detail.read(cx).serial() == serial {
+                self.serial = Some(serial);
+                self.session += 1;
+                detail.update(cx, |tab, cx| tab.on_activate(cx));
+                cx.notify();
+                return;
+            }
+            self.detail = None;
+        }
         self.serial = Some(serial);
         self.session += 1;
         self.info = LoadState::Loading;
@@ -255,7 +271,7 @@ impl PerfTab {
         cx.notify();
     }
 
-    pub fn on_deactivate(&mut self) {
+    pub fn on_deactivate(&mut self, cx: &mut Context<Self>) {
         self.serial = None;
         self.session += 1;
         self.poll_task = None;
@@ -263,6 +279,63 @@ impl PerfTab {
         self.packages_task = None;
         self.kill_target = None;
         self.interval_open = false;
+        if let Some(detail) = self.detail.clone() {
+            detail.update(cx, |tab, _| tab.on_deactivate());
+        }
+    }
+
+    pub fn detail_open(&self) -> bool {
+        self.detail.is_some()
+    }
+
+    /// 原型 Dock 演示态：详情未开则用第一个应用进程打开，已开则立即重抓一轮。
+    #[cfg(target_arch = "wasm32")]
+    pub fn preview_open_or_reload_detail(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail.clone() {
+            detail.update(cx, |tab, cx| tab.reload_now(cx));
+            return;
+        }
+        let target = self.info.ready().and_then(|info| {
+            info.processes
+                .iter()
+                .find(|process| process.android_app_uid().is_some())
+                .cloned()
+        });
+        if let Some(target) = target {
+            self.open_detail(target, cx);
+        }
+    }
+
+    fn open_detail(&mut self, target: ProcessInfo, cx: &mut Context<Self>) {
+        let Some(serial) = self.serial.clone() else {
+            return;
+        };
+        if self.detail.is_some() {
+            return;
+        }
+        // 暂停列表轮询，保留已加载数据供返回时复用。
+        self.session += 1;
+        self.poll_task = None;
+        self.manual_task = None;
+        let backend = self.backend.clone();
+        let weak = cx.entity().downgrade();
+        let on_back: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
+            let _ = weak.update(cx, |this, cx| this.close_detail(window, cx));
+        });
+        let detail = cx.new(|cx| PerfDetailTab::new(backend, serial, target, on_back, cx));
+        detail.update(cx, |tab, cx| tab.on_activate(cx));
+        self.detail = Some(detail);
+        self.sync_detail_system(cx);
+        cx.notify();
+    }
+
+    fn close_detail(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.detail = None;
+        cx.notify();
+        // 回到列表：立即抓取并恢复轮询。
+        if self.serial.is_some() {
+            self.start_polling(false, cx);
+        }
     }
 
     /// 手动刷新：单次抓取，轮询循环不受影响。
@@ -290,6 +363,7 @@ impl PerfTab {
                     Err(error) => LoadState::Failed(error),
                 };
                 this.refresh_rows();
+                this.sync_detail_system(cx);
                 cx.notify();
             });
         }));
@@ -342,6 +416,7 @@ impl PerfTab {
                             Err(error) => LoadState::Failed(error),
                         };
                         this.refresh_rows();
+                        this.sync_detail_system(cx);
                         cx.notify();
                         true
                     })
@@ -355,6 +430,17 @@ impl PerfTab {
                     .await;
             }
         }));
+    }
+
+    /// 系统信息刷新后，把系统占用快照喂给打开中的详情页（供占比条使用）。
+    fn sync_detail_system(&self, cx: &mut Context<Self>) {
+        let LoadState::Ready(info) = &self.info else {
+            return;
+        };
+        let info = info.clone();
+        if let Some(detail) = self.detail.clone() {
+            detail.update(cx, |tab, cx| tab.set_system(&info, cx));
+        }
     }
 
     fn set_interval(&mut self, value: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -478,6 +564,10 @@ impl PerfTab {
             window.focus(&this.dialog_focus, cx);
             cx.notify();
         });
+        let detail_proc = proc.clone();
+        let open_detail = cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            this.open_detail(detail_proc.clone(), cx);
+        });
 
         table::row(t)
             .child(table::td(
@@ -525,6 +615,18 @@ impl PerfTab {
                     .justify_end()
                     .pr(px(11.))
                     .gap(px(6.))
+                    .when(proc.android_app_uid().is_some(), |row| {
+                        row.child(
+                            button::icon_small(
+                                ElementId::from(format!("detail-{}", proc.pid)),
+                                Icon::MoreVertical,
+                                t.text_weak,
+                                t,
+                                open_detail,
+                            )
+                            .accessibility_label(text::text(DeviceText::ViewProcDetail)),
+                        )
+                    })
                     .when(
                         !busy
                             && self
@@ -1114,7 +1216,7 @@ impl PerfTab {
     }
 }
 
-fn metric_card(t: &AppTokens) -> Div {
+pub(crate) fn metric_card(t: &AppTokens) -> Div {
     gpui::div()
         .flex_1()
         .min_w(px(0.))
@@ -1128,7 +1230,7 @@ fn metric_card(t: &AppTokens) -> Div {
         .bg(t.panel)
 }
 
-fn metric_top(label: &'static str, value: String, t: &AppTokens, color: gpui::Hsla) -> Div {
+pub(crate) fn metric_top(label: &'static str, value: String, t: &AppTokens, color: gpui::Hsla) -> Div {
     gpui::div()
         .flex()
         .items_center()
@@ -1149,7 +1251,7 @@ fn metric_top(label: &'static str, value: String, t: &AppTokens, color: gpui::Hs
         )
 }
 
-fn legend(label: &str, color: gpui::Hsla, t: &AppTokens) -> Div {
+pub(crate) fn legend(label: &str, color: gpui::Hsla, t: &AppTokens) -> Div {
     gpui::div()
         .flex()
         .items_center()
@@ -1165,7 +1267,7 @@ fn legend(label: &str, color: gpui::Hsla, t: &AppTokens) -> Div {
         )
 }
 
-fn format_kb(kb: u64) -> String {
+pub(crate) fn format_kb(kb: u64) -> String {
     let mb = kb as f64 / 1024.;
     if mb >= 1024. {
         format!("{:.1} GB", mb / 1024.)
@@ -1217,6 +1319,9 @@ impl Render for PerfTab {
         if self.serial.is_none() {
             return panel::centered(&t, text::text(DeviceText::SelectDeviceFirst))
                 .into_any_element();
+        }
+        if let Some(detail) = self.detail.clone() {
+            return detail.into_any_element();
         }
 
         let content: AnyElement = match &self.info {
@@ -1548,5 +1653,91 @@ mod interval_tests {
         }
         assert_eq!(interval_value(5), "0.5");
         assert_eq!(interval_value(10), "1");
+    }
+
+    #[gpui_kit::test]
+    fn three_dot_opens_process_detail(cx: &mut gpui_kit::TestAppContext) {
+        use super::*;
+        use crate::device::{MemCategory, ProcessDetail};
+        use gpui_kit::AppContext;
+        use gpui_kit::test::TestWindowExt;
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let (window, tab) = crate::test_window::open_test_window(
+            cx,
+            None,
+            |window, cx| {
+                let db = Arc::new(crate::db::Db::in_memory().unwrap());
+                cx.new(|cx| {
+                    PerfTab::new(Arc::new(crate::device::NativeDeviceBackend::new(db)), window, cx)
+                })
+            },
+        );
+        cx.update_window(window, |_, window, cx| {
+            tab.update(cx, |tab, cx| {
+                tab.serial = Some("fixture".into());
+                tab.info = LoadState::Ready(RuntimeInfo {
+                    processes: vec![
+                        ProcessInfo {
+                            pid: "100".into(),
+                            user: "u0_a152".into(),
+                            args: "com.example.app".into(),
+                            ..Default::default()
+                        },
+                        ProcessInfo {
+                            pid: "200".into(),
+                            user: "root".into(),
+                            args: "kworker".into(),
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                });
+                tab.refresh_rows();
+                cx.notify();
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("detail-100").is_some(), "app row must expose detail entry");
+            assert!(window.try_find("detail-200").is_none(), "non-app row must not");
+            window.click("detail-100", cx);
+            assert!(tab.read(cx).detail.is_some());
+            let detail = tab.read(cx).detail.clone().unwrap();
+            // 停掉轮询任务，避免其覆盖手动注入的状态。
+            detail.update(cx, |d, _cx| d.session += 1000);
+            detail.update(cx, |d, _cx| {
+                d.state = LoadState::Ready(ProcessDetail {
+                    user: "u0_a152".into(),
+                    uid: Some(10152),
+                    categories: vec![MemCategory {
+                        name: "TOTAL".into(),
+                        pss_kb: 100,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                });
+            });
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("perf-detail-crumb").is_some());
+            assert!(window.try_find("proc-detail-scroll").is_some());
+            detail.update(cx, |d, _cx| d.state = LoadState::Failed("boom".into()));
+            window.render_frame(cx);
+            assert!(window.try_find("proc-detail-scroll").is_none());
+            assert!(window.try_find("perf-detail-refresh").is_some());
+            detail.update(cx, |d, _cx| d.gone = true);
+            window.render_frame(cx);
+            assert!(window.try_find("perf-detail-gone").is_some());
+            // 消失态下重新抓取必须恢复轮询，否则 Dock 演示态与刷新按钮全部卡死。
+            detail.update(cx, |d, cx| d.reload_now(cx));
+            assert!(!detail.read(cx).gone);
+            window.render_frame(cx);
+            assert!(window.try_find("perf-detail-gone").is_none());
+            window.click("perf-detail-back", cx);
+            assert!(tab.read(cx).detail.is_none());
+        })
+        .unwrap();
     }
 }

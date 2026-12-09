@@ -4,10 +4,10 @@ use crate::{
     apk::example,
     device::{
         AppIcon, AppInventoryReporter, AppInventoryUpdate, DeviceBackend, DeviceFile, DeviceInfo,
-        DevicePermission, DeviceProp, DeviceState, DeviceTask, DiskInfo, InstalledApp, ProcessApps,
-        ProcessInfo, PullSource, RestartOutcome, RestartableApp, RuntimeInfo, SignatureInfo,
-        StopOutcome, TransferCancel, TransferFailure, TransferProgress, TransferReport,
-        TransferReporter,
+        DevicePermission, DeviceProp, DeviceState, DeviceTask, DiskInfo, InstalledApp, MemCategory,
+        ProcessApps, ProcessDetail, ProcessInfo, PullSource, RestartOutcome, RestartableApp,
+        RuntimeInfo, SignatureInfo, StopOutcome, TransferCancel, TransferFailure, TransferProgress,
+        TransferReport, TransferReporter,
     },
 };
 
@@ -21,6 +21,16 @@ pub enum Scenario {
 }
 
 /// 进程详情页演示态：正常轮询 / 首次加载挂起 / 抓取失败 / 进程已结束 / 明细稀疏。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum DetailScenario {
+    #[default]
+    Normal,
+    Loading,
+    Error,
+    Gone,
+    Sparse,
+}
+
 #[derive(Default)]
 pub struct DemoDeviceBackend {
     pub executor: Option<gpui_kit::gpui::BackgroundExecutor>,
@@ -34,12 +44,19 @@ pub struct DemoDeviceBackend {
     pub transfer_failure: Mutex<bool>,
     pub runtime: Mutex<Scenario>,
     pub wifi: Mutex<Scenario>,
+    pub detail: Mutex<DetailScenario>,
+    detail_calls: Mutex<u32>,
     settings: Mutex<HashMap<String, String>>,
     stopped: Mutex<Vec<(String, String)>>,
     demo_app_pids: Mutex<HashMap<String, u32>>,
 }
 
 impl DemoDeviceBackend {
+    /// Dock 切换演示态时重置抓取计数，让 Gone 等按次分支可重复演示。
+    pub fn reset_detail_tick(&self) {
+        *self.detail_calls.lock().unwrap() = 0;
+    }
+
     /// 演示传输逐项上报进度。失败模式下最后一项失败，便于查看批量汇总。
     fn simulate_transfer(
         &self,
@@ -535,6 +552,30 @@ impl DeviceBackend for DemoDeviceBackend {
         Ok(StopOutcome::Stopped)
     }
 
+    fn process_detail<'a>(
+        &self,
+        _: &'a str,
+        process: &'a ProcessInfo,
+    ) -> DeviceTask<'a, Option<ProcessDetail>> {
+        let scenario = *self.detail.lock().unwrap();
+        let call = {
+            let mut calls = self.detail_calls.lock().unwrap();
+            *calls += 1;
+            *calls
+        };
+        let pid = process.pid.clone();
+        let worker = process.args == "com.example.worker";
+        Box::pin(async move {
+            match scenario {
+                DetailScenario::Loading => pending().await,
+                DetailScenario::Error => Err("dumpsys meminfo 执行失败：权限不足".into()),
+                DetailScenario::Gone => Ok(None),
+                DetailScenario::Sparse => Ok(Some(sparse_detail(&pid, worker))),
+                DetailScenario::Normal => Ok(Some(sample_detail(&pid, worker, call))),
+            }
+        })
+    }
+
     fn action(&self, _: &str, _: &str) -> Result<(), String> {
         Ok(())
     }
@@ -590,3 +631,105 @@ fn sample_properties(serial: &str) -> Vec<DeviceProp> {    let model = if serial
     .collect()
 }
 
+
+
+/// 轮询演示用的小幅波动：按抓取次数在 ±4% 内抖动，模拟真实内存增长。
+fn jitter(kb: u64, call: u32, seed: u64) -> u64 {
+    if call == 0 {
+        return kb;
+    }
+    let delta = ((call as u64 + seed) % 9) as i64 - 4;
+    ((kb as i64) * (100 + delta) / 100) as u64
+}
+
+fn category(name: &str, pss: u64, pd: u64, pc: u64, swap: u64) -> MemCategory {
+    MemCategory {
+        name: name.into(),
+        pss_kb: pss,
+        private_dirty_kb: pd,
+        private_clean_kb: pc,
+        swap_pss_kb: swap,
+    }
+}
+
+/// 正常明细：数值参考真实 `dumpsys meminfo` 应用进程输出。
+fn sample_detail(pid: &str, worker: bool, call: u32) -> ProcessDetail {
+    let rows: &[(&str, u64, u64, u64, u64)] = if worker {
+        &[
+            ("Java Heap", 7168, 7168, 0, 32),
+            ("Native Heap", 10496, 10368, 128, 64),
+            (".so mmap", 2304, 32, 2048, 16),
+            (".jar mmap", 768, 0, 640, 8),
+            (".apk mmap", 1024, 0, 896, 4),
+            (".dex mmap", 1536, 0, 1408, 12),
+            (".art mmap", 1024, 512, 256, 24),
+            ("Unknown", 5632, 5376, 256, 96),
+            (".stack", 256, 256, 0, 0),
+            ("EGL mtrack", 1536, 1536, 0, 0),
+            ("TOTAL", 31744, 25248, 5632, 256),
+        ]
+    } else {
+        &[
+            ("Java Heap", 28672, 28672, 0, 128),
+            ("Native Heap", 41980, 41472, 512, 256),
+            (".so mmap", 9216, 128, 8192, 64),
+            (".jar mmap", 3072, 0, 2560, 32),
+            (".apk mmap", 4096, 0, 3584, 16),
+            (".ttf mmap", 512, 0, 512, 0),
+            (".dex mmap", 6144, 0, 5632, 48),
+            (".oat mmap", 1536, 0, 1280, 8),
+            (".art mmap", 4096, 2048, 1024, 96),
+            ("Other mmap", 1024, 256, 512, 12),
+            ("Unknown", 22528, 21504, 1024, 384),
+            (".stack", 1024, 1024, 0, 0),
+            ("EGL mtrack", 32768, 32768, 0, 0),
+            ("Ashmem", 256, 256, 0, 0),
+            ("Other dev", 128, 128, 0, 0),
+            ("TOTAL", 157052, 128256, 24320, 1044),
+        ]
+    };
+    let base = if worker {
+        (7168, 10496, 6656, 256, 1536, 5632, 31744)
+    } else {
+        (28672, 41980, 29696, 1024, 32768, 22912, 157052)
+    };
+    ProcessDetail {
+        user: if worker { "u0_a153" } else { "u0_a152" }.into(),
+        uid: Some(if worker { 10153 } else { 10152 }),
+        cpu_percent: if worker { 0.2 } else { 3.4 },
+        rss_kb: jitter(if worker { 45_312 } else { 214_532 }, call, 1),
+        threads: if worker { 18 } else { 42 },
+        vm_swap_kb: if worker { 1_024 } else { 8_192 },
+        start_time: if worker { "10:31:07" } else { "10:24:31" }.into(),
+        cmdline: format!("/system/bin/app_process64 pid={pid}"),
+        java_heap_kb: jitter(base.0, call, 2),
+        native_heap_kb: jitter(base.1, call, 3),
+        code_kb: jitter(base.2, call, 4),
+        stack_kb: jitter(base.3, call, 5),
+        graphics_kb: jitter(base.4, call, 6),
+        system_kb: jitter(base.5, call, 7),
+        total_pss_kb: jitter(base.6, call, 8),
+        categories: rows
+            .iter()
+            .enumerate()
+            .map(|(index, &(name, pss, pd, pc, swap))| {
+                category(name, jitter(pss, call, index as u64), pd, pc, swap)
+            })
+            .collect(),
+    }
+}
+
+/// 类别稀疏演示：只有 Unknown / .stack / TOTAL 三行。
+fn sparse_detail(pid: &str, worker: bool) -> ProcessDetail {
+    let mut detail = sample_detail(pid, worker, 0);
+    detail.categories.retain(|row| matches!(row.name.as_str(), "Unknown" | ".stack" | "TOTAL"));
+    detail.categories = detail
+        .categories
+        .iter()
+        .map(|row| category(&row.name, row.pss_kb, row.private_dirty_kb, 0, 0))
+        .collect();
+    detail.java_heap_kb = 0;
+    detail.native_heap_kb = 0;
+    detail.graphics_kb = 0;
+    detail
+}
