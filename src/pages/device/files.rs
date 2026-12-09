@@ -1555,23 +1555,15 @@ mod tests {
             executor: Some(cx.executor().clone()),
             ..Default::default()
         });
-        let (window, tab) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: point(px(0.), px(0.)),
-                        size: size(px(720.), px(500.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| cx.new(|cx| FilesTab::new(backend.clone(), window, cx)),
-            )
-            .unwrap()
         });
+        let (window, tab) = crate::test_window::open_test_window(
+            cx,
+            Some(size(px(720.), px(500.))),
+            |window, cx| cx.new(|cx| FilesTab::new(backend.clone(), window, cx)),
+        );
         cx.update(|cx| tab.update(cx, |tab, cx| tab.on_activate("one".into(), cx)));
         cx.run_until_parked();
         (window, tab, backend)

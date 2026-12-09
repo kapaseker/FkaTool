@@ -15,22 +15,22 @@ eula = false
 ui-test = ["gpui-kit/test-support"]
 
 [dependencies]
-anyhow = "1.0"
-async-channel = "2.5"
-base64 = "0.22"
-env_logger = "0.11"
-gpui-kit = { version = "=0.9.1", default-features = false }
-log = "0.4"
-quick-xml = "0.42"
-rfd = "0.18"
-rusqlite = { version = "0.42", features = ["bundled"] }
-tempfile = "3"
+anyhow = "=1.0.105"
+async-channel = "=2.5.0"
+base64 = "=0.23.1"
+env_logger = "=0.11.13"
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
+log = "=0.4.35"
+quick-xml = "=0.42.0"
+rfd = "=0.18.0"
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+tempfile = "=3.27.0"
 
 [dev-dependencies]
-gpui-kit = { version = "=0.9.1", default-features = false, features = ["test-support"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "test-support"] }
 
 [build-dependencies]
-embed-resource = "3.0"
+embed-resource = "=3.0.12"
 
 [profile.dev.package]
 gpui-pre = { opt-level = 3 }

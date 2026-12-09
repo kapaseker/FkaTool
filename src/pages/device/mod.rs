@@ -1137,27 +1137,16 @@ mod tests {
 
     /// 带 Root 插件层的测试窗口：toast / dialog 需要 `window.root::<Root>()`。
     fn open_page(cx: &mut TestAppContext, db: Arc<Db>) -> (AnyWindowHandle, Entity<DevicePage>) {
-        cx.update(|cx| {
-            let (window, page) = gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: Point::default(),
-                        size: Size {
-                            width: px(1200.),
-                            height: px(800.),
-                        },
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    cx.new(|cx| DevicePage::new(Arc::new(NativeDeviceBackend::new(db)), window, cx))
-                },
-            )
-            .expect("open test window");
-            (window, page)
-        })
+        crate::test_window::open_test_window(
+            cx,
+            Some(Size {
+                width: px(1200.),
+                height: px(800.),
+            }),
+            |window, cx| {
+                cx.new(|cx| DevicePage::new(Arc::new(NativeDeviceBackend::new(db)), window, cx))
+            },
+        )
     }
 
     fn drive<R>(

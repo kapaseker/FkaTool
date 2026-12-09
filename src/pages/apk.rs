@@ -1047,19 +1047,15 @@ mod tests {
             calls: Default::default(),
             fail: false.into(),
         });
-        let (window, view) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| ApkPage::new(backend.clone())),
-            )
-            .unwrap()
         });
+        let (window, view) = crate::test_window::open_test_window(
+            cx,
+            None,
+            |_, cx| cx.new(|_| ApkPage::new(backend.clone())),
+        );
         let drive = |cx: &mut TestAppContext| {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);

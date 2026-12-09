@@ -10,6 +10,8 @@ pub mod pages;
 pub mod platform;
 pub mod repository;
 pub mod resource;
+#[cfg(test)]
+pub(crate) mod test_window;
 pub mod ui;
 pub mod ui_test;
 pub mod util;

@@ -514,17 +514,11 @@ mod tests {
             crate::ui::init(cx);
         });
         for axis in [Axis::Horizontal, Axis::Vertical] {
-            let (window, _) = cx.update(|cx| {
-                gpui_kit::open_window(
-                    WindowOptions {
-                        show: false,
-                        ..Default::default()
-                    },
-                    cx,
-                    |_, cx| cx.new(|_| Harness(axis)),
-                )
-                .unwrap()
-            });
+            let (window, _) = crate::test_window::open_test_window(
+                cx,
+                None,
+                |_, cx| cx.new(|_| Harness(axis)),
+            );
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
                 assert_eq!(thickness(window, axis), 6.);

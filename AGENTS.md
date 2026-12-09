@@ -1,5 +1,12 @@
 # AGENTS.md
 
+## 依赖版本锁定（`=` 三位钉死）
+
+- **主 crate 与 `ue/preview` 的所有直接依赖（含 `[dev-dependencies]`、`[build-dependencies]`）必须以 `=x.y.z` 钉死三位版本**，禁止 `"1.0"` 这类范围约束；新增依赖时先查 crates.io 当时最新三位版本再写入。
+- 目的：主 crate 的 `Cargo.lock` 不入库、CI 每次自由解析，靠顶层钉死保证不同机器解析出一致的直接依赖版本。已知缺口：传递依赖仍可能随时间漂移（方案经确认接受）；`ue/preview/Cargo.lock` 入库，预览侧一致性由 lock 保证。
+- 升级流程：改版本线 → `cargo update` → `cargo check`/`cargo test` + 预览 wasm 编译 + ui-test 场景验证通过后，把新版本重新以 `=` 钉死；禁止在未验证状态下留宽松约束。
+- gpui-kit 0.13 起后端为 feature（`gpui-pre`/`gpui-fast`），`default-features = false` 时必须显式带 `features = ["gpui-pre"]`；`open_window` 返回 `Task`，生产代码用 `detach_and_log_err(cx)`，测试用 `src/test_window.rs` 的 `open_test_window`（同步挂载 `base::Root`，对齐上游 gpui-kit fixtures）。
+
 ## 效果验证（原型优先，断言走离屏）
 
 **UI 效果与交互尽量优先在 GPUI 原型网页中验证**：按 [预览说明](ue/preview/README.md) 启动浏览器预览，用 Dock 配置演示状态，实际操作并检查改动涉及的按下、松开、选中、禁用等状态；仅确认网页加载成功不算完成验证。Windows 专属行为或原型无法覆盖的内容，再补充原生 App 验证，并说明补充验证的原因。

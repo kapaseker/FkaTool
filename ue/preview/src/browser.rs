@@ -264,8 +264,6 @@ pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
                     Cow::Owned(mono),
                 ])
                 .expect("register preview fonts");
-            gpui_kit::init(cx);
-            ui::init(cx);
             let repo_backend = Arc::new(DemoRepoBackend::default());
             let mut device_backend = DemoDeviceBackend::default();
             device_backend.executor = Some(cx.background_executor().clone());
@@ -274,47 +272,67 @@ pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
             let apk_backend = Arc::new(DemoApkBackend::new(cx.background_executor().clone()));
             repo_backend.set_populated(true);
             startup_backend.set_populated(true);
-            let (window, frame) =
-                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                    let device = cx.new(|cx| DevicePage::new(device_backend.clone(), window, cx));
-                    let repo = cx.new(|cx| RepoPage::new(repo_backend.clone(), window, cx));
-                    let startup =
-                        cx.new(|cx| StartupPage::new(startup_backend.clone(), window, cx));
-                    let apk = cx.new(|_| ApkPage::new(apk_backend.clone()));
-                    device.update(cx, |page, cx| page.on_activate(cx));
-                    cx.new(|cx| {
-                        cx.observe(&device, |this: &mut BrowserFrame, page, cx| {
-                            let serial = page.read(cx).selected_serial().map(str::to_owned);
-                            this.apk.update(cx, |page, cx| page.set_device(serial, cx));
-                            cx.notify();
+            // 0.13 起 open_window 异步：窗口在后续循环轮次打开，故在 spawn 中
+            // await 后再写入 PAGE，`ready()` 会自然等到窗口就绪。
+            cx.spawn(async move |cx| {
+                let (rb, db, sb, ab) = (
+                    repo_backend.clone(),
+                    device_backend.clone(),
+                    startup_backend.clone(),
+                    apk_backend.clone(),
+                );
+                let task = cx.update(|cx| {
+                    gpui_kit::init(cx);
+                    ui::init(cx);
+                    gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                        let device = cx.new(|cx| DevicePage::new(db.clone(), window, cx));
+                        let repo = cx.new(|cx| RepoPage::new(rb.clone(), window, cx));
+                        let startup = cx.new(|cx| StartupPage::new(sb.clone(), window, cx));
+                        let apk = cx.new(|_| ApkPage::new(ab.clone()));
+                        device.update(cx, |page, cx| page.on_activate(cx));
+                        cx.new(|cx| {
+                            cx.observe(&device, |this: &mut BrowserFrame, page, cx| {
+                                let serial = page.read(cx).selected_serial().map(str::to_owned);
+                                this.apk.update(cx, |page, cx| page.set_device(serial, cx));
+                                cx.notify();
+                            })
+                            .detach();
+                            BrowserFrame {
+                                page: Page::Device,
+                                device,
+                                repo,
+                                startup,
+                                apk,
+                                tools: LoadState::Ready(demo_tools()),
+                                tools_dialog: ToolsDialog::new(cx),
+                                rotation: ToolRotation::new(),
+                                _rotation_task: ToolRotation::start(
+                                    |frame| &mut frame.rotation,
+                                    cx,
+                                ),
+                                tools_task: None,
+                            }
                         })
-                        .detach();
-                        BrowserFrame {
-                            page: Page::Device,
-                            device,
-                            repo,
-                            startup,
-                            apk,
-                            tools: LoadState::Ready(demo_tools()),
-                            tools_dialog: ToolsDialog::new(cx),
-                            rotation: ToolRotation::new(),
-                            _rotation_task: ToolRotation::start(|frame| &mut frame.rotation, cx),
-                            tools_task: None,
-                        }
                     })
                 })
+                .await
                 .expect("open preview window");
-            let pages = frame.read(cx);
-            PAGE.with_borrow_mut(|slot| {
-                *slot = Some(PreviewPages {
-                    window,
-                    frame: frame.clone(),
-                    device: (device_backend, pages.device.clone()),
-                    repo: (repo_backend, pages.repo.clone()),
-                    startup: (startup_backend, pages.startup.clone()),
-                    apk: (apk_backend, pages.apk.clone()),
-                })
-            });
+                let (window, frame) = task;
+                cx.update(|cx| {
+                    let pages = frame.read(cx);
+                    PAGE.with_borrow_mut(|slot| {
+                        *slot = Some(PreviewPages {
+                            window,
+                            frame: frame.clone(),
+                            device: (device_backend, pages.device.clone()),
+                            repo: (repo_backend, pages.repo.clone()),
+                            startup: (startup_backend, pages.startup.clone()),
+                            apk: (apk_backend, pages.apk.clone()),
+                        })
+                    });
+                });
+            })
+            .detach();
         });
     APP.with_borrow_mut(|slot| *slot = Some(handle));
 }

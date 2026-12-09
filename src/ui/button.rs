@@ -390,17 +390,8 @@ mod tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                gpui::WindowOptions {
-                    show: false,
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| Probe),
-            )
-            .unwrap()
-        });
+        let (window, _) =
+            crate::test_window::open_test_window(cx, None, |_, cx| cx.new(|_| Probe));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let texts = gpui_kit::base::test_support::texts(window);

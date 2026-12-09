@@ -57,17 +57,11 @@ mod tests {
             gpui_kit::base::init(cx);
             crate::ui::theme::init(cx);
         });
-        let (window, view) = cx.update(|cx| {
-            gpui_kit::open_window(
-                gpui::WindowOptions {
-                    show: false,
-                    ..Default::default()
-                },
-                cx,
-                |_, cx| cx.new(|_| Probe { activations: 0 }),
-            )
-            .unwrap()
-        });
+        let (window, view) = crate::test_window::open_test_window(
+            cx,
+            None,
+            |_, cx| cx.new(|_| Probe { activations: 0 }),
+        );
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let bounds = window.find("enabled").bounds();

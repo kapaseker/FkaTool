@@ -1310,26 +1310,20 @@ mod interval_tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, tab) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let db = Arc::new(crate::db::Db::in_memory().unwrap());
-                    cx.new(|cx| {
-                        super::PerfTab::new(
-                            Arc::new(crate::device::NativeDeviceBackend::new(db)),
-                            window,
-                            cx,
-                        )
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (window, tab) = crate::test_window::open_test_window(
+            cx,
+            None,
+            |window, cx| {
+                let db = Arc::new(crate::db::Db::in_memory().unwrap());
+                cx.new(|cx| {
+                    super::PerfTab::new(
+                        Arc::new(crate::device::NativeDeviceBackend::new(db)),
+                        window,
+                        cx,
+                    )
+                })
+            },
+        );
         cx.update_window(window, |_, window, cx| {
             tab.update(cx, |tab, cx| {
                 tab.interval_input
@@ -1358,26 +1352,16 @@ mod interval_tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, tab) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let db = Arc::new(crate::db::Db::in_memory().unwrap());
-                    cx.new(|cx| {
-                        PerfTab::new(
-                            Arc::new(crate::device::NativeDeviceBackend::new(db)),
-                            window,
-                            cx,
-                        )
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (window, tab) = crate::test_window::open_test_window(
+            cx,
+            None,
+            |window, cx| {
+                let db = Arc::new(crate::db::Db::in_memory().unwrap());
+                cx.new(|cx| {
+                    PerfTab::new(Arc::new(crate::device::NativeDeviceBackend::new(db)), window, cx)
+                })
+            },
+        );
         cx.update_window(window, |_, window, cx| {
             tab.update(cx, |tab, cx| {
                 tab.serial = Some("fixture".into());
@@ -1464,26 +1448,16 @@ mod interval_tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, tab) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let db = Arc::new(crate::db::Db::in_memory().unwrap());
-                    cx.new(|cx| {
-                        PerfTab::new(
-                            Arc::new(crate::device::NativeDeviceBackend::new(db)),
-                            window,
-                            cx,
-                        )
-                    })
-                },
-            )
-            .unwrap()
-        });
+        let (window, tab) = crate::test_window::open_test_window(
+            cx,
+            None,
+            |window, cx| {
+                let db = Arc::new(crate::db::Db::in_memory().unwrap());
+                cx.new(|cx| {
+                    PerfTab::new(Arc::new(crate::device::NativeDeviceBackend::new(db)), window, cx)
+                })
+            },
+        );
         cx.update_window(window, |_, window, cx| {
             tab.update(cx, |tab, _cx| {
                 tab.serial = Some("fixture".into());

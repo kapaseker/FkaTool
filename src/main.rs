@@ -8,7 +8,7 @@ use fka_tool::resource::assets::Assets;
 use fka_tool::resource::text;
 use fka_tool::resource::text::ShellText;
 use fka_tool::ui;
-use gpui_kit::gpui::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
+use gpui_kit::gpui::{Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
 use gpui_kit::{AppContext, application, init, open_window};
 
 fn window_options() -> WindowOptions {
@@ -40,7 +40,7 @@ fn main() {
             let db = db.clone();
             move |window, cx| cx.new(|cx| AppShell::new(db, ui_test, window, cx))
         })
-        .expect("failed to open main window");
+        .detach_and_log_err(cx);
 
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

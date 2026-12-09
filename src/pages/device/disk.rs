@@ -391,26 +391,16 @@ mod scroll_tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, tab) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: point(px(0.), px(0.)),
-                        size: size(px(1200.), px(260.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |_window, cx| {
-                    let backend = Arc::new(crate::device::NativeDeviceBackend::new(Arc::new(
-                        crate::db::Db::in_memory().unwrap(),
-                    )));
-                    cx.new(|_cx| DiskTab::new(backend))
-                },
-            )
-            .unwrap()
-        });
+        let (window, tab) = crate::test_window::open_test_window(
+            cx,
+            Some(size(px(1200.), px(260.))),
+            |_window, cx| {
+                let backend = Arc::new(crate::device::NativeDeviceBackend::new(Arc::new(
+                    crate::db::Db::in_memory().unwrap(),
+                )));
+                cx.new(|_cx| DiskTab::new(backend))
+            },
+        );
         cx.update_window(window, |_, window, cx| {
             tab.update(cx, |tab, cx| {
                 tab.serial = Some("fixture".into());

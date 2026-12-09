@@ -111,21 +111,11 @@ mod tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, _) = cx.update(|cx| {
-            gpui_kit::open_window(
-                WindowOptions {
-                    show: false,
-                    window_bounds: Some(WindowBounds::Windowed(Bounds {
-                        origin: point(px(0.), px(0.)),
-                        size: size(px(1000.), px(800.)),
-                    })),
-                    ..Default::default()
-                },
-                cx,
-                |_window, cx| cx.new(|_| SettingsPage),
-            )
-            .unwrap()
-        });
+        let (window, _) = crate::test_window::open_test_window(
+            cx,
+            Some(size(px(1000.), px(800.))),
+            |_window, cx| cx.new(|_| SettingsPage),
+        );
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.render_frame(cx);

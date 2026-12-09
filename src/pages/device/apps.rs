@@ -686,21 +686,11 @@ mod tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        cx.update(|cx| {
-            gpui::open_window(
-                gpui::WindowOptions {
-                    show: false,
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let db = Arc::new(crate::db::Db::in_memory().unwrap());
-                    cx.new(|cx| {
-                        AppsTab::new(Arc::new(crate::device::NativeDeviceBackend::new(db)), window, cx)
-                    })
-                },
-            )
-            .unwrap()
+        crate::test_window::open_test_window(cx, None, |window, cx| {
+            let db = Arc::new(crate::db::Db::in_memory().unwrap());
+            cx.new(|cx| {
+                AppsTab::new(Arc::new(crate::device::NativeDeviceBackend::new(db)), window, cx)
+            })
         })
     }
 

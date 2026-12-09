@@ -20,6 +20,7 @@ pub enum Scenario {
     Error,
 }
 
+/// 进程详情页演示态：正常轮询 / 首次加载挂起 / 抓取失败 / 进程已结束 / 明细稀疏。
 #[derive(Default)]
 pub struct DemoDeviceBackend {
     pub executor: Option<gpui_kit::gpui::BackgroundExecutor>,
@@ -512,8 +513,7 @@ impl DeviceBackend for DemoDeviceBackend {
         Ok(RestartOutcome::Restarted)
     }
 
-    fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String> {
-        let pid = if process.args == "com.example.demo" {
+    fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String> {        let pid = if process.args == "com.example.demo" {
             self.demo_app_pids
                 .lock()
                 .unwrap()
@@ -566,8 +566,7 @@ impl DeviceBackend for DemoDeviceBackend {
     }
 }
 
-fn sample_properties(serial: &str) -> Vec<DeviceProp> {
-    let model = if serial == example::DEVICE {
+fn sample_properties(serial: &str) -> Vec<DeviceProp> {    let model = if serial == example::DEVICE {
         "Pixel 7"
     } else {
         "Pixel 6a"
@@ -590,3 +589,4 @@ fn sample_properties(serial: &str) -> Vec<DeviceProp> {
     })
     .collect()
 }
+
