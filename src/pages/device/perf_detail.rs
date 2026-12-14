@@ -498,7 +498,6 @@ impl PerfDetailTab {
         gpui::div()
             .flex()
             .flex_col()
-            .gap(px(metrics::GAP_SM))
             .child(panel::head(
                 t,
                 panel::title(text::text(DeviceText::DetailProcessInfo), t),
@@ -510,7 +509,8 @@ impl PerfDetailTab {
                     .flex_wrap()
                     .gap(px(metrics::GAP_XL))
                     .px(px(metrics::PAD_X))
-                    .pb(px(metrics::GAP_LG))
+                    .pt(px(metrics::GAP_SM))
+                    .pb(px(metrics::GAP_XL))
                     .child(info_cell(text::text(DeviceText::ProcPid), self.process.pid.clone(), t))
                     .child(info_cell(text::text(DeviceText::ProcUser), detail.user.clone(), t))
                     .child(info_cell(text::text(DeviceText::DetailUid), uid, t))
@@ -577,6 +577,7 @@ impl PerfDetailTab {
                     .flex_wrap()
                     .gap(px(metrics::GAP_XL))
                     .px(px(metrics::PAD_X))
+                    .pt(px(metrics::GAP_SM))
                     .pb(px(metrics::PAD))
                     .child(summary_cell(text::text(DeviceText::SumJavaHeap), detail.java_heap_kb, t))
                     .child(summary_cell(
