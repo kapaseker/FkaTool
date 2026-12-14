@@ -41,7 +41,7 @@ fn interval_labels() -> Vec<SharedString> {
     DETAIL_INTERVALS.iter().map(|v| interval_label(*v)).collect()
 }
 
-/// 系统级占用快照（复用性能 Tab 的 RuntimeInfo，非新增采集）。
+/// 与进程 CPU 来自同一轮 top 的系统占用快照。
 #[derive(Clone, Copy)]
 struct SystemUsage {
     cpu_used_percent: f32,
@@ -102,7 +102,7 @@ impl PerfDetailTab {
         &self.serial
     }
 
-    /// 由 PerfTab 在系统信息刷新时喂入，用于进程占系统已用的比例条。
+    /// 更新与进程共用的系统 CPU 时间和内存快照。
     pub(crate) fn set_system(&mut self, info: &RuntimeInfo, cx: &mut Context<Self>) {
         self.system = Some(SystemUsage {
             cpu_used_percent: (info.cpu_user + info.cpu_system).clamp(0., 100.),
@@ -148,7 +148,22 @@ impl PerfDetailTab {
                 let target = serial.clone();
                 let proc = process.clone();
                 let result = cx
-                    .background_spawn(async move { backend.process_detail(&target, &proc).await })
+                    .background_spawn(async move {
+                        let runtime = backend.runtime(&target).await?;
+                        let Some(current) = runtime
+                            .processes
+                            .iter()
+                            .find(|item| item.pid == proc.pid)
+                        else {
+                            return Ok(None);
+                        };
+                        let cpu_percent = current.cpu_percent;
+                        let detail = backend.process_detail(&target, current).await?;
+                        Ok::<_, String>(detail.map(|mut detail| {
+                            detail.cpu_percent = cpu_percent;
+                            (detail, runtime)
+                        }))
+                    })
                     .await;
                 let keep_polling = this
                     .update(cx, |this, cx| {
@@ -156,7 +171,10 @@ impl PerfDetailTab {
                             return false;
                         }
                         match result {
-                            Ok(Some(detail)) => this.state = LoadState::Ready(detail),
+                            Ok(Some((detail, runtime))) => {
+                                this.set_system(&runtime, cx);
+                                this.state = LoadState::Ready(detail);
+                            }
                             Ok(None) => {
                                 this.gone = true;
                                 this.poll_task = None;
@@ -248,7 +266,7 @@ impl PerfDetailTab {
             .justify_between()
             .gap(px(metrics::GAP_XL))
             .w_full()
-            .h(px(metrics::PAGE_HEADER_H))
+            .h(px(60.))
             .px(px(metrics::PAGE_PX))
             .flex_shrink_0()
             .border_b_1()
@@ -310,16 +328,6 @@ impl PerfDetailTab {
                             )
                             .child(chip(t, format!("PID {}", self.process.pid)))
                             .child(chip(t, self.process.user.clone())),
-                    )
-                    .child(
-                        gpui::div()
-                            .mt(px(3.))
-                            .overflow_hidden()
-                            .text_size(px(metrics::TEXT_XS))
-                            .font_family(t.mono.clone())
-                            .text_color(t.text_faint)
-                            .text_ellipsis()
-                            .child(self.process.args.clone()),
                     ),
             )
             .child(

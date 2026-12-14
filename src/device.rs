@@ -114,6 +114,7 @@ pub struct RuntimeInfo {
 pub struct ProcessInfo {
     pub pid: String,
     pub user: String,
+    /// 占整机逻辑 CPU 总时间的百分比，所有核等权。
     pub cpu_percent: f32,
     pub mem_percent: f32,
     pub time: String,

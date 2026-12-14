@@ -1379,7 +1379,7 @@ pub use crate::device::{ProcessInfo, RuntimeInfo};
 
 pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
     let output = new_command("adb")
-        .args(["-s", serial, "shell", "top", "-b", "-n", "1"])
+        .args(["-s", serial, "shell", "top", "-b", "-n", "2", "-d", "1"])
         .output()
         .context(text::text(DeviceText::ErrRunTopFailed))?;
     if !output.status.success() {
@@ -1390,8 +1390,14 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(parse_runtime_info(&stdout))
+}
 
+fn parse_runtime_info(stdout: &str) -> RuntimeInfo {
+    // 采用第二帧的一秒区间，避开 top 启动时过短的首帧统计窗口。
+    let stdout = stdout.rfind("Tasks:").map_or(stdout, |start| &stdout[start..]);
     let mut info = RuntimeInfo::default();
+    let mut cpu_scale = 1.;
     let mut cpu_matched = false;
     let mut mem_matched = false;
     let mut proc_count = 0usize;
@@ -1403,7 +1409,7 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
 
         if !cpu_matched && lower.contains("%user") {
             debug!("CPU line: {}", trimmed);
-            parse_cpu_line(trimmed, &mut info);
+            cpu_scale = parse_cpu_line(trimmed, &mut info);
             cpu_matched = true;
             continue;
         }
@@ -1430,6 +1436,10 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
         }
     }
 
+    for process in &mut info.processes {
+        process.cpu_percent *= cpu_scale;
+    }
+
     debug!(
         "parsed: cpu_user={:.1}% cpu_system={:.1}% cpu_idle={:.1}% | mem total={}kB used={}kB free={}kB | {} processes",
         info.cpu_user,
@@ -1441,10 +1451,10 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
         proc_count
     );
 
-    Ok(info)
+    info
 }
 
-fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) {
+fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) -> f32 {
     let mut total_cpu = 100.0f32;
     let mut user_raw = 0.0f32;
     let mut system_raw = 0.0f32;
@@ -1460,12 +1470,16 @@ fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) {
 
         if lower.ends_with("%cpu") {
             total_cpu = num;
-        } else if lower.ends_with("%user") || lower.ends_with("%usr") {
-            user_raw = num;
-        } else if lower.ends_with("%sys") || lower.ends_with("%kernel") {
-            system_raw = num;
-        } else if lower.ends_with("%idle") {
-            idle_raw = num;
+        } else if lower.ends_with("%user") || lower.ends_with("%usr") || lower.ends_with("%nice") {
+            user_raw += num;
+        } else if ["%sys", "%kernel", "%irq", "%sirq", "%host"]
+            .iter()
+            .any(|suffix| lower.ends_with(suffix))
+        {
+            system_raw += num;
+        } else if lower.ends_with("%idle") || lower.ends_with("%iow") {
+            // I/O 等待没有执行任务，与空闲一起从 CPU 使用时间中排除。
+            idle_raw += num;
         }
     }
 
@@ -1473,7 +1487,9 @@ fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) {
         info.cpu_user = user_raw / total_cpu * 100.0;
         info.cpu_system = system_raw / total_cpu * 100.0;
         info.cpu_idle = idle_raw / total_cpu * 100.0;
+        return 100.0 / total_cpu;
     }
+    1.
 }
 
 fn parse_kb_value(token: &str) -> u64 {
@@ -2363,6 +2379,18 @@ mod tests {
         ComponentKind, PackagePermissionStatus, parse_manifest_xmltree, parse_package_permissions,
         parse_repo_manifest, parse_sha1_sha256,
     };
+
+    #[test]
+    fn runtime_cpu_uses_same_machine_time_for_process_and_system() {
+        let first = "Tasks: 1 total\n800%cpu 800%user 0%sys 0%idle\nPID USER PR NI VIRT RES SHR S %CPU %MEM TIME+ ARGS\n9588 u0_a317 10 -10 8G 714M 280M S 800 12.4 1:00 com.mxnavi.travel.assistant\n";
+        let second = "Tasks: 1 total\n800%cpu 112%user 27%nice 50%sys 610%idle 1%iow 0%irq 2%sirq 0%host\nPID USER PR NI VIRT RES SHR S %CPU %MEM TIME+ ARGS\n9588 u0_a317 10 -10 8G 714M 280M S 63.0 12.4 1:01 com.mxnavi.travel.assistant\n";
+        let info = super::parse_runtime_info(&format!("{first}{second}"));
+        assert_eq!(info.processes.len(), 1);
+        assert_eq!(info.processes[0].cpu_percent, 7.875);
+        assert_eq!(info.cpu_user, 17.375);
+        assert_eq!(info.cpu_system, 6.5);
+        assert_eq!(info.cpu_idle, 76.375);
+    }
 
     #[test]
     fn fingerprint_parses_apksigner_and_keytool_formats() {
