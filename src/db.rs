@@ -1,4 +1,3 @@
-use anyhow::Context;
 use rusqlite::{Connection, Result, params};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -12,7 +11,7 @@ pub struct Db {
 }
 
 impl Db {
-    /// 创建数据库连接并初始化表，数据存放在 `%LOCALAPPDATA%\FkaTool\data.db`。
+    /// 创建数据库连接并初始化表，数据存放在用户数据目录中的 `data.db`。
     ///
     /// 入参：
     /// - 无。
@@ -249,15 +248,15 @@ fn delete_wifi_address_matches_the_whole_endpoint() {
         db.save_wifi_address(address).unwrap();
     }
     db.delete_wifi_address("10.0.0.1:5556").unwrap();
-    assert_eq!(db.get_wifi_addresses().unwrap(), ["10.0.0.1:5555", "10.0.0.2:5555"]);
+    assert_eq!(
+        db.get_wifi_addresses().unwrap(),
+        ["10.0.0.1:5555", "10.0.0.2:5555"]
+    );
 }
 
-/// 解析用户数据库路径为 `%LOCALAPPDATA%\FkaTool\data.db`，并确保目录存在。
+/// 确保用户数据目录存在，并返回数据库路径。
 fn data_path() -> anyhow::Result<PathBuf> {
-    let dir = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .context("环境变量 LOCALAPPDATA 不可用")?
-        .join("FkaTool");
+    let dir = crate::os::current_platform().data_dir()?;
     std::fs::create_dir_all(&dir)?;
     Ok(dir.join("data.db"))
 }

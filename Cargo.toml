@@ -1,7 +1,7 @@
 [package]
 name = "fka_tool"
 description = "Fxxk Android Source Development Tool"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 authors = ["kapaseker"]
 
@@ -9,6 +9,18 @@ authors = ["kapaseker"]
 [package.metadata.wix]
 name = "FkaTool"
 eula = false
+
+[package.metadata.deb]
+name = "fkatool"
+maintainer = "kapaseker <kapaseker@users.noreply.github.com>"
+section = "devel"
+priority = "optional"
+depends = "$auto, libglib2.0-bin, xdg-utils, libvulkan1, libxkbcommon-x11-0, libwayland-client0, fonts-noto-cjk, fonts-dejavu-core"
+assets = [
+    ["target/release/fka_tool", "usr/bin/fkatool", "755"],
+    ["packaging/linux/fkatool.desktop", "usr/share/applications/fkatool.desktop", "644"],
+    ["assets/app-icon.svg", "usr/share/icons/hicolor/scalable/apps/fkatool.svg", "644"],
+]
 
 [features]
 # 开启 `cargo run --features ui-test -- --ui-test <场景>` 的真窗口点击注入。
@@ -19,7 +31,7 @@ anyhow = "=1.0.105"
 async-channel = "=2.5.0"
 base64 = "=0.23.1"
 env_logger = "=0.11.13"
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11"] }
 log = "=0.4.35"
 quick-xml = "=0.42.0"
 rfd = "=0.18.0"
@@ -27,7 +39,7 @@ rusqlite = { version = "=0.43.0", features = ["bundled"] }
 tempfile = "=3.27.0"
 
 [dev-dependencies]
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "test-support"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11", "test-support"] }
 
 [build-dependencies]
 embed-resource = "=3.0.12"
@@ -35,7 +47,7 @@ embed-resource = "=3.0.12"
 [profile.dev.package]
 gpui-pre = { opt-level = 3 }
 gpui-base = { opt-level = 3 }
-rustybuzz = { opt-level = 3 }
+harfrust = { opt-level = 3 }
 taffy = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 resvg = { opt-level = 3 }

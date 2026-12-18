@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=FkaTool
+Comment=Develop Android source code and debug Android devices
+Comment[zh_CN]=Android 源码开发与设备调试
+Exec=/usr/bin/fkatool
+Icon=fkatool
+Terminal=false
+Categories=Development;
+StartupWMClass=fkatool

@@ -26,7 +26,7 @@ jobs:
         run: |
           $ver = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
           if ('${{ github.event_name }}' -eq 'push') {
-            $tag = '${{ github.ref_name }}'
+            $tag = $env:GITHUB_REF_NAME
             if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
               Write-Error "tag 必须为 vMAJOR.MINOR.PATCH 格式（无预发布后缀），实际: $tag"
               exit 1
@@ -73,8 +73,69 @@ jobs:
           path: target/wix/*.msi
           if-no-files-found: error
 
-      - name: Publish GitHub Release
-        if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
+  deb:
+    name: Build Linux deb (amd64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev desktop-file-utils dpkg-dev xvfb xauth x11-utils mesa-vulkan-drivers dbus-daemon
+          cargo install cargo-deb --version 3.8.0 --locked
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Package deb
+        run: ./scripts/package-deb.sh
+
+      - name: Verify installation
+        run: |
+          sudo apt-get install -y ./target/debian/fkatool_*_amd64.deb
+          test -x /usr/bin/fkatool
+          desktop-file-validate /usr/share/applications/fkatool.desktop
+          test -s /usr/share/icons/hicolor/scalable/apps/fkatool.svg
+          # GPUI 在缺少 X11 后端时会以离屏模式启动，单看进程状态无法发现。
+          dbus-run-session -- xvfb-run -a bash -eu <<'CHECK'
+          fkatool &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            kill -0 "$pid"
+            if xwininfo -root -tree | grep -F '("fkatool" "fkatool")'; then
+              sleep 1
+              kill -0 "$pid"
+              exit 0
+            fi
+            sleep 0.5
+          done
+          echo "FkaTool 未创建 X11 窗口" >&2
+          exit 1
+          CHECK
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          files: target/wix/*.msi
+          name: fkatool-linux-amd64-deb
+          path: target/debian/fkatool_*_amd64.deb
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [msi, deb]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          files: |
+            packages/*.msi
+            packages/*.deb

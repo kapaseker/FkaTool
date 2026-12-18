@@ -4,8 +4,13 @@ use gpui_kit::base::{
 };
 use gpui_kit::gpui::{App, BoxShadow, FontWeight, Global, Hsla, SharedString, point, px, rgb};
 
-/// 全局字体族（design-spec §2.3）：界面用雅黑 UI，代码/命令用 Cascadia Mono。
+#[cfg(target_os = "linux")]
+pub const FONT_SANS: &str = "Noto Sans CJK SC";
+#[cfg(target_os = "linux")]
+pub const FONT_MONO: &str = "DejaVu Sans Mono";
+#[cfg(not(target_os = "linux"))]
 pub const FONT_SANS: &str = "Microsoft YaHei UI";
+#[cfg(not(target_os = "linux"))]
 pub const FONT_MONO: &str = "Cascadia Mono";
 
 /// 弹窗投影（design-spec §2.5）：`0 16px 48px rgba(0,0,0,.55)`，两主题共用同一定义。

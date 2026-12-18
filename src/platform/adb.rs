@@ -1,35 +1,11 @@
-use std::collections::BTreeSet;
-use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-use crate::resource::text::{self, ApkText, DeviceText, RepoText};
-use anyhow::{Context, Result, anyhow, bail};
-use log::{debug, warn};
-use quick_xml::events::Event;
-use quick_xml::{Reader, XmlVersion};
-
-mod app_inventory;
-pub use app_inventory::{
-    clear_app_data, list_installed_apps, read_app_icons, uninstall_app,
-};
-
-const CREATE_NO_WINDOW: u32 = 0x08000000;
-pub use crate::repository::{BRANCH_FETCH_CONCURRENCY, GitStatusCode, RepoProject};
-
-pub fn new_command(program: &str) -> Command {
-    let mut cmd = Command::new(program);
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd
-}
-
-pub fn is_repo_dir(path: &Path) -> bool {
-    path.join(".repo/manifests/default.xml").exists()
-}
-
+use super::{apk::read_apk_fingerprint, new_command};
 pub use crate::device::{
     DeviceInfo, DevicePermission, DeviceProp, DeviceState, DiskInfo, SignatureInfo,
 };
+use crate::resource::text::{self, DeviceText};
+use anyhow::{Context, Result, anyhow, bail};
+use log::{debug, warn};
+use std::path::{Path, PathBuf};
 
 // Batch names separately from stat lines: Toybox stat does not expand NUL escapes.
 fn file_list_command(path: &str) -> String {
@@ -365,8 +341,9 @@ fn pull_framework_res(
     serial: &str,
     progress: &(dyn Fn(crate::device::SignatureProgress) + Send + Sync),
 ) -> Result<PathBuf> {
-    let cwd = std::env::current_dir().context(text::text(DeviceText::ErrReadCurrentDirFailed))?;
-    let device_dir = cwd.join("temp").join(sanitize_device_dir_name(serial));
+    let device_dir = crate::os::current_platform()
+        .cache_dir()?
+        .join(sanitize_device_dir_name(serial));
     std::fs::create_dir_all(&device_dir).with_context(|| {
         text::format(
             DeviceText::ErrCreateDirFailed,
@@ -919,391 +896,6 @@ pub fn pull_items(
     run_transfer("pull", serial, &jobs, progress, cancel)
 }
 
-pub fn get_apk_signature(apk_path: &Path) -> Result<(String, String)> {
-    read_apk_fingerprint(apk_path)
-}
-
-fn read_apk_fingerprint(apk_path: &Path) -> Result<(String, String)> {
-    // SDK 里的 apksigner 是 .bat，CreateProcess 按 PATH 查找只补 .exe，
-    // 必须先用 where 解析出全路径再执行。
-    let apksigner_output = find_tool_path("apksigner").and_then(|apksigner| {
-        new_command(apksigner.to_string_lossy().as_ref())
-            .args([
-                "verify",
-                "--print-certs",
-                apk_path.to_string_lossy().as_ref(),
-            ])
-            .output()
-            .ok()
-    });
-
-    if let Some(output) = apksigner_output
-        && output.status.success()
-    {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if let Some(result) = parse_sha1_sha256(&stdout) {
-            return Ok(result);
-        }
-    }
-
-    let keytool_output = new_command("keytool")
-        .args([
-            "-printcert",
-            "-jarfile",
-            apk_path.to_string_lossy().as_ref(),
-        ])
-        .output()
-        .context(text::text(DeviceText::ErrRunKeytoolFailed))?;
-
-    if !keytool_output.status.success() {
-        let message = text::format(
-            DeviceText::ErrReadSignatureFailed,
-            &[(
-                "error",
-                String::from_utf8_lossy(&keytool_output.stderr).trim(),
-            )],
-        );
-        bail!(message);
-    }
-
-    let stdout = String::from_utf8_lossy(&keytool_output.stdout);
-    parse_sha1_sha256(&stdout).ok_or_else(|| anyhow!(text::text(DeviceText::ErrParseShaFailed)))
-}
-
-fn parse_sha1_sha256(text: &str) -> Option<(String, String)> {
-    let mut sha1 = None;
-    let mut sha256 = None;
-
-    for line in text.lines() {
-        let normalized = line.trim().replace(' ', "");
-        let lower = normalized.to_lowercase();
-        // keytool: "SHA1: xx:yy..."；apksigner: "Signer #1 certificate SHA-1 digest: hex"
-        if sha1.is_none() && (lower.contains("sha1:") || lower.contains("sha-1digest:")) {
-            let value = normalized.split_once(':')?.1;
-            sha1 = Some(value.to_string());
-        }
-        if sha256.is_none()
-            && (lower.contains("sha-256:")
-                || lower.contains("sha256:")
-                || lower.contains("sha-256digest:"))
-        {
-            let value = normalized.split_once(':')?.1;
-            sha256 = Some(value.to_string());
-        }
-    }
-
-    match (sha1, sha256) {
-        (Some(s1), Some(s256)) => Some((s1, s256)),
-        _ => None,
-    }
-}
-
-// ---- APK 清单 ----
-
-pub use crate::apk::{ApkComponent, ApkManifest, ComponentKind};
-
-impl ComponentKind {
-    fn from_tag(tag: &str) -> Option<Self> {
-        match tag {
-            "activity" => Some(Self::Activity),
-            "service" => Some(Self::Service),
-            "receiver" => Some(Self::Receiver),
-            "provider" => Some(Self::Provider),
-            _ => None,
-        }
-    }
-}
-
-/// 用 aapt2 解析 APK 内的 AndroidManifest.xml。
-pub fn read_apk_manifest(apk_path: &Path) -> Result<ApkManifest> {
-    let aapt2 = aapt2_path()?;
-    let output = new_command(aapt2.to_string_lossy().as_ref())
-        .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
-        .arg(apk_path)
-        .output()
-        .context(text::text(ApkText::ErrRunAapt2Failed))?;
-    if !output.status.success() {
-        bail!(text::format(
-            ApkText::ErrAapt2NonZero,
-            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
-        ));
-    }
-    parse_manifest_xmltree(&String::from_utf8_lossy(&output.stdout))
-        .ok_or_else(|| anyhow!(text::text(ApkText::ErrManifestUnparsable)))
-}
-
-/// 优先用 PATH 上的 aapt2；缺失时回退到 apksigner 同目录（build-tools）。
-pub fn aapt2_path() -> Result<PathBuf> {
-    if let Some(path) = find_tool_path("aapt2") {
-        return Ok(path);
-    }
-    if let Some(apksigner) = find_tool_path("apksigner")
-        && let Some(dir) = apksigner.parent()
-    {
-        for name in ["aapt2.exe", "aapt2"] {
-            let candidate = dir.join(name);
-            if candidate.exists() {
-                return Ok(candidate);
-            }
-        }
-    }
-    bail!(text::text(ApkText::ErrAapt2NotFound))
-}
-
-fn find_tool_path(tool: &str) -> Option<PathBuf> {
-    let output = new_command("cmd")
-        .args(["/c", "where", tool])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(PathBuf::from)
-}
-
-struct XmlElem {
-    tag: String,
-    depth: usize,
-    parent: Option<usize>,
-    attrs: Vec<(String, String)>,
-}
-
-impl XmlElem {
-    fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
-    }
-}
-
-/// 解析 `aapt2 dump xmltree` 的缩进文本；无法识别出 manifest/package 时返回 None。
-fn parse_manifest_xmltree(text: &str) -> Option<ApkManifest> {
-    let elems = parse_xmltree(text);
-    let manifest = elems.iter().position(|elem| elem.tag == "manifest")?;
-    let package = elems[manifest].attr("package")?.to_string();
-    if package.is_empty() {
-        return None;
-    }
-
-    let application_index = elems
-        .iter()
-        .position(|elem| elem.parent == Some(manifest) && elem.tag == "application");
-    let application = application_index
-        .and_then(|index| elems[index].attr("name"))
-        .map(|name| resolve_class(name, &package));
-
-    let permissions = elems
-        .iter()
-        .filter(|elem| {
-            elem.parent == Some(manifest)
-                && matches!(
-                    elem.tag.as_str(),
-                    "uses-permission" | "uses-permission-sdk-23"
-                )
-        })
-        .filter_map(|elem| elem.attr("name").map(str::to_string))
-        .collect();
-
-    // 组件声明在 <application> 里；极端情况下也兼容直接挂在 manifest 下。
-    let component_parent = application_index.unwrap_or(manifest);
-    let mut components: Vec<ApkComponent> = elems
-        .iter()
-        .enumerate()
-        .filter(|(_, elem)| elem.parent == Some(component_parent))
-        .filter_map(|(index, elem)| {
-            let kind = ComponentKind::from_tag(&elem.tag)?;
-            let name = elem.attr("name")?;
-            Some(ApkComponent {
-                kind,
-                name: resolve_class(name, &package),
-                exported: elem.attr("exported").is_some_and(is_true),
-                entry: is_launcher_component(&elems, index),
-            })
-        })
-        .collect();
-    // 稳定排序：同类组件保持 manifest 声明顺序。
-    components.sort_by_key(|component| component.kind);
-
-    Some(ApkManifest {
-        package,
-        application,
-        components,
-        permissions,
-    })
-}
-
-/// 按缩进还原元素父子关系；只识别 `E:`（元素）与 `A:`（属性）行。
-fn parse_xmltree(text: &str) -> Vec<XmlElem> {
-    let mut elems: Vec<XmlElem> = Vec::new();
-    let mut stack: Vec<usize> = Vec::new();
-    let mut last = None;
-
-    for line in text.lines() {
-        let indent = line.len() - line.trim_start().len();
-        let trimmed = line.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("E: ") {
-            let tag = rest.split_whitespace().next().unwrap_or_default();
-            while stack
-                .last()
-                .is_some_and(|index| elems[*index].depth >= indent)
-            {
-                stack.pop();
-            }
-            elems.push(XmlElem {
-                tag: tag.to_string(),
-                depth: indent,
-                parent: stack.last().copied(),
-                attrs: Vec::new(),
-            });
-            last = Some(elems.len() - 1);
-            stack.push(elems.len() - 1);
-        } else if let Some(rest) = trimmed.strip_prefix("A: ")
-            && let Some(index) = last
-            && let Some(attr) = parse_xmltree_attr(rest)
-        {
-            elems[index].attrs.push(attr);
-        }
-    }
-
-    elems
-}
-
-/// `http://…/android:name(0x01010003)="x" (Raw: "x")` → (`android:name`, `x`)。
-fn parse_xmltree_attr(text: &str) -> Option<(String, String)> {
-    let (key, value) = text.split_once('=')?;
-    let key = key.rsplit('/').next().unwrap_or(key);
-    let key = key.split('(').next().unwrap_or(key);
-    let key = key.rsplit(':').next().unwrap_or(key).to_string();
-    let value = match value.find("(Raw: \"") {
-        Some(start) => value[start + 7..].split('"').next()?.to_string(),
-        None => value
-            .split_once(" (Raw:")
-            .map(|(value, _)| value)
-            .unwrap_or(value)
-            .trim()
-            .trim_matches('"')
-            .to_string(),
-    };
-    Some((key, value))
-}
-
-fn is_true(value: &str) -> bool {
-    value == "true" || value.ends_with("0xffffffff")
-}
-
-fn resolve_class(name: &str, package: &str) -> String {
-    match name.strip_prefix('.') {
-        Some(rest) => format!("{package}.{rest}"),
-        None => name.to_string(),
-    }
-}
-
-fn is_launcher_component(elems: &[XmlElem], component: usize) -> bool {
-    elems
-        .iter()
-        .enumerate()
-        .filter(|(_, elem)| elem.parent == Some(component) && elem.tag == "intent-filter")
-        .any(|(filter, _)| {
-            let mut main = false;
-            let mut launcher = false;
-            for (index, elem) in elems.iter().enumerate() {
-                if !is_descendant(elems, index, filter) {
-                    continue;
-                }
-                match (elem.tag.as_str(), elem.attr("name")) {
-                    ("action", Some("android.intent.action.MAIN")) => main = true,
-                    ("category", Some("android.intent.category.LAUNCHER")) => launcher = true,
-                    _ => {}
-                }
-            }
-            main && launcher
-        })
-}
-
-fn is_descendant(elems: &[XmlElem], child: usize, ancestor: usize) -> bool {
-    let mut current = child;
-    while let Some(parent) = elems[current].parent {
-        if parent == ancestor {
-            return true;
-        }
-        current = parent;
-    }
-    false
-}
-
-// ---- 设备侧权限授予状态 ----
-
-pub use crate::apk::PackagePermissionStatus;
-
-/// 查询当前设备上该包的权限授予状态。
-pub fn fetch_package_permissions(serial: &str, package: &str) -> Result<PackagePermissionStatus> {
-    let output = new_command("adb")
-        .args(["-s", serial, "shell", "dumpsys", "package", package])
-        .output()
-        .context(text::text(ApkText::ErrRunDumpsysFailed))?;
-    if !output.status.success() {
-        bail!(text::format(
-            ApkText::ErrDumpsysNonZero,
-            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
-        ));
-    }
-    Ok(parse_package_permissions(&String::from_utf8_lossy(
-        &output.stdout,
-    )))
-}
-
-/// 解析 `install permissions:` 与 `runtime permissions:` 两段。
-/// 已知取舍：不查 appops，两段都没出现的权限按未授予处理；多用户时取首次出现的值。
-fn parse_package_permissions(text: &str) -> PackagePermissionStatus {
-    if !text.lines().any(|line| line.contains("Package [")) {
-        return PackagePermissionStatus::NotInstalled;
-    }
-
-    let mut install = std::collections::HashMap::new();
-    let mut runtime = std::collections::HashMap::new();
-    // None = 不在权限段内；Some(false) = install permissions；Some(true) = runtime permissions。
-    let mut section: Option<bool> = None;
-    for line in text.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("install permissions:") {
-            section = Some(false);
-            continue;
-        }
-        if trimmed.starts_with("runtime permissions:") {
-            section = Some(true);
-            continue;
-        }
-        let Some(is_runtime) = section else {
-            continue;
-        };
-        if trimmed.is_empty() {
-            continue;
-        }
-        if !line.starts_with(' ') {
-            section = None;
-            continue;
-        }
-        if let Some((permission, rest)) = trimmed.split_once(": granted=") {
-            let target = if is_runtime {
-                &mut runtime
-            } else {
-                &mut install
-            };
-            target
-                .entry(permission.to_string())
-                .or_insert_with(|| rest.starts_with("true"));
-        }
-    }
-    // runtime 段是实际授予状态，覆盖 install 段的默认值。
-    install.extend(runtime);
-    PackagePermissionStatus::Installed(install)
-}
-
 fn sanitize_device_dir_name(serial: &str) -> String {
     serial
         .chars()
@@ -1374,7 +966,9 @@ pub fn list_disk_info(serial: &str) -> Result<Vec<DiskInfo>> {
     Ok(disks)
 }
 
-use crate::device::{MemCategory, ProcessApps, ProcessDetail, RestartOutcome, RestartableApp, StopOutcome};
+use crate::device::{
+    MemCategory, ProcessApps, ProcessDetail, RestartOutcome, RestartableApp, StopOutcome,
+};
 pub use crate::device::{ProcessInfo, RuntimeInfo};
 
 pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
@@ -1395,7 +989,9 @@ pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
 
 fn parse_runtime_info(stdout: &str) -> RuntimeInfo {
     // 采用第二帧的一秒区间，避开 top 启动时过短的首帧统计窗口。
-    let stdout = stdout.rfind("Tasks:").map_or(stdout, |start| &stdout[start..]);
+    let stdout = stdout
+        .rfind("Tasks:")
+        .map_or(stdout, |start| &stdout[start..]);
     let mut info = RuntimeInfo::default();
     let mut cpu_scale = 1.;
     let mut cpu_matched = false;
@@ -1661,9 +1257,10 @@ fn parse_meminfo(stdout: &str, pid: &str) -> Option<ProcessDetail> {
         // 形如 ".so mmap  9216  128  8192  64 ..."：首个纯数字前是类别名，之后依次
         // PSS / Private Dirty / Private Clean / SwapPss。
         let tokens: Vec<&str> = trimmed.split_whitespace().collect();
-        let Some(first_number) = tokens.iter().position(|token| {
-            !token.is_empty() && token.bytes().all(|c| c.is_ascii_digit())
-        }) else {
+        let Some(first_number) = tokens
+            .iter()
+            .position(|token| !token.is_empty() && token.bytes().all(|c| c.is_ascii_digit()))
+        else {
             continue;
         };
         if first_number == 0 {
@@ -2084,302 +1681,8 @@ pub fn kill_process(serial: &str, process: &ProcessInfo) -> Result<StopOutcome> 
     )
 }
 
-pub fn parse_repo_manifest(repo_path: &str) -> Result<Vec<RepoProject>> {
-    let manifest_path = Path::new(repo_path).join(".repo/manifests/default.xml");
-    if !manifest_path.exists() {
-        bail!("{}", text::text(RepoText::NoManifestFile));
-    }
-
-    let content = std::fs::read_to_string(&manifest_path).with_context(|| {
-        text::format(
-            RepoText::ErrManifestRead,
-            &[("path", &manifest_path.display().to_string())],
-        )
-    })?;
-
-    let mut reader = Reader::from_str(&content);
-    reader.config_mut().trim_text(true);
-
-    let mut projects = Vec::new();
-    let mut buf = Vec::new();
-    let mut default_revision: Option<String> = None;
-
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == "default" => {
-                for attr in e.attributes().flatten() {
-                    if attr.key.as_ref() == "revision" {
-                        default_revision = attr
-                            .normalized_value(XmlVersion::Implicit1_0)
-                            .ok()
-                            .map(|v| v.into_owned());
-                    }
-                }
-            }
-            Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) if e.name().as_ref() == "project" => {
-                let mut path = None;
-                let mut name = None;
-                let mut revision = None;
-                for attr in e.attributes().flatten() {
-                    match attr.key.as_ref() {
-                        "path" => {
-                            path = attr
-                                .normalized_value(XmlVersion::Implicit1_0)
-                                .ok()
-                                .map(|v| v.into_owned())
-                        }
-                        "name" => {
-                            name = attr
-                                .normalized_value(XmlVersion::Implicit1_0)
-                                .ok()
-                                .map(|v| v.into_owned())
-                        }
-                        "revision" => {
-                            revision = attr
-                                .normalized_value(XmlVersion::Implicit1_0)
-                                .ok()
-                                .map(|v| v.into_owned())
-                        }
-                        _ => {}
-                    }
-                }
-                if let (Some(p), Some(n)) = (path, name) {
-                    let xml_branch = revision.or(default_revision.clone());
-                    projects.push(RepoProject {
-                        path: p,
-                        name: n,
-                        xml_branch,
-                        local_branch: None,
-                        actual_remote_branch: None,
-                        status_codes: Vec::new(),
-                    });
-                }
-            }
-            Ok(Event::Eof) => break,
-            Err(error) => {
-                let offset = (reader.error_position() as usize).min(content.len());
-                let line = content[..offset].bytes().filter(|b| *b == b'\n').count() + 1;
-                bail!(
-                    "{}：{}",
-                    text::format(RepoText::ErrManifestLine, &[("line", &line.to_string())]),
-                    error
-                )
-            }
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    Ok(projects)
-}
-
-pub fn fetch_single_project_branch(
-    repo_path: &str,
-    project_path: &str,
-) -> (Option<String>, Option<String>) {
-    let project_dir = Path::new(repo_path).join(project_path);
-    if !project_dir.exists() {
-        return (None, None);
-    }
-
-    let local = new_command("git")
-        .current_dir(&project_dir)
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string());
-
-    let remote = new_command("git")
-        .current_dir(&project_dir)
-        .args(["rev-parse", "--abbrev-ref", "@{upstream}"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string());
-
-    (local, remote)
-}
-
-pub fn disable_single_project_filemode_diff(repo_path: &str, project_path: &str) {
-    let project_dir = Path::new(repo_path).join(project_path);
-    if !project_dir.exists() {
-        return;
-    }
-
-    let _ = new_command("git")
-        .current_dir(&project_dir)
-        .args(["config", "core.filemode", "false"])
-        .output();
-}
-
-pub fn fetch_single_project_status_summary(
-    repo_path: &str,
-    project_path: &str,
-) -> Vec<GitStatusCode> {
-    let Ok(lines) = fetch_single_project_status_lines_ignoring_symlinks(repo_path, project_path)
-    else {
-        return Vec::new();
-    };
-    let mut unique = BTreeSet::new();
-
-    for line in lines {
-        let bytes = line.as_bytes();
-        if bytes.len() < 2 {
-            continue;
-        }
-        let x = bytes[0] as char;
-        let y = bytes[1] as char;
-        for code in map_git_status_chars(x, y) {
-            unique.insert(code);
-        }
-    }
-
-    unique.into_iter().collect()
-}
-
-pub fn fetch_single_project_status_lines(
-    repo_path: &str,
-    project_path: &str,
-) -> Result<Vec<String>> {
-    let project_dir = Path::new(repo_path).join(project_path);
-    if !project_dir.exists() {
-        return Ok(Vec::new());
-    }
-
-    let output = new_command("git")
-        .current_dir(&project_dir)
-        .args(["status", "-s"])
-        .output()
-        .context(text::text(RepoText::ErrRunGitStatus))?;
-    if !output.status.success() {
-        bail!(
-            "{}",
-            text::format(
-                RepoText::ErrGitStatusNonZero,
-                &[(
-                    "error",
-                    &String::from_utf8_lossy(&output.stderr).trim().to_string()
-                )],
-            )
-        );
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| line.trim_end().to_string())
-        .filter(|line| !line.is_empty())
-        .collect())
-}
-
-pub fn fetch_single_project_status_lines_ignoring_symlinks(
-    repo_path: &str,
-    project_path: &str,
-) -> Result<Vec<String>> {
-    let lines = fetch_single_project_status_lines(repo_path, project_path)?;
-    let project_dir = Path::new(repo_path).join(project_path);
-    Ok(lines
-        .into_iter()
-        .filter(|line| {
-            parse_git_status_path(line)
-                .as_deref()
-                .is_none_or(|p| !is_tracked_symlink_path(&project_dir, p))
-        })
-        .collect())
-}
-
-fn map_git_status_chars(x: char, y: char) -> Vec<GitStatusCode> {
-    let mut codes = BTreeSet::new();
-
-    if x == '?' && y == '?' {
-        codes.insert(GitStatusCode::Untracked);
-    }
-
-    for ch in [x, y] {
-        match ch {
-            'A' => {
-                codes.insert(GitStatusCode::Added);
-            }
-            'M' => {
-                codes.insert(GitStatusCode::Modified);
-            }
-            'D' => {
-                codes.insert(GitStatusCode::Deleted);
-            }
-            'R' => {
-                codes.insert(GitStatusCode::Renamed);
-            }
-            'C' => {
-                codes.insert(GitStatusCode::Copied);
-            }
-            'U' => {
-                codes.insert(GitStatusCode::Unmerged);
-            }
-            _ => {}
-        }
-    }
-
-    codes.into_iter().collect()
-}
-
-fn parse_git_status_path(line: &str) -> Option<String> {
-    let mut chars = line.chars();
-    chars.next()?;
-    chars.next()?;
-    let rest: String = chars.collect();
-    let raw = rest.trim_start();
-    if raw.is_empty() {
-        return None;
-    }
-
-    let candidate = if let Some((_, dst)) = raw.split_once(" -> ") {
-        dst.trim()
-    } else {
-        raw
-    };
-    if candidate.is_empty() {
-        return None;
-    }
-
-    Some(strip_wrapping_quotes(candidate))
-}
-
-fn strip_wrapping_quotes(value: &str) -> String {
-    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
-        value[1..value.len() - 1].to_string()
-    } else {
-        value.to_string()
-    }
-}
-
-fn is_tracked_symlink_path(project_dir: &Path, relative_path: &str) -> bool {
-    let output = new_command("git")
-        .current_dir(project_dir)
-        .args(["ls-files", "--stage", "--", relative_path])
-        .output();
-
-    let Ok(output) = output else {
-        return false;
-    };
-    if !output.status.success() {
-        return false;
-    }
-
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .any(|mode| mode == "120000")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        ComponentKind, PackagePermissionStatus, parse_manifest_xmltree, parse_package_permissions,
-        parse_repo_manifest, parse_sha1_sha256,
-    };
-
     #[test]
     fn runtime_cpu_uses_same_machine_time_for_process_and_system() {
         let first = "Tasks: 1 total\n800%cpu 800%user 0%sys 0%idle\nPID USER PR NI VIRT RES SHR S %CPU %MEM TIME+ ARGS\n9588 u0_a317 10 -10 8G 714M 280M S 800 12.4 1:00 com.mxnavi.travel.assistant\n";
@@ -2391,164 +1694,7 @@ mod tests {
         assert_eq!(info.cpu_system, 6.5);
         assert_eq!(info.cpu_idle, 76.375);
     }
-
-    #[test]
-    fn fingerprint_parses_apksigner_and_keytool_formats() {
-        let apksigner = "Signer #1 certificate DN: CN=Aurelien Schiltz, OU=Unknown, O=SocialChain\n\
-             Signer #1 certificate SHA-256 digest: edf0ff488ec65fe2626b36ca21311dc8c1119339734ec363d31e053d724ad479\n\
-             Signer #1 certificate SHA-1 digest: 968b5c651cb9ced6f0b0edc6cc71e5cf0c6e7aec\n\
-             Signer #1 certificate MD5 digest: afc52658cf09982da85cbd89be138e6a";
-        assert_eq!(
-            parse_sha1_sha256(apksigner),
-            Some((
-                "968b5c651cb9ced6f0b0edc6cc71e5cf0c6e7aec".into(),
-                "edf0ff488ec65fe2626b36ca21311dc8c1119339734ec363d31e053d724ad479".into(),
-            ))
-        );
-
-        let keytool = "Certificate fingerprints:\n\t SHA1: 96:8B:5C:65\n\t SHA256: ED:F0:FF:48";
-        assert_eq!(
-            parse_sha1_sha256(keytool),
-            Some(("96:8B:5C:65".into(), "ED:F0:FF:48".into()))
-        );
-
-        assert_eq!(parse_sha1_sha256("未签名的 jar 文件"), None);
-    }
-
-    const XMLTREE: &str = r#"N: android=http://schemas.android.com/apk/res/android (line=2)
-  E: manifest (line=2)
-    A: http://schemas.android.com/apk/res/android:versionCode(0x0101021b)=1
-    A: package="com.example.demo"
-    E: uses-permission (line=4)
-      A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.INTERNET" (Raw: "android.permission.INTERNET")
-    E: uses-permission (line=5)
-      A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.CAMERA" (Raw: "android.permission.CAMERA")
-    E: application (line=7)
-      A: http://schemas.android.com/apk/res/android:label(0x01010001)="Demo" (Raw: "Demo")
-      E: service (line=9)
-        A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.example.demo.SyncService" (Raw: "com.example.demo.SyncService")
-      E: activity (line=11)
-        A: http://schemas.android.com/apk/res/android:name(0x01010003)=".MainActivity" (Raw: ".MainActivity")
-        A: http://schemas.android.com/apk/res/android:exported(0x01010010)=(type 0x12)0xffffffff
-        E: intent-filter (line=12)
-          E: action (line=13)
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")
-          E: category (line=14)
-            A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.category.LAUNCHER" (Raw: "android.intent.category.LAUNCHER")
-      E: receiver (line=16)
-        A: http://schemas.android.com/apk/res/android:name(0x01010003)=".BootReceiver" (Raw: ".BootReceiver")
-        A: http://schemas.android.com/apk/res/android:exported(0x01010010)=(type 0x12)0x0
-      E: provider (line=18)
-        A: http://schemas.android.com/apk/res/android:name(0x01010003)=".DataProvider" (Raw: ".DataProvider")
-        A: http://schemas.android.com/apk/res/android:exported(0x01010010)=(type 0x12)0xffffffff
-"#;
-
-    #[test]
-    fn manifest_parses_components_and_permissions() {
-        let manifest = parse_manifest_xmltree(XMLTREE).unwrap();
-
-        assert_eq!(manifest.package, "com.example.demo");
-        assert_eq!(
-            manifest.permissions,
-            vec!["android.permission.INTERNET", "android.permission.CAMERA"]
-        );
-        let summary: Vec<_> = manifest
-            .components
-            .iter()
-            .map(|component| {
-                (
-                    component.kind,
-                    component.name.as_str(),
-                    component.exported,
-                    component.entry,
-                )
-            })
-            .collect();
-        assert_eq!(
-            summary,
-            vec![
-                (
-                    ComponentKind::Activity,
-                    "com.example.demo.MainActivity",
-                    true,
-                    true
-                ),
-                (
-                    ComponentKind::Service,
-                    "com.example.demo.SyncService",
-                    false,
-                    false
-                ),
-                (
-                    ComponentKind::Receiver,
-                    "com.example.demo.BootReceiver",
-                    false,
-                    false
-                ),
-                (
-                    ComponentKind::Provider,
-                    "com.example.demo.DataProvider",
-                    true,
-                    false
-                ),
-            ]
-        );
-    }
-
-    #[test]
-    fn manifest_without_manifest_element_is_unparsable() {
-        assert!(parse_manifest_xmltree("E: resources (line=1)\n").is_none());
-    }
-
-    const DUMPSYS: &str = r#"Packages:
-  Package [com.example.demo] (abc123):
-    userId=10123
-    install permissions:
-      android.permission.INTERNET: granted=true, flags=[ INSTALLED ]
-      android.permission.CAMERA: granted=false, flags=[ RESTRICTED ]
-    User 0: 
-      runtime permissions:
-        android.permission.CAMERA: granted=true, flags=[ USER_SET ]
-"#;
-
-    #[test]
-    fn dumpsys_grant_state_prefers_runtime_section() {
-        let status = parse_package_permissions(DUMPSYS);
-        let PackagePermissionStatus::Installed(granted) = status else {
-            panic!("expected installed");
-        };
-        assert_eq!(granted.get("android.permission.INTERNET"), Some(&true));
-        assert_eq!(granted.get("android.permission.CAMERA"), Some(&true));
-    }
-
-    #[test]
-    fn dumpsys_without_package_section_is_not_installed() {
-        assert_eq!(
-            parse_package_permissions("Unable to find package: com.missing\n"),
-            PackagePermissionStatus::NotInstalled
-        );
-    }
-
-    #[test]
-    fn manifest_parse_error_reports_line_number() {
-        let repo = std::env::temp_dir().join(format!("fka-manifest-{}", std::process::id()));
-        let manifests = repo.join(".repo/manifests");
-        std::fs::create_dir_all(&manifests).unwrap();
-        std::fs::write(
-            manifests.join("default.xml"),
-            "<manifest>\n  <project path=\"a\" name=\"a\">\n</manifest>\n",
-        )
-        .unwrap();
-
-        let error = parse_repo_manifest(&repo.to_string_lossy())
-            .unwrap_err()
-            .to_string();
-        let _ = std::fs::remove_dir_all(&repo);
-
-        assert!(error.contains("第 3 行"), "unexpected error: {error}");
-    }
 }
-
 #[cfg(test)]
 mod device_files_tests {
     use super::*;
@@ -2910,10 +2056,32 @@ mod signature_progress_tests {
         assert_eq!(detail.graphics_kb, 32768);
         assert_eq!(detail.system_kb, 22912);
         assert_eq!(detail.total_pss_kb, 157052);
-        let names: Vec<&str> = detail.categories.iter().map(|row| row.name.as_str()).collect();
-        assert_eq!(names, ["Native Heap", "Dalvik Heap", ".so mmap", "EGL mtrack", "Unknown", "TOTAL"]);
+        let names: Vec<&str> = detail
+            .categories
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Native Heap",
+                "Dalvik Heap",
+                ".so mmap",
+                "EGL mtrack",
+                "Unknown",
+                "TOTAL"
+            ]
+        );
         let so = &detail.categories[2];
-        assert_eq!((so.pss_kb, so.private_dirty_kb, so.private_clean_kb, so.swap_pss_kb), (9216, 128, 8192, 64));
+        assert_eq!(
+            (
+                so.pss_kb,
+                so.private_dirty_kb,
+                so.private_clean_kb,
+                so.swap_pss_kb
+            ),
+            (9216, 128, 8192, 64)
+        );
     }
 
     #[test]
@@ -2941,7 +2109,10 @@ mod signature_progress_tests {
              VmRSS:\t  214532 kB\nVmSwap:\t    8192 kB\nThreads:\t42\n";
         let mut detail = crate::device::ProcessDetail::default();
         super::parse_proc_status(status, &mut detail);
-        assert_eq!((detail.rss_kb, detail.vm_swap_kb, detail.threads), (214532, 8192, 42));
+        assert_eq!(
+            (detail.rss_kb, detail.vm_swap_kb, detail.threads),
+            (214532, 8192, 42)
+        );
         assert_eq!(
             super::parse_start_time("2026-12-09 10:24:31.665000000 +0800"),
             "10:24:31"

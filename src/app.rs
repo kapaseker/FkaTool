@@ -84,26 +84,10 @@ impl ToolReport {
 }
 
 fn probe_tool(tool: &'static str) -> ToolStatus {
-    // aapt2 常不在 PATH 上，走与解析清单相同的回退（PATH → apksigner 同目录），
-    // 否则工具面板显示 ✗ 而 APK 清单实际可用。
-    let path = if tool == strings::TOOL_AAPT2 {
-        platform::aapt2_path()
-            .map(|path| path.to_string_lossy().to_string())
-            .unwrap_or_default()
-    } else {
-        match platform::new_command("cmd")
-            .args(["/c", "where", tool])
-            .output()
-        {
-            Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .trim()
-                .to_string(),
-            _ => String::new(),
-        }
-    };
+    let path = crate::os::current_platform()
+        .find_tool(tool)
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let version = probe_version(tool, &path);
     ToolStatus {
         name: tool,
@@ -129,20 +113,10 @@ fn probe_version(tool: &'static str, path: &str) -> Option<String> {
     if path.is_empty() {
         return None;
     }
-    // aapt2 可能不在 PATH 上（由 `aapt2_path` 回退到 build-tools），直接执行探测到的路径；
-    // 其余工具交给 cmd，兼容 `apksigner.bat` 这类批处理。
-    let output = if tool == strings::TOOL_AAPT2 {
-        platform::new_command(path)
-            .args(version_args(tool)?)
-            .output()
-            .ok()?
-    } else {
-        platform::new_command("cmd")
-            .args(["/c", tool])
-            .args(version_args(tool)?)
-            .output()
-            .ok()?
-    };
+    let output = platform::new_command(path)
+        .args(version_args(tool)?)
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -388,8 +362,7 @@ impl gpui::Render for AppShell {
         let device_dialogs = if matches!(self.page, Page::Device) {
             Vec::new()
         } else {
-            self.device_page
-                .update(cx, |page, cx| page.dialogs(&t, cx))
+            self.device_page.update(cx, |page, cx| page.dialogs(&t, cx))
         };
 
         let refresh = cx.listener(|shell, _, _, cx| shell.refresh_tools(true, cx));
@@ -406,7 +379,15 @@ impl gpui::Render for AppShell {
             .flex_col()
             .size_full()
             .bg(t.bg)
-            .child(title_bar::title_bar(&t))
+            // Linux 的窗口管理器可能已绘制标题栏，避免出现两套窗口按钮。
+            .children(
+                (!cfg!(target_os = "linux")
+                    || matches!(
+                        _window.window_decorations(),
+                        gpui::Decorations::Client { .. }
+                    ))
+                .then(|| title_bar::title_bar(&t)),
+            )
             .child(
                 gpui::div()
                     .flex()
@@ -468,8 +449,14 @@ mod tests {
     #[test]
     fn shell_labels_come_from_text_resources() {
         assert_eq!(
-            [Page::Device, Page::Startup, Page::Apk, Page::Repo, Page::Settings]
-                .map(Page::label),
+            [
+                Page::Device,
+                Page::Startup,
+                Page::Apk,
+                Page::Repo,
+                Page::Settings
+            ]
+            .map(Page::label),
             ["设备", "启动", "APK", "仓库", "设置"]
         );
 

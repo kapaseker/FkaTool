@@ -1,4 +1,4 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::sync::Arc;
 
@@ -8,11 +8,15 @@ use fka_tool::resource::assets::Assets;
 use fka_tool::resource::text;
 use fka_tool::resource::text::ShellText;
 use fka_tool::ui;
-use gpui_kit::gpui::{Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
+use gpui_kit::gpui::{
+    Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, point, px, size,
+};
 use gpui_kit::{AppContext, application, init, open_window};
 
 fn window_options() -> WindowOptions {
     WindowOptions {
+        #[cfg(target_os = "linux")]
+        app_id: Some("fkatool".into()),
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(
             point(px(120.), px(80.)),
             size(px(1180.), px(760.)),
