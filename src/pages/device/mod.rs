@@ -1065,26 +1065,15 @@ impl DevicePage {
                         .border_color(t.input_border)
                         .bg(t.input_bg)
                         .hover(|s| s.border_color(t.control_border_hover))
+                        .pr(px(4.))
                         .child(entry)
-                        .child(
-                            gpui_kit::base::Button::new(ElementId::from(format!("wifi-delete-{index}")))
-                                .group("wifi-delete")
-                                .w(px(32.))
-                                .h_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .press_feedback(t.danger_pressed)
-                                .on_click(delete)
-                                .child(
-                                    gpui::svg()
-                                        .path(Icon::Trash.path())
-                                        .size(px(13.))
-                                        .text_color(t.text_weak)
-                                        .group_hover("wifi-delete", |s| s.text_color(t.error)),
-                                ),
-                        ),
+                        .child(button::icon_small(
+                            ElementId::from(format!("wifi-delete-{index}")),
+                            Icon::Trash,
+                            t.error,
+                            t,
+                            delete,
+                        )),
                 );
             }
             body = body.child(hist);
