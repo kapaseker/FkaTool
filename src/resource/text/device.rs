@@ -46,6 +46,8 @@ pub enum DeviceText {
     FilesMissing,
     FilesNotDirectory,
     FilesDenied,
+    // 文件右键菜单
+    CopyPath,
     // 文件传输（推送 / 拉取）
     PushDir,
     PushFile,
@@ -284,6 +286,7 @@ impl DeviceText {
         DeviceText::FilesMissing,
         DeviceText::FilesNotDirectory,
         DeviceText::FilesDenied,
+        DeviceText::CopyPath,
         DeviceText::PushDir,
         DeviceText::PushFile,
         DeviceText::PullTo,
@@ -512,6 +515,7 @@ impl TextEntry for DeviceText {
             DeviceText::FilesMissing => "目录不存在",
             DeviceText::FilesNotDirectory => "目标不是目录",
             DeviceText::FilesDenied => "权限不足",
+            DeviceText::CopyPath => "复制路径",
             DeviceText::FilesUnsupported => "设备返回了无法识别的文件信息",
             DeviceText::TabPerf => "性能",
             // 文件传输

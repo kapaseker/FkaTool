@@ -30,11 +30,11 @@ use crate::device::{
 };
 use crate::resource::{
     icons::Icon,
-    text::{self, DeviceText},
+    text::{self, CommonText, DeviceText},
 };
 use crate::ui::{
     button, input, metrics, panel, scrollbar, table, theme,
-    toast::{TaskResult, TaskToast},
+    toast::{self, TaskResult, TaskToast},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -149,7 +149,7 @@ fn show_transfer_result(
     );
 }
 
-/// 右键目标（拉取资格检查通过后才会渲染菜单）。
+/// 右键目标（菜单同步弹出，"拉取"项待 pullable 资格检查通过后追加）。
 #[derive(Clone)]
 struct MenuTarget {
     path: String,
@@ -160,6 +160,7 @@ struct MenuTarget {
 
 #[derive(Clone, Copy)]
 enum FileAction {
+    CopyPath,
     Install,
     Pull,
 }
@@ -697,6 +698,13 @@ impl FilesTab {
         self.menu_pos = None;
     }
 
+    /// 复制设备绝对路径到剪贴板（无设备往返，同步完成）。
+    fn copy_path(&mut self, target: MenuTarget, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(target.path));
+        toast::success(window, cx, text::text(CommonText::Copied));
+    }
+
     fn open_menu(&mut self, target: MenuTarget, mouse: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
@@ -707,9 +715,14 @@ impl FilesTab {
             && !self
                 .installing
                 .contains(&(serial.clone(), target.path.clone()));
-        self.menu = can_install.then(|| FileMenu {
+        // "复制路径"无设备依赖，同步入菜单；"拉取"待 pullable 检查通过后追加。
+        let mut actions = vec![FileAction::CopyPath];
+        if can_install {
+            actions.push(FileAction::Install);
+        }
+        self.menu = Some(FileMenu {
             target: target.clone(),
-            actions: vec![FileAction::Install],
+            actions,
         });
         // 菜单左上角：x 跟随鼠标，y 取被右键行的下边缘。行等高（TABLE_ROW_H），
         // 由列表容器顶边（canvas 实测，含滚动偏移）与鼠标 y 反推所在行的底边。
@@ -734,13 +747,10 @@ impl FilesTab {
                 {
                     return;
                 }
-                this.menu
-                    .get_or_insert_with(|| FileMenu {
-                        target,
-                        actions: Vec::new(),
-                    })
-                    .actions
-                    .push(FileAction::Pull);
+                // generation 未变则本菜单必然仍在且带 CopyPath 首项，直接追加拉取项。
+                if let Some(menu) = this.menu.as_mut() {
+                    menu.actions.push(FileAction::Pull);
+                }
                 cx.notify();
             });
         })
@@ -1195,6 +1205,7 @@ fn context_menu(
         .border_color(t.border)
         .children(menu.actions.into_iter().map(|action| {
             let (id, icon, label) = match action {
+                FileAction::CopyPath => ("files-menu-copy-path", Icon::Copy, DeviceText::CopyPath),
                 FileAction::Install => ("files-menu-install", Icon::App, DeviceText::InstallApk),
                 FileAction::Pull => ("files-menu-pull", Icon::Download, DeviceText::PullTo),
             };
@@ -1216,6 +1227,7 @@ fn context_menu(
                 .press_feedback(t.pressed)
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| match action {
+                        FileAction::CopyPath => this.copy_path(target.clone(), window, cx),
                         FileAction::Install => this.install(target.clone(), window, cx),
                         FileAction::Pull => this.pull(target.clone(), window, cx),
                     }),
@@ -2053,9 +2065,9 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn non_apk_menu_requires_pullable_check_to_pass(cx: &mut gpui_kit::TestAppContext) {
-        let (window, tab, backend) = setup(cx);
-        // 检查未通过（不可拉取）：可用菜单项为空 → 不渲染菜单。
+    fn pull_item_requires_pullable_check_to_pass(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _tab, backend) = setup(cx);
+        // 检查未通过（不可拉取）：菜单仍立即弹出，但只有"复制路径"、无"拉取"。
         backend.configure(TransferStub {
             pullable: Some(Ok(false)),
             ..Default::default()
@@ -2064,34 +2076,41 @@ mod tests {
             right_click(window, "files-entry-a.txt", cx);
         });
         cx.run_until_parked();
-        drive(cx, window, |window, cx| {
-            assert!(window.try_find("files-context-menu").is_none());
-            assert!(tab.read(cx).menu.is_none());
+        drive(cx, window, |window, _cx| {
+            assert!(window.try_find("files-context-menu").is_some());
+            assert!(window.try_find("files-menu-copy-path").is_some());
+            assert!(window.try_find("files-menu-pull").is_none());
         });
-        // 检查失败：同样没有可用项，不显示菜单，也不新增错误提示。
+        // 检查失败：同样只有复制项，不新增错误提示。
         backend.configure(TransferStub {
             pullable: Some(Err("设备离线".into())),
             ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            window.click("files-menu-scrim", cx); // 先关闭上一轮残留菜单再重新右键
         });
         drive(cx, window, |window, cx| {
             right_click(window, "files-entry-a.txt", cx);
         });
         cx.run_until_parked();
         drive(cx, window, |window, _cx| {
-            assert!(window.try_find("files-context-menu").is_none());
+            assert!(window.try_find("files-menu-copy-path").is_some());
+            assert!(window.try_find("files-menu-pull").is_none());
             assert!(window.try_find("files-path-error").is_none());
         });
-        // 检查通过：菜单与唯一菜单项出现；点击菜单项外的左键关闭菜单。
+        // 检查通过：追加拉取项；点击菜单项外的左键关闭菜单。
         backend.configure(TransferStub {
             pullable: Some(Ok(true)),
             ..Default::default()
+        });
+        drive(cx, window, |window, cx| {
+            window.click("files-menu-scrim", cx); // 先关闭上一轮残留菜单再重新右键
         });
         drive(cx, window, |window, cx| {
             right_click(window, "files-entry-a.txt", cx);
         });
         cx.run_until_parked();
         drive(cx, window, |window, cx| {
-            assert!(window.try_find("files-context-menu").is_some());
             assert!(window.try_find("files-menu-pull").is_some());
             assert!(crate::resource::text::has(
                 &crate::resource::text::rendered_texts(window),
@@ -2102,6 +2121,34 @@ mod tests {
         cx.run_until_parked();
         drive(cx, window, |window, _cx| {
             assert!(window.try_find("files-context-menu").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn copy_path_item_shows_immediately_and_copies(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            pullable: Some(Err("不应参与复制".into())),
+            ..Default::default()
+        });
+        // 右键目录：菜单与"复制路径"同帧出现，不等 pullable 检查。
+        drive(cx, window, |window, cx| {
+            right_click(window, "files-entry-z-dir", cx);
+            assert!(window.try_find("files-menu-copy-path").is_some());
+            assert!(window.try_find("files-menu-pull").is_none());
+            window.click("files-menu-copy-path", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            assert!(window.try_find("files-context-menu").is_none());
+            assert!(crate::resource::text::has(
+                &crate::resource::text::rendered_texts(window),
+                text::text(CommonText::Copied)
+            ));
+            // 剪贴板回读校验；无剪贴板的测试环境返回 None 时跳过。
+            if let Some(item) = cx.read_from_clipboard() {
+                assert_eq!(item.text().as_deref(), Some("/z-dir"));
+            }
         });
     }
 
@@ -2120,7 +2167,13 @@ mod tests {
         });
         cx.run_until_parked();
         drive(cx, window, |window, cx| {
-            assert!(window.try_find("files-context-menu").is_none());
+            // 目录形态的 folder.apk：不可安装且检查失败，菜单仅剩"复制路径"。
+            assert!(window.try_find("files-menu-copy-path").is_some());
+            assert!(window.try_find("files-menu-install").is_none());
+            assert!(window.try_find("files-menu-pull").is_none());
+            window.click("files-menu-scrim", cx); // 先关闭 folder.apk 的残留菜单
+        });
+        drive(cx, window, |window, cx| {
             right_click(window, "files-entry-demo.APK", cx);
         });
         cx.run_until_parked();
@@ -2135,7 +2188,10 @@ mod tests {
         });
         cx.run_until_parked();
         drive(cx, window, |window, _| {
-            assert!(window.try_find("files-context-menu").is_none());
+            // 安装中再次右键：仍有"复制路径"，但安装与拉取项不可用。
+            assert!(window.try_find("files-menu-copy-path").is_some());
+            assert!(window.try_find("files-menu-install").is_none());
+            assert!(window.try_find("files-menu-pull").is_none());
         });
         assert_eq!(
             *backend.installs.lock().unwrap(),
@@ -2557,7 +2613,9 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(backend.picks(), ["files"]);
         drive(cx, window, |window, cx| {
-            assert!(window.try_find("files-context-menu").is_none());
+            // 传输中右键：菜单可弹出但仅"复制路径"，拉取项不追加。
+            assert!(window.try_find("files-menu-copy-path").is_some());
+            assert!(window.try_find("files-menu-pull").is_none());
             tab.update(cx, |tab, cx| {
                 tab.on_deactivate();
                 tab.on_activate("two".into(), cx);
