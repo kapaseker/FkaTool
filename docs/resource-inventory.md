@@ -12,14 +12,14 @@
 - 模板中除占位符外不出现字面 `{` `}`；每个领域带 `ALL` 数组与两条遍历单测（模板↔参数一致、En 回退），断言逻辑收在 `text/mod.rs` 的 `#[cfg(test)]` 共享助手（`assert_templates_match_params` / `assert_falls_back_to_zh`），各域只调用；页面离屏测试的 `rendered_texts` / `has` 助手同样共享于此。
 - OS 差异文字在 `zh()` 定义处 `cfg!` 选择（如 `StartupText::FileFilterHint` 的 `*.exe`、`RepoText::ManifestFile` 的路径分隔符），调用方使用同一 ID。
 
-### 领域清单（共 242 条）
+### 领域清单（共 245 条）
 
 | 领域 | 文件 | 条目 | 覆盖范围 | 消费方 |
 |---|---|---|---|---|
 | `StartupText` | `text/startup.rs` | 19 | 启动页列表/弹窗/占位符/校验与保存删除 toast 错误 | `pages/startup.rs` |
 | `ShellText` | `text/shell.rs` | 15 | 应用名/版本模板、rail 导航 4 项、工具弹窗、状态栏轮播、adb 缺失错误 | `app.rs`、`ui/rail.rs`、`ui/status_bar.rs` |
 | `CommonText` | `text/common.rs` | 15 | 共享组件通用词（重试/刷新/关闭）+ 原 `strings` 跨页共享词（保存/取消/编辑/删除/确认/编辑模式/名称/目录/条目计数/已复制/SHA1/SHA256） | `ui/table.rs`、工具弹窗、`pages/*` |
-| `DeviceText` | `text/device.rs` | 120 | 设备页 Tab/设备列/概览/签名/WiFi/属性/权限/磁盘/性能/结束进程，及 platform 设备域全部错误 | `pages/device/*`、`platform.rs` |
+| `DeviceText` | `text/device.rs` | 123 | 设备页 Tab/设备列/概览/签名/WiFi/属性/权限/磁盘/性能/结束进程，及 platform 设备域全部错误 | `pages/device/*`、`platform.rs` |
 | `ApkText` | `text/apk.rs` | 32 | APK 页 picker/签名/组件/权限面板、表头、tag、空态，及 aapt2/dumpsys 错误 | `pages/apk.rs`、`platform.rs` |
 | `RepoText` | `text/repo.rs` | 41 | 仓库列表/详情/Manifest/git status/弹窗/toast 错误、分支列头、OS 差异 manifest 路径 | `pages/repo/*`、`platform.rs` |
 

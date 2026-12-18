@@ -104,7 +104,7 @@ mod native {
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::NativeApkBackend;
 
-#[cfg(any(target_arch = "wasm32", feature = "ui-test"))]
+#[cfg(any(test, target_arch = "wasm32", feature = "ui-test"))]
 pub mod example {
     use super::*;
     use std::collections::HashMap;

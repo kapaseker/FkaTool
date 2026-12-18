@@ -234,6 +234,22 @@ impl Db {
         }
         Ok(())
     }
+    pub fn delete_wifi_address(&self, addr: &str) -> Result<()> {
+        let mut addresses = self.get_wifi_addresses()?;
+        addresses.retain(|entry| entry != addr);
+        self.set_setting("wifi_adb_history", &addresses.join("\n"))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn delete_wifi_address_matches_the_whole_endpoint() {
+    let db = Db::in_memory().unwrap();
+    for address in ["10.0.0.1:5555", "10.0.0.1:5556", "10.0.0.2:5555"] {
+        db.save_wifi_address(address).unwrap();
+    }
+    db.delete_wifi_address("10.0.0.1:5556").unwrap();
+    assert_eq!(db.get_wifi_addresses().unwrap(), ["10.0.0.1:5555", "10.0.0.2:5555"]);
 }
 
 /// 解析用户数据库路径为 `%LOCALAPPDATA%\FkaTool\data.db`，并确保目录存在。

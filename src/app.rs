@@ -264,6 +264,14 @@ impl AppShell {
     }
 
     #[cfg(feature = "ui-test")]
+    pub(crate) fn device_search_state_for_test(
+        &self,
+        cx: &gpui_kit::gpui::App,
+    ) -> (String, String, Vec<String>) {
+        self.device_page.read(cx).search_state_for_test(cx)
+    }
+
+    #[cfg(feature = "ui-test")]
     pub fn show_files_loading_for_test(&mut self, cx: &mut Context<Self>) {
         self.device_page
             .update(cx, |page, cx| page.show_files_loading_for_test(cx));

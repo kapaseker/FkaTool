@@ -70,7 +70,8 @@ pub fn field(
                     t.text_faint,
                     t,
                     move |_event, window, cx| {
-                        clear_input.update(cx, |state, cx| state.set_value("", window, cx));
+                        // 清除是用户编辑，需发出 Change，让搜索等订阅者同步更新。
+                        clear_input.update(cx, |state, cx| state.replace_all("", window, cx));
                     },
                 )
                 .focusable(false),

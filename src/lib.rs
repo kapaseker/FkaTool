@@ -5,6 +5,11 @@ pub mod apk;
 pub mod app;
 pub mod db;
 pub mod device;
+// 在离屏测试中复用真实原型后端，验证共用页面的演示交互。
+#[cfg(test)]
+#[path = "../ue/preview/src/demo_device.rs"]
+#[allow(dead_code)]
+pub(crate) mod demo_device;
 pub mod launcher;
 pub mod pages;
 pub mod platform;

@@ -1,4 +1,8 @@
-use std::{collections::HashMap, future::pending, sync::Mutex};
+use std::{
+    collections::HashMap,
+    future::pending,
+    sync::{Arc, Mutex},
+};
 
 use crate::{
     apk::example,
@@ -44,6 +48,7 @@ pub struct DemoDeviceBackend {
     pub transfer_failure: Mutex<bool>,
     pub runtime: Mutex<Scenario>,
     pub wifi: Mutex<Scenario>,
+    wifi_addresses: Arc<Mutex<Option<Vec<String>>>>,
     pub detail: Mutex<DetailScenario>,
     detail_calls: Mutex<u32>,
     settings: Mutex<HashMap<String, String>>,
@@ -582,17 +587,43 @@ impl DeviceBackend for DemoDeviceBackend {
 
     fn connect_wifi<'a>(&self, address: &'a str) -> DeviceTask<'a, String> {
         let scenario = *self.wifi.lock().unwrap();
+        let history = self.wifi_addresses.clone();
         Box::pin(async move {
             match scenario {
                 Scenario::Loading => pending().await,
                 Scenario::Error => Err(format!("无法连接到 {address}")),
-                _ => Ok(address.into()),
+                _ => {
+                    let address = if address.contains(':') {
+                        address.to_string()
+                    } else {
+                        format!("{address}:5555")
+                    };
+                    let mut history = history.lock().unwrap();
+                    let addresses = history.get_or_insert_with(sample_wifi_addresses);
+                    if !addresses.contains(&address) {
+                        addresses.push(address.clone());
+                    }
+                    Ok(address)
+                }
             }
         })
     }
 
     fn wifi_history(&self) -> Vec<String> {
-        vec!["192.168.1.36:5555".into(), "10.0.0.88:5555".into()]
+        self.wifi_addresses
+            .lock()
+            .unwrap()
+            .get_or_insert_with(sample_wifi_addresses)
+            .clone()
+    }
+
+    fn delete_wifi_address(&self, address: &str) -> Result<(), String> {
+        self.wifi_addresses
+            .lock()
+            .unwrap()
+            .get_or_insert_with(sample_wifi_addresses)
+            .retain(|entry| entry != address);
+        Ok(())
     }
 
     fn setting(&self, key: &str) -> Option<String> {
@@ -605,6 +636,10 @@ impl DeviceBackend for DemoDeviceBackend {
             .unwrap()
             .insert(key.into(), value.into());
     }
+}
+
+fn sample_wifi_addresses() -> Vec<String> {
+    vec!["192.168.1.36:5555".into(), "10.0.0.88:5555".into()]
 }
 
 fn sample_properties(serial: &str) -> Vec<DeviceProp> {    let model = if serial == example::DEVICE {

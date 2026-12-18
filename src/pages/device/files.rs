@@ -1536,6 +1536,9 @@ mod tests {
         fn wifi_history(&self) -> Vec<String> {
             unimplemented!()
         }
+        fn delete_wifi_address(&self, _: &str) -> Result<(), String> {
+            unimplemented!()
+        }
         fn setting(&self, _: &str) -> Option<String> {
             unimplemented!()
         }

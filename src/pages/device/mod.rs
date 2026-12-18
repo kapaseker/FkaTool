@@ -78,6 +78,7 @@ pub struct DevicePage {
     devices_generation: u64,
     devices_task: Option<Task<()>>,
     selected: Option<String>,
+    pending_device: Option<String>,
     search: Entity<InputState>,
     query: String,
     /// 设备选择弹窗是否打开（由 AppShell 跨页渲染）。
@@ -94,6 +95,7 @@ pub struct DevicePage {
     wifi_open: bool,
     wifi_input: Entity<InputState>,
     wifi_history: Vec<String>,
+    wifi_history_task: Option<Task<()>>,
     wifi_connecting: bool,
     wifi_error: Option<String>,
     wifi_task: Option<Task<()>>,
@@ -114,6 +116,7 @@ impl DevicePage {
         cx.subscribe(&search, |this, _input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.query = this.search.read(cx).value().to_string();
+                this.validate_pending_device();
                 cx.notify();
             }
         })
@@ -134,6 +137,7 @@ impl DevicePage {
             devices_generation: 0,
             devices_task: None,
             selected: None,
+            pending_device: None,
             search,
             query: String::new(),
             dialog_open: false,
@@ -142,6 +146,7 @@ impl DevicePage {
             wifi_open: false,
             wifi_input,
             wifi_history: Vec::new(),
+            wifi_history_task: None,
             wifi_connecting: false,
             wifi_error: None,
             wifi_task: None,
@@ -365,6 +370,9 @@ impl DevicePage {
                             .and_then(|serial| self.online_device(serial))
                             .map(|device| device.serial.clone());
                         if let Some(serial) = hit {
+                            if self.dialog_open {
+                                self.pending_device = Some(serial.clone());
+                            }
                             self.selected = Some(serial);
                             self.activate_tab(cx);
                         }
@@ -379,7 +387,25 @@ impl DevicePage {
                 self.selected = None;
             }
         }
+        self.validate_pending_device();
         cx.notify();
+    }
+
+    fn matches_search(device: &DeviceInfo, query: &str) -> bool {
+        query.is_empty()
+            || device.serial.to_lowercase().contains(query)
+            || device.model.as_ref().is_some_and(|model| model.to_lowercase().contains(query))
+    }
+
+    fn validate_pending_device(&mut self) {
+        if !self.devices.is_loading()
+            && let Some(serial) = &self.pending_device
+            && self.online_device(serial).is_none_or(|device| {
+                !Self::matches_search(device, &self.query.to_lowercase())
+            })
+        {
+            self.pending_device = None;
+        }
     }
 
     fn online_device(&self, serial: &str) -> Option<&DeviceInfo> {
@@ -401,9 +427,22 @@ impl DevicePage {
             .unwrap_or(0)
     }
 
+    #[cfg(feature = "ui-test")]
+    pub(crate) fn search_state_for_test(&self, cx: &App) -> (String, String, Vec<String>) {
+        let online = self.devices.ready().into_iter().flatten()
+            .filter(|device| device.state == DeviceState::Online)
+            .map(|device| device.serial.clone())
+            .collect();
+        (
+            self.search.read(cx).value().to_string(),
+            self.query.clone(),
+            online,
+        )
+    }
+
     fn load_wifi_history(&mut self, cx: &mut Context<Self>) {
         let backend = self.backend.clone();
-        cx.spawn(async move |this, cx| {
+        self.wifi_history_task = Some(cx.spawn(async move |this, cx| {
             let history = cx
                 .background_spawn(async move { backend.wifi_history() })
                 .await;
@@ -411,8 +450,7 @@ impl DevicePage {
                 this.wifi_history = history.into_iter().rev().take(3).collect();
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     // ---- 设备选择弹窗 ----
@@ -420,6 +458,11 @@ impl DevicePage {
     /// 从状态栏或设备页空态打开：打开即刷新，保证列表是活的。
     pub fn open_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog_open = true;
+        self.pending_device = self.selected.clone();
+        if !self.query.is_empty() {
+            self.search.update(cx, |input, cx| input.set_value("", window, cx));
+            self.query.clear();
+        }
         window.focus(&self.dialog_focus, cx);
         self.refresh_devices(cx);
         cx.notify();
@@ -427,6 +470,7 @@ impl DevicePage {
 
     fn close_dialog(&mut self, cx: &mut Context<Self>) {
         self.dialog_open = false;
+        self.pending_device = None;
         cx.notify();
     }
 
@@ -477,6 +521,15 @@ impl DevicePage {
 
     fn device_dialog_body(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> AnyElement {
         let refresh = cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
+        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_wifi(window, cx));
+        let status = if self.devices.is_loading() {
+            text::text(DeviceText::LoadingDevices).to_string()
+        } else {
+            text::format(
+                DeviceText::OnlineCount,
+                &[("count", &self.online_count().to_string())],
+            )
+        };
         let head = gpui::div()
             .flex_shrink_0()
             .flex()
@@ -494,6 +547,13 @@ impl DevicePage {
                 Icon::Refresh,
                 t,
                 refresh,
+            ))
+            .child(button::secondary_icon(
+                "device-wifi",
+                Icon::Wifi,
+                text::text(DeviceText::WifiTitle),
+                t,
+                open,
             ));
         gpui::div()
             .flex()
@@ -502,40 +562,33 @@ impl DevicePage {
             .flex_col()
             .gap(px(metrics::GAP))
             .child(head)
+            .child(
+                gpui::div()
+                    .flex_shrink_0()
+                    .text_size(px(metrics::TEXT_SM))
+                    .font_family(t.sans.clone())
+                    .text_color(t.text_secondary)
+                    .child(SharedString::from(status.clone()).test_text(status)),
+            )
             .child(self.device_list(t, cx))
             .into_any_element()
     }
 
     fn device_dialog_footer(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
-        let open = cx.listener(|this, _: &ClickEvent, window, cx| this.open_wifi(window, cx));
-        let status = if self.devices.is_loading() {
-            text::text(DeviceText::LoadingDevices).to_string()
-        } else {
-            text::format(
-                DeviceText::OnlineCount,
-                &[("count", &self.online_count().to_string())],
-            )
-        };
-        gpui::div()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap(px(metrics::GAP))
-            .child(
-                gpui::div()
-                    .text_size(px(metrics::TEXT_XS))
-                    .font_family(t.sans.clone())
-                    .text_color(t.text_dim)
-                    .child(SharedString::from(status.clone()).test_text(status)),
-            )
-            .child(gpui::div().flex_1())
-            .child(button::secondary_icon(
-                "device-wifi",
-                Icon::Wifi,
-                text::text(DeviceText::WifiTitle),
-                t,
-                open,
-            ))
+        let confirm = cx.listener(|this, _: &ClickEvent, _window, cx| {
+            if let Some(serial) = this.pending_device.take()
+                && this.online_device(&serial).is_some()
+            {
+                this.select_device(serial, cx);
+            }
+            this.close_dialog(cx);
+        });
+        gpui::div().child(button::primary(
+            "device-confirm",
+            text::text(DeviceText::ConfirmSelection),
+            t,
+            confirm,
+        ))
     }
 
     fn device_list(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
@@ -556,15 +609,7 @@ impl DevicePage {
                 let query = self.query.to_lowercase();
                 let rows: Vec<&DeviceInfo> = devices
                     .iter()
-                    .filter(|device| {
-                        query.is_empty()
-                            || device.serial.to_lowercase().contains(&query)
-                            || device
-                                .model
-                                .as_deref()
-                                .map(|model| model.to_lowercase().contains(&query))
-                                .unwrap_or(false)
-                    })
+                    .filter(|device| Self::matches_search(device, &query))
                     .collect();
                 if rows.is_empty() {
                     if devices.is_empty() && query.is_empty() {
@@ -630,7 +675,8 @@ impl DevicePage {
             ),
         };
         let disabled = device.state != DeviceState::Online;
-        let selected = self.selected.as_deref() == Some(device.serial.as_str());
+        let current = self.selected.as_deref() == Some(device.serial.as_str());
+        let selected = self.pending_device.as_deref() == Some(device.serial.as_str());
         let name = device
             .model
             .clone()
@@ -638,7 +684,8 @@ impl DevicePage {
 
         let serial = device.serial.clone();
         let on_click = cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            this.select_device(serial.clone(), cx)
+            this.pending_device = Some(serial.clone());
+            cx.notify();
         });
 
         // 弹窗紧凑行：list_row::row 上下内边距各 7px，内容 34px，总高约 48px。
@@ -668,6 +715,16 @@ impl DevicePage {
                             .text_ellipsis()
                             .child(name),
                     )
+                    .when(current, |row| {
+                        let label = text::text(DeviceText::CurrentDevice);
+                        row.child(
+                            gpui::div()
+                                .flex_shrink_0()
+                                .text_size(px(metrics::TEXT_XS))
+                                .text_color(t.primary)
+                                .child(SharedString::from(label).test_text(label)),
+                        )
+                    })
                     .child(
                         gpui::div()
                             .flex_shrink_0()
@@ -966,33 +1023,67 @@ impl DevicePage {
                         state.set_value(value.clone(), window, cx);
                     });
                 });
-                // 原型 .hist button：26px 描边条目，wifi 图标 + mono 地址，hover 提亮。
+                let entry = gpui::div()
+                    .id(ElementId::from(format!("wifi-history-{}", index)))
+                    .test_support()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h_full()
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(t.text_weak)
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(t.text_secondary))
+                    .press_feedback(t.pressed)
+                    .on_click(listener)
+                    .child(button::svg_icon(Icon::Wifi, 13., t.text_weak))
+                    .child(
+                        gpui::div()
+                            .text_size(px(11.))
+                            .font_family(t.mono.clone())
+                            .text_ellipsis()
+                            .child(address.clone()),
+                    );
+                let address = address.clone();
+                let delete = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    match this.backend.delete_wifi_address(&address) {
+                        Ok(()) => this.load_wifi_history(cx),
+                        Err(error) => toast::error(window, cx, text::format(
+                            DeviceText::WifiDeleteFailed, &[("error", &error)],
+                        )),
+                    }
+                });
                 hist = hist.child(
                     gpui::div()
-                        .id(ElementId::from(format!("wifi-history-{}", index)))
-                        .h(px(26.))
-                        .px(px(10.))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .h(px(26.))
                         .rounded(px(3.))
                         .border_1()
                         .border_color(t.input_border)
                         .bg(t.input_bg)
-                        .text_color(t.text_weak)
-                        .cursor_pointer()
-                        .hover(|s| {
-                            s.border_color(t.control_border_hover)
-                                .text_color(t.text_secondary)
-                        })
-                        .press_feedback(t.pressed)
-                        .on_click(listener)
-                        .child(button::svg_icon(Icon::Wifi, 13., t.text_weak))
+                        .hover(|s| s.border_color(t.control_border_hover))
+                        .child(entry)
                         .child(
-                            gpui::div()
-                                .text_size(px(11.))
-                                .font_family(t.mono.clone())
-                                .child(address.clone()),
+                            gpui_kit::base::Button::new(ElementId::from(format!("wifi-delete-{index}")))
+                                .group("wifi-delete")
+                                .w(px(32.))
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .press_feedback(t.danger_pressed)
+                                .on_click(delete)
+                                .child(
+                                    gpui::svg()
+                                        .path(Icon::Trash.path())
+                                        .size(px(13.))
+                                        .text_color(t.text_weak)
+                                        .group_hover("wifi-delete", |s| s.text_color(t.error)),
+                                ),
                         ),
                 );
             }
@@ -1036,6 +1127,7 @@ impl DevicePage {
                             text::format(DeviceText::WifiConnected, &[("address", &address)]),
                         );
                         this.refresh_devices(cx);
+                        this.load_wifi_history(cx);
                     }
                     Err(error) => {
                         this.wifi_error = Some(error);
@@ -1225,16 +1317,15 @@ mod tests {
         cx.update(|window, cx| window.render_frame(cx));
         cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), None));
 
-        // 点击选中，再次点击保持选中；弹窗保持打开。
         cx.update(|window, cx| window.click("device-emulator-5554", cx));
-        cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554")));
         cx.update(|window, cx| {
+            assert_eq!(page.read(cx).selected_serial(), None);
+            assert_eq!(page.read(cx).pending_device.as_deref(), Some("emulator-5554"));
+            assert!(page.read(cx).dialog_open);
             window.render_frame(cx);
-            window.click("device-emulator-5554", cx);
-        });
-        cx.update(|_, cx| {
+            window.click("device-confirm", cx);
             assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554"));
-            assert!(page.read(cx).dialog_open, "选中后弹窗不应关闭");
+            assert!(!page.read(cx).dialog_open);
         });
 
         // 选中后设备从列表消失 → 清空，不自动切到其它设备。
@@ -1268,15 +1359,44 @@ mod tests {
         });
         cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), Some("device-b")));
 
-        // 恢复选中不重写记忆；手动换机才覆盖。
-        cx.update(|_, cx| {
+        // 取消、刷新和失效都不应把候选写入记忆。
+        cx.update(|window, cx| {
+            let devices = || Ok(vec![device("device-a"), device("device-b")]);
             page.update(cx, |page, cx| {
                 page.dialog_open = true;
-                page.apply_devices(0, Ok(vec![device("device-a"), device("device-b")]), cx);
+                page.apply_devices(0, devices(), cx);
             });
+            window.render_frame(cx);
+            assert!(has(&rendered_texts(window), text::text(DeviceText::CurrentDevice)));
+            window.click("device-device-a", cx);
+            window.render_frame(cx);
+            window.click("device-dialog-close", cx);
+            assert!(!page.read(cx).dialog_open);
+            assert!(page.read(cx).pending_device.is_none());
+            assert_eq!(page.read(cx).selected_serial(), Some("device-b"));
+
             page.update(cx, |page, cx| {
-                page.select_device("device-a".into(), cx);
+                page.open_dialog(window, cx);
+                page.devices_task = None;
+                page.apply_devices(page.devices_generation, devices(), cx);
+                assert_eq!(page.pending_device.as_deref(), Some("device-b"));
             });
+            window.render_frame(cx);
+            window.click("device-device-a", cx);
+            page.update(cx, |page, cx| {
+                let generation = page.devices_generation;
+                page.apply_devices(generation, devices(), cx);
+                assert_eq!(page.pending_device.as_deref(), Some("device-a"));
+                page.apply_devices(generation, Ok(vec![offline_device("device-a"), device("device-b")]), cx);
+                assert!(page.pending_device.is_none());
+                page.apply_devices(generation, devices(), cx);
+            });
+            window.render_frame(cx);
+            window.click("device-device-a", cx);
+            assert_eq!(db.get_setting(LAST_DEVICE_KEY).unwrap().as_deref(), Some("device-b"));
+            window.render_frame(cx);
+            window.click("device-confirm", cx);
+            assert_eq!(page.read(cx).selected_serial(), Some("device-a"));
         });
         assert_eq!(
             db.get_setting(LAST_DEVICE_KEY).unwrap().as_deref(),
@@ -1349,7 +1469,8 @@ mod tests {
         drive(cx, window, |window, cx| {
             window.render_frame(cx);
             window.click("device-emulator-5554", cx);
-            page.update(cx, |page, _| page.dialog_open = false);
+            window.render_frame(cx);
+            window.click("device-confirm", cx);
             window.render_frame(cx);
         });
 
@@ -1373,6 +1494,8 @@ mod tests {
         let texts = drive(cx, window, |window, cx| {
             window.render_frame(cx);
             window.click("device-emulator-5554", cx);
+            window.render_frame(cx);
+            window.click("device-confirm", cx);
             window.render_frame(cx);
             rendered_texts(window)
         });
@@ -1398,7 +1521,8 @@ mod tests {
             });
             window.render_frame(cx);
             window.click("device-test-device", cx);
-            page.update(cx, |page, _| page.dialog_open = false);
+            window.render_frame(cx);
+            window.click("device-confirm", cx);
             window.render_frame(cx);
             window.click("tab-apps", cx);
             window.render_frame(cx);
@@ -1473,7 +1597,8 @@ mod tests {
             });
             window.render_frame(cx);
             window.click("device-emulator-5554", cx);
-            page.update(cx, |page, _| page.dialog_open = false);
+            window.render_frame(cx);
+            window.click("device-confirm", cx);
             window.render_frame(cx);
 
             let info = window.find("overview-device-info").bounds();
@@ -1564,6 +1689,99 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn wifi_success_saves_and_refreshes_history_but_failure_does_not(cx: &mut TestAppContext) {
+        use crate::demo_device::{DemoDeviceBackend, Scenario};
+        use crate::device::DeviceBackend;
+
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let backend = Arc::new(DemoDeviceBackend::default());
+        let (window, page) = crate::test_window::open_test_window(cx, None, |window, cx| {
+            cx.new(|cx| DevicePage::new(backend.clone(), window, cx))
+        });
+        cx.run_until_parked();
+
+        for address in ["192.168.1.90", "192.168.1.91:5556", "192.168.1.91:5556"] {
+            drive(cx, window, |window, cx| {
+                page.update(cx, |page, cx| {
+                    page.open_wifi(window, cx);
+                    page.wifi_input.update(cx, |input, cx| {
+                        input.set_value(address, window, cx);
+                    });
+                });
+                window.render_frame(cx);
+                window.click("wifi-connect", cx);
+            });
+            cx.run_until_parked();
+            drive(cx, window, |window, cx| {
+                assert!(!page.read(cx).wifi_open);
+                page.update(cx, |page, cx| page.open_wifi(window, cx));
+                window.render_frame(cx);
+                assert_eq!(
+                    page.read(cx).wifi_history[0],
+                    backend.wifi_history().last().unwrap().as_str()
+                );
+                window.click("wifi-history-0", cx);
+                assert_eq!(
+                    page.read(cx).wifi_input.read(cx).value().as_str(),
+                    page.read(cx).wifi_history[0]
+                );
+            });
+        }
+        assert_eq!(
+            backend.wifi_history(),
+            vec![
+                "192.168.1.36:5555",
+                "10.0.0.88:5555",
+                "192.168.1.90:5555",
+                "192.168.1.91:5556",
+            ]
+        );
+        drive(cx, window, |_, cx| {
+            assert_eq!(
+                page.read(cx).wifi_history,
+                vec!["192.168.1.91:5556", "192.168.1.90:5555", "10.0.0.88:5555"]
+            );
+        });
+
+        drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            window.click("wifi-delete-1", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            assert!(page.read(cx).wifi_open);
+            assert_eq!(page.read(cx).wifi_input.read(cx).value().as_str(), "192.168.1.91:5556");
+            assert_eq!(
+                page.read(cx).wifi_history,
+                ["192.168.1.91:5556", "10.0.0.88:5555", "192.168.1.36:5555"]
+            );
+            window.render_frame(cx);
+            window.click("wifi-history-1", cx);
+            assert_eq!(page.read(cx).wifi_input.read(cx).value().as_str(), "10.0.0.88:5555");
+        });
+
+        let before = backend.wifi_history();
+        *backend.wifi.lock().unwrap() = Scenario::Error;
+        drive(cx, window, |window, cx| {
+            page.update(cx, |page, cx| {
+                page.connect_wifi("192.168.1.99:5555".into(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(backend.wifi_history(), before);
+        drive(cx, window, |_, cx| {
+            assert!(page.read(cx).wifi_open);
+            assert!(page.read(cx).wifi_error.is_some());
+            assert!(
+                !page.read(cx).wifi_history.iter().any(|address| address == "192.168.1.99:5555")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
     fn wifi_dialog_texts_come_from_device_text(cx: &mut TestAppContext) {
         let (window, page) = setup(cx);
         drive(cx, window, |_, cx| {
@@ -1605,7 +1823,8 @@ mod tests {
         drive(cx, window, |window, cx| {
             window.render_frame(cx);
             window.click("device-emulator-5554", cx);
-            page.update(cx, |page, _| page.dialog_open = false);
+            window.render_frame(cx);
+            window.click("device-confirm", cx);
             window.render_frame(cx);
             window.click("tab-disk", cx);
         });
@@ -1675,6 +1894,45 @@ mod tests {
             assert!(!page.read(cx).wifi_open, "WiFi 弹窗应已关闭");
             assert!(page.read(cx).dialog_open, "设备弹窗不应被误关");
             assert!(page.read(cx).dialog_focus.is_focused(window));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn clearing_device_search_restores_all_online_rows(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        drive(cx, window, |window, cx| {
+            page.update(cx, |page, cx| {
+                page.dialog_open = true;
+                page.apply_devices(
+                    0,
+                    Ok(vec![device("usb-device"), device("10.0.0.2:5555")]),
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            window.click("device-usb-device", cx);
+            assert_eq!(page.read(cx).pending_device.as_deref(), Some("usb-device"));
+            window.click("device-search", cx);
+            window.input("10.0.0.2:5555", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            assert_eq!(page.read(cx).query, "10.0.0.2:5555");
+            assert!(page.read(cx).pending_device.is_none());
+            assert!(window.try_find("device-usb-device").is_none());
+            window.find("device-10.0.0.2:5555");
+            window.click("input-clear", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            window.render_frame(cx);
+            assert!(page.read(cx).search.read(cx).value().is_empty());
+            assert!(page.read(cx).query.is_empty(), "清空输入框必须同步清空过滤条件");
+            assert!(page.read(cx).pending_device.is_none());
+            window.find("device-usb-device");
+            window.find("device-10.0.0.2:5555");
+            assert_eq!(page.read(cx).online_count(), 2);
         });
     }
 

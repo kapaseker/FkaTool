@@ -26,7 +26,7 @@ pub use settings::SettingsText;
 pub use shell::ShellText;
 pub use startup::StartupText;
 
-/// 语言变体。当前仅中文落地；`En` 为未来翻译预留，所有条目暂回退中文。
+/// 语言变体。当前仅中文落地；`En` 为未来翻译预留，未翻译条目回退中文。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
     Zh,
@@ -144,7 +144,11 @@ pub(crate) fn assert_templates_match_params<E: TextEntry + std::fmt::Debug>(all:
 #[cfg(test)]
 pub(crate) fn assert_falls_back_to_zh<E: TextEntry + std::fmt::Debug>(all: &[E]) {
     for &id in all {
-        assert_eq!(translate(id, Lang::En), id.zh(), "{id:?} 回退失败");
+        if let Some(en) = id.translated(Lang::En) {
+            assert_eq!(placeholders(en), id.params().to_vec(), "{id:?} 英文参数不匹配");
+        } else {
+            assert_eq!(translate(id, Lang::En), id.zh(), "{id:?} 回退失败");
+        }
     }
 }
 

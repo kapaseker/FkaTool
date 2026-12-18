@@ -35,6 +35,10 @@ enum Step {
     DragBy(&'static str, f32, f32),
     /// 向当前焦点输入文本。
     Type(&'static str),
+    /// 将当前在线设备的序列号输入已聚焦的搜索框。
+    SearchDevice,
+    /// 检查搜索输入、过滤条件和真实窗口中注册的在线设备行。
+    CheckDeviceSearch(&'static str),
     /// ui-test 专用：绕过文件对话框，直接让 APK 页读取指定路径。
     OpenApk(&'static str),
     /// ui-test 专用：往 APK 页注入清单与授予状态展示数据（不读真实 APK）。
@@ -96,6 +100,7 @@ const SCENARIOS: &[&Scenario] = &[
     &DEVICE,
     &DEVICE_PERF,
     &DEVICE_WIFI,
+    &DEVICE_SEARCH_CLEAR,
     &DEVICE_FILES,
     &DEVICE_FILES_ERROR,
     &DEVICE_FILES_LOADING,
@@ -145,7 +150,7 @@ const DEVICE_FILES: Scenario = Scenario {
         Step::Wait(800),
         Step::SelectDevice,
         Step::Wait(300),
-        Step::Click("device-dialog-close"),
+        Step::Click("device-confirm"),
         Step::Wait(500),
         Step::Click("tab-files"),
         Step::Wait(2000),
@@ -168,7 +173,7 @@ const DEVICE_FILES_LOADING: Scenario = Scenario {
         Step::Wait(800),
         Step::SelectDevice,
         Step::Wait(300),
-        Step::Click("device-dialog-close"),
+        Step::Click("device-confirm"),
         Step::Wait(500),
         Step::Click("tab-files"),
         Step::Wait(2000),
@@ -188,7 +193,7 @@ const DEVICE_FILES_ERROR: Scenario = Scenario {
         Step::Wait(800),
         Step::SelectDevice,
         Step::Wait(300),
-        Step::Click("device-dialog-close"),
+        Step::Click("device-confirm"),
         Step::Wait(500),
         Step::Click("tab-files"),
         Step::Wait(2000),
@@ -212,7 +217,7 @@ const DEVICE_PERF: Scenario = Scenario {
         Step::Wait(800),
         Step::SelectDevice,
         Step::Wait(300),
-        Step::Click("device-dialog-close"),
+        Step::Click("device-confirm"),
         Step::Wait(1000),
         Step::Click("tab-perf"),
         Step::Wait(3000),
@@ -231,6 +236,24 @@ const DEVICE_WIFI: Scenario = Scenario {
         Step::Wait(500),
     ],
     hold: Duration::from_secs(6),
+};
+
+const DEVICE_SEARCH_CLEAR: Scenario = Scenario {
+    name: "device-search-clear",
+    steps: &[
+        Step::Wait(1000),
+        Step::Click("status-device"),
+        Step::Wait(2000),
+        Step::CheckDeviceSearch("before"),
+        Step::Click("device-search"),
+        Step::SearchDevice,
+        Step::Wait(500),
+        Step::CheckDeviceSearch("filtered"),
+        Step::Click("input-clear"),
+        Step::Wait(500),
+        Step::CheckDeviceSearch("cleared"),
+    ],
+    hold: Duration::from_secs(8),
 };
 
 /// APK 页脚本：切到 APK 页停留（选择文件对话框无法脚本化），留出截图时间。
@@ -744,6 +767,51 @@ pub fn run(
                             window.render_frame(cx);
                             log(&label);
                             window.input(text, cx);
+                        });
+                    }
+                    Step::SearchDevice => {
+                        let mut serial = None;
+                        let _ = this.update(cx, |shell, cx| {
+                            let (_, _, online) = shell.device_search_state_for_test(cx);
+                            serial = online
+                                .iter()
+                                .find(|serial| serial.contains(':'))
+                                .or_else(|| online.first())
+                                .cloned();
+                        });
+                        let _ = cx.update(|window, cx| {
+                            if let Some(serial) = serial {
+                                log(&format!("search device {serial}"));
+                                window.input(&serial, cx);
+                            } else {
+                                log("search device FAILED: no online devices");
+                            }
+                        });
+                    }
+                    Step::CheckDeviceSearch(phase) => {
+                        let mut state = None;
+                        let _ = this.update(cx, |shell, cx| {
+                            state = Some(shell.device_search_state_for_test(cx));
+                        });
+                        let _ = cx.update(|window, cx| {
+                            window.render_frame(cx);
+                            let (input, query, online) = state.unwrap();
+                            let visible: Vec<_> = online
+                                .iter()
+                                .filter(|serial| {
+                                    window.try_find(gpui_kit::gpui::SharedString::from(
+                                        format!("device-{serial}")
+                                    )).is_some()
+                                })
+                                .collect();
+                            let valid = !online.is_empty()
+                                && input == query
+                                && (phase != &"cleared"
+                                    || (input.is_empty() && visible.len() == online.len()));
+                            log(&format!(
+                                "device-search {phase}: input={input:?} query={query:?} online={} visible={visible:?} {}",
+                                online.len(), if valid { "PASS" } else { "FAILED" }
+                            ));
                         });
                     }
                 }

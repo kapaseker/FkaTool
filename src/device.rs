@@ -335,6 +335,7 @@ pub trait DeviceBackend: Send + Sync {
     fn action(&self, serial: &str, action: &str) -> Result<(), String>;
     fn connect_wifi<'a>(&self, address: &'a str) -> DeviceTask<'a, String>;
     fn wifi_history(&self) -> Vec<String>;
+    fn delete_wifi_address(&self, address: &str) -> Result<(), String>;
     fn setting(&self, key: &str) -> Option<String>;
     fn save_setting(&self, key: &str, value: &str);
 }
@@ -524,13 +525,23 @@ mod native {
         }
 
         fn connect_wifi<'a>(&self, address: &'a str) -> DeviceTask<'a, String> {
-            Box::pin(
-                async move { platform::connect_adb_wifi(address).map_err(|err| err.to_string()) },
-            )
+            let db = self.db.clone();
+            Box::pin(async move {
+                let address = platform::connect_adb_wifi(address).map_err(|err| err.to_string())?;
+                // ADB 已连接成功，历史写入失败不能将连接结果误报为失败。
+                if let Err(error) = db.save_wifi_address(&address) {
+                    log::error!("保存无线连接历史失败: {error}");
+                }
+                Ok(address)
+            })
         }
 
         fn wifi_history(&self) -> Vec<String> {
             self.db.get_wifi_addresses().unwrap_or_default()
+        }
+
+        fn delete_wifi_address(&self, address: &str) -> Result<(), String> {
+            self.db.delete_wifi_address(address).map_err(|err| err.to_string())
         }
 
         fn setting(&self, key: &str) -> Option<String> {

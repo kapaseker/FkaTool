@@ -73,6 +73,8 @@ pub enum DeviceText {
     // 设备列
     SearchPlaceholder,
     OnlineCount,
+    CurrentDevice,
+    ConfirmSelection,
     StatusOnline,
     StatusOffline,
     StatusUnauthorized,
@@ -115,6 +117,7 @@ pub enum DeviceText {
     WifiConnected,
     WifiHistoryTitle,
     WifiHistoryEmpty,
+    WifiDeleteFailed,
     // 属性
     PropSearchPlaceholder,
     LoadingProps,
@@ -305,6 +308,8 @@ impl DeviceText {
         DeviceText::FilesDropPush,
         DeviceText::SearchPlaceholder,
         DeviceText::OnlineCount,
+        DeviceText::CurrentDevice,
+        DeviceText::ConfirmSelection,
         DeviceText::StatusOnline,
         DeviceText::StatusOffline,
         DeviceText::StatusUnauthorized,
@@ -342,6 +347,7 @@ impl DeviceText {
         DeviceText::WifiConnected,
         DeviceText::WifiHistoryTitle,
         DeviceText::WifiHistoryEmpty,
+        DeviceText::WifiDeleteFailed,
         DeviceText::PropSearchPlaceholder,
         DeviceText::LoadingProps,
         DeviceText::NoProps,
@@ -533,7 +539,9 @@ impl TextEntry for DeviceText {
             DeviceText::FilesDropPush => "释放推送到当前目录",
             // 设备列
             DeviceText::SearchPlaceholder => "搜索序列号或型号",
-            DeviceText::OnlineCount => "{count} 台设备在线",
+            DeviceText::OnlineCount => "设备列表 · {count} 台在线",
+            DeviceText::CurrentDevice => "当前",
+            DeviceText::ConfirmSelection => "确认",
             DeviceText::StatusOnline => "在线",
             DeviceText::StatusOffline => "离线",
             DeviceText::StatusUnauthorized => "未授权",
@@ -564,7 +572,7 @@ impl TextEntry for DeviceText {
             DeviceText::HomeKey => "桌面",
             DeviceText::BackKey => "返回",
             // WiFi ADB
-            DeviceText::WifiTitle => "无线连接",
+            DeviceText::WifiTitle => "WiFi 连接",
             DeviceText::WifiIpLabel => "设备 IP",
             DeviceText::WifiIpPlaceholder => "请输入设备 IP 地址",
             DeviceText::Connect => "连接",
@@ -573,6 +581,7 @@ impl TextEntry for DeviceText {
             DeviceText::ErrAdbConnectFailed => "连接失败，请检查设备地址和网络连接",
             DeviceText::WifiConnected => "已连接：{address}",
             DeviceText::WifiHistoryTitle => "历史 IP",
+            DeviceText::WifiDeleteFailed => "删除历史 IP 失败：{error}",
             DeviceText::WifiHistoryEmpty => "暂无历史 IP",
             // 属性
             DeviceText::PropSearchPlaceholder => "搜索属性名...",
@@ -706,10 +715,22 @@ impl TextEntry for DeviceText {
         }
     }
 
+    fn translated(self, lang: super::Lang) -> Option<&'static str> {
+        use super::Lang::En;
+        match (lang, self) {
+            (En, Self::CurrentDevice) => Some("Current"),
+            (En, Self::ConfirmSelection) => Some("Confirm"),
+            (En, Self::OnlineCount) => Some("Devices · {count} online"),
+            (En, Self::WifiTitle) => Some("WiFi connection"),
+            _ => None,
+        }
+    }
+
     fn params(self) -> &'static [&'static str] {
         match self {
             DeviceText::SignatureBytes => &["copied", "total"],
             DeviceText::SignatureBytesUnknown => &["copied"],
+            DeviceText::WifiDeleteFailed => &["error"],
             DeviceText::OnlineCount => &["count"],
             DeviceText::WifiConnected => &["address"],
             DeviceText::ErrGetpropNonZero
