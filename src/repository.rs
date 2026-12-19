@@ -128,8 +128,8 @@ mod native {
         }
 
         fn open_folder(&self, path: &str) -> Result<(), String> {
-            platform::new_command("explorer")
-                .arg(path)
+            crate::os::current_platform()
+                .open_directory(path.as_ref())
                 .spawn()
                 .map(|_| ())
                 .map_err(|error| error.to_string())
@@ -150,7 +150,8 @@ mod native {
             project: &'a str,
         ) -> RepoFuture<'a, ProjectScan> {
             Box::pin(async move {
-                platform::disable_single_project_filemode_diff(repo, project);
+                crate::os::current_platform()
+                    .prepare_project(&std::path::Path::new(repo).join(project));
                 let (local_branch, remote_branch) =
                     platform::fetch_single_project_branch(repo, project);
                 ProjectScan {

@@ -1,8 +1,16 @@
 # FkaTool
 
-Android 源码开发与设备调试的 Windows 桌面工具。基于 Rust + [GPUI](https://github.com/zed-industries/zed)（`gpui-kit`）构建，把日常散落在终端里的 adb / git / 签名命令收拢到一个工作台里。
+Android 源码开发与设备调试的 Windows 和 Linux 桌面工具。基于 Rust + [GPUI](https://github.com/zed-industries/zed)（`gpui-kit`）构建，把日常散落在终端里的 adb / git / 签名命令收拢到一个工作台里。
 
-> 仅支持 Windows（`src/lib.rs` 里有编译期断言）。
+## Linux 安装
+
+面向 Ubuntu 24.04 和 Linux Mint 22.x 的 amd64 桌面环境。下载 [GitHub Releases](https://github.com/kapaseker/FkaTool/releases) 中的 deb，在下载目录执行以下命令（将文件名替换为实际版本）。
+
+```bash
+sudo apt install ./fkatool_0.2.0-1_amd64.deb
+```
+
+从应用菜单打开 FkaTool，或在终端执行 `fkatool`。用 `sudo apt remove fkatool` 卸载，用户数据库会保留。
 
 ## 功能
 
@@ -36,12 +44,12 @@ Android 源码开发与设备调试的 Windows 桌面工具。基于 Rust + [GPU
 
 ## 环境要求
 
-- Windows
-- Rust 工具链（edition 2024，需 Rust 1.85+）
+- Windows 或 Linux 桌面环境，Linux 需要可用的图形驱动。
+- 从源码构建时使用 rustup 和仓库 `rust-toolchain.toml` 指定的工具链。
 - 按需安装并在 PATH 中可用：
   - `adb`（Android SDK platform-tools）
   - `keytool`（JDK）
-  - `apksigner`（Android SDK build-tools）
+  - `apksigner`、`aapt2`（Android SDK build-tools）
   - `git`
 
 ## 构建与运行
@@ -55,7 +63,22 @@ cargo run --release
 cargo build --release
 ```
 
-数据库文件 `data.db` 在运行时的工作目录下自动创建，包含 `launchers`、`repos`、`settings` 三张表。
+Windows 数据库存放在 `%LOCALAPPDATA%\FkaTool\data.db`，Linux 存放在 `$XDG_DATA_HOME/fkatool/data.db`，默认是 `~/.local/share/fkatool/data.db`。Linux 缓存目录为 `$XDG_CACHE_HOME/fkatool`，默认是 `~/.cache/fkatool`。
+
+### Linux 构建与打包
+
+```bash
+sudo apt update
+sudo apt install build-essential pkg-config libssl-dev libfontconfig-dev libwayland-dev libx11-xcb-dev libxkbcommon-x11-dev desktop-file-utils dpkg-dev
+cargo install cargo-deb --version 3.8.0 --locked
+./scripts/package-deb.sh
+```
+
+安装包会写入 `target/debian/`。手动运行 Release 工作流可分别下载 MSI 和 deb 构建产物。推送与 `Cargo.toml` 版本一致的 `vMAJOR.MINOR.PATCH` 标签后，两个平台均构建成功才会一起发布。
+
+Linux 使用 `xdg-open` 打开仓库目录，启动器支持可执行文件和脚本，也可通过 `gio launch` 打开可信的 `.desktop` 文件。Android SDK、JDK 和 Git 按需自行安装。
+
+Linux 优先搜索 `PATH`，再依次从 `ANDROID_HOME`、`ANDROID_SDK_ROOT` 和 `~/Android/Sdk` 查找 Android 工具。找不到 `keytool` 时还会检查 `$JAVA_HOME/bin`。从桌面菜单启动时，确保环境变量在图形会话中生效，仅在交互式 shell 中配置可能无效。
 
 设备应用列表使用内嵌的 [设备端 JAR](device-helper/app-inventory.jar)。修改 [Java 源码](device-helper/AppInventory.java) 后，用 JDK、Android SDK 36 及 PATH 中的 `d8` 运行 `./scripts/build-app-inventory.ps1` 重新生成 JAR。
 
@@ -91,7 +114,8 @@ src/
 ├── main.rs          # 入口：窗口、数据库、AppShell
 ├── app.rs           # 应用壳：rail 路由、工具探测、状态栏
 ├── db.rs            # SQLite 访问层
-├── platform.rs      # adb / git / keytool / apksigner 命令封装与解析
+├── os/              # 宿主系统的路径、工具查找与进程启动
+├── platform/        # adb / git / keytool / apksigner 命令封装与解析
 ├── pages/           # 四个页面：device / startup / apk / repo
 ├── ui/              # 自绘组件与设计 token（按钮、表格、弹窗、toast 等）
 ├── resource/        # 文案、图标、内嵌资源

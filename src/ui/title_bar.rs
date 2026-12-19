@@ -46,7 +46,12 @@ pub fn title_bar(t: &AppTokens) -> gpui::Div {
                 .id("titlebar-drag")
                 .flex_1()
                 .h_full()
-                .window_control_area(WindowControlArea::Drag),
+                .window_control_area(WindowControlArea::Drag)
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                    if cfg!(target_os = "linux") {
+                        window.start_window_move();
+                    }
+                }),
         )
         .child(window_controls(t))
 }

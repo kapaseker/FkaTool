@@ -20,7 +20,6 @@ mod native {
 
     use super::{Launcher, LauncherBackend};
     use crate::db::Db;
-    use crate::platform;
     use crate::resource::text::{self, StartupText};
 
     pub struct NativeLauncherBackend {
@@ -53,15 +52,16 @@ mod native {
         }
 
         fn pick_file(&self) -> Option<String> {
-            rfd::FileDialog::new()
+            crate::os::current_platform()
+                .launcher_dialog()
                 .set_title(text::text(StartupText::SelectFile))
-                .add_filter(text::text(StartupText::FileFilterExecutable), &["exe"])
                 .pick_file()
                 .map(|path| path.to_string_lossy().into_owned())
         }
 
         fn launch(&self, path: &str) -> Result<(), String> {
-            platform::new_command(path)
+            crate::os::current_platform()
+                .launch(path)
                 .spawn()
                 .map(|_| ())
                 .map_err(|error| error.to_string())
