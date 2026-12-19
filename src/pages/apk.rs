@@ -271,7 +271,10 @@ impl ApkPage {
                 .child(panel::title(text::text(ApkText::SelectApkFile), t))
                 .child(panel::meta(text::text(ApkText::FilterHint), t)),
             gpui::div(),
-        );
+        )
+        .h(px(metrics::LIST_TOOLBAR_H))
+        .flex_shrink_0()
+        .px(px(metrics::PAD_X));
 
         let has_path = self.apk_path.is_some();
         let path_text = self
