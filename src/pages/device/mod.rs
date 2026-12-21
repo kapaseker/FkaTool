@@ -908,22 +908,33 @@ impl DevicePage {
             return None;
         }
 
-        let cancel = cx.listener(|this, _: &ClickEvent, window, cx| this.close_wifi(window, cx));
-        // 原型 .modal-foot 仅正常态出现（只有「取消」）；连接中/错误态整条隐藏，
-        // 「连接」按钮在 body 内与输入框同行。
+        // 底栏对齐设备选择弹窗：正常态只有「连接」（取消与右上角 × 重复，已移除）；
+        // 连接中/错误态整条隐藏。
         let footer = if self.wifi_connecting || self.wifi_error.is_some() {
             None
         } else {
-            Some(button::secondary(
-                "wifi-cancel",
-                text::text(CommonText::Cancel),
+            let ip = self.wifi_input.read(cx).value().to_string();
+            let connect = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.connect_wifi(ip.clone(), window, cx)
+            });
+            Some(gpui::div().child(button::primary(
+                "wifi-connect",
+                text::text(DeviceText::Connect),
                 t,
-                cancel,
-            ))
+                connect,
+            )))
         };
 
         let body = self.wifi_body(t, cx);
         let close = cx.listener(|this, _: &ClickEvent, window, cx| this.close_wifi(window, cx));
+        // Dialog 上下文把 Enter 绑定为 Confirm（默认直接关弹窗）；这里改为等价于点击
+        // 「连接」，返回 false 阻止 Confirm 的默认关闭，弹窗由连接流程自行收口。
+        let entity = cx.entity().clone();
+        let on_confirm = move |_event: &ClickEvent, window: &mut Window, cx: &mut App| -> bool {
+            let ip = entity.read(cx).wifi_input.read(cx).value().to_string();
+            entity.update(cx, |this, cx| this.connect_wifi(ip, window, cx));
+            false
+        };
         let weak = cx.entity().downgrade();
         let on_open_change =
             move |open: bool, _reason: DialogChangeReason, window: &mut Window, cx: &mut App| {
@@ -944,6 +955,7 @@ impl DevicePage {
                 on_open_change,
             )
             .layer(1, true)
+            .on_ok(on_confirm)
             .into_any_element(),
         )
     }
@@ -975,35 +987,11 @@ impl DevicePage {
                 ));
         }
 
-        // 原型正常态：设备 IP（输入框与「连接」同行）+ 历史 IP 描边条目。
-        let connect = {
-            let ip = self.wifi_input.read(cx).value().to_string();
-            cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.connect_wifi(ip.clone(), window, cx)
-            })
-        };
+        // 正常态：设备 IP 输入框整行（「连接」移到底栏）+ 历史 IP 描边条目。
         let mut body = gpui::div().flex().flex_col().gap(px(12.));
         body = body
             .child(field_label(text::text(DeviceText::WifiIpLabel), t))
-            .child(
-                gpui::div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(gpui::div().flex_1().min_w(px(0.)).child(input::field(
-                        "wifi-ip",
-                        &self.wifi_input,
-                        None,
-                        t,
-                        cx,
-                    )))
-                    .child(button::secondary(
-                        "wifi-connect",
-                        text::text(DeviceText::Connect),
-                        t,
-                        connect,
-                    )),
-            )
+            .child(input::field("wifi-ip", &self.wifi_input, None, t, cx))
             .child(field_label(text::text(DeviceText::WifiHistoryTitle), t));
         if self.wifi_history.is_empty() {
             let empty_text = text::text(DeviceText::WifiHistoryEmpty);
@@ -1227,7 +1215,7 @@ mod tests {
     use super::{DevicePage, LAST_DEVICE_KEY};
     use crate::db::Db;
     use crate::device::{DeviceInfo, DeviceState, DiskInfo, NativeDeviceBackend};
-    use crate::resource::text::{self, CommonText, DeviceText, ShellText, has, rendered_texts};
+    use crate::resource::text::{self, DeviceText, ShellText, has, rendered_texts};
     use crate::ui::state::LoadState;
     use gpui_kit::AppContext;
     use gpui_kit::TestAppContext;
@@ -1770,6 +1758,42 @@ mod tests {
         });
     }
 
+    /// IP 输入框内按 Enter 等价于点击「连接」：触发连接并在成功后关闭弹窗。
+    #[gpui_kit::test]
+    fn wifi_enter_in_input_triggers_connect(cx: &mut TestAppContext) {
+        use crate::demo_device::DemoDeviceBackend;
+        use crate::device::DeviceBackend;
+
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let backend = Arc::new(DemoDeviceBackend::default());
+        let (window, page) = crate::test_window::open_test_window(cx, None, |window, cx| {
+            cx.new(|cx| DevicePage::new(backend.clone(), window, cx))
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            page.update(cx, |page, cx| {
+                page.open_wifi(window, cx);
+                page.wifi_input.update(cx, |input, cx| {
+                    input.set_value("192.168.1.90", window, cx);
+                    input.focus(window, cx);
+                });
+            });
+            window.render_frame(cx);
+            window.press("enter", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |_, cx| {
+            assert!(!page.read(cx).wifi_open, "Enter 应触发连接并在成功后关闭弹窗");
+            assert_eq!(
+                backend.wifi_history().last().unwrap().as_str(),
+                "192.168.1.90:5555"
+            );
+        });
+    }
+
     #[gpui_kit::test]
     fn wifi_dialog_texts_come_from_device_text(cx: &mut TestAppContext) {
         let (window, page) = setup(cx);
@@ -1792,7 +1816,6 @@ mod tests {
             text::text(DeviceText::WifiIpLabel),
             text::text(DeviceText::WifiHistoryTitle),
             text::text(DeviceText::WifiHistoryEmpty),
-            text::text(CommonText::Cancel),
             text::text(DeviceText::Connect),
             text::text(DeviceText::ErrWifiIpEmpty),
         ] {
