@@ -213,7 +213,11 @@ pub fn clear_app_data(serial: &str, package: &str, user: u32) -> Result<(), Stri
 
 pub fn uninstall_app(serial: &str, package: &str, user: u32) -> Result<(), String> {
     let user = user.to_string();
-    run_pm(serial, package, &["pm", "uninstall", "--user", &user, package])
+    run_pm(
+        serial,
+        package,
+        &["pm", "uninstall", "--user", &user, package],
+    )
 }
 
 fn run_helper<T>(

@@ -145,7 +145,11 @@ pub(crate) fn assert_templates_match_params<E: TextEntry + std::fmt::Debug>(all:
 pub(crate) fn assert_falls_back_to_zh<E: TextEntry + std::fmt::Debug>(all: &[E]) {
     for &id in all {
         if let Some(en) = id.translated(Lang::En) {
-            assert_eq!(placeholders(en), id.params().to_vec(), "{id:?} 英文参数不匹配");
+            assert_eq!(
+                placeholders(en),
+                id.params().to_vec(),
+                "{id:?} 英文参数不匹配"
+            );
         } else {
             assert_eq!(translate(id, Lang::En), id.zh(), "{id:?} 回退失败");
         }

@@ -390,8 +390,7 @@ mod tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, _) =
-            crate::test_window::open_test_window(cx, None, |_, cx| cx.new(|_| Probe));
+        let (window, _) = crate::test_window::open_test_window(cx, None, |_, cx| cx.new(|_| Probe));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let texts = gpui_kit::base::test_support::texts(window);

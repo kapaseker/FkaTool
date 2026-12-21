@@ -24,5 +24,8 @@ pub fn open_test_window<V: Render + 'static>(
         Some(s) => cx.open_window(s, builder),
         None => cx.add_window(builder),
     };
-    (handle.into(), content.expect("open_test_window ran its builder"))
+    (
+        handle.into(),
+        content.expect("open_test_window ran its builder"),
+    )
 }

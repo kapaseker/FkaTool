@@ -971,7 +971,9 @@ impl RepoPage {
 
                 table::row(t)
                     .id(ElementId::from(format!("project-{index}")))
-                    .when(selected, |row| row.bg(t.selected).hover(|s| s.bg(t.selected)))
+                    .when(selected, |row| {
+                        row.bg(t.selected).hover(|s| s.bg(t.selected))
+                    })
                     .cursor_pointer()
                     .press_feedback(t.pressed)
                     .on_click(click)

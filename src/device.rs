@@ -30,7 +30,10 @@ pub struct InstalledApp {
 
 pub enum AppInventoryUpdate {
     /// 首帧：当前 Android 用户 + 按包名排序的应用条目（含系统标记）。
-    Packages { user: u32, apps: Vec<InstalledApp> },
+    Packages {
+        user: u32,
+        apps: Vec<InstalledApp>,
+    },
     Names(Vec<(String, String)>),
 }
 
@@ -541,7 +544,9 @@ mod native {
         }
 
         fn delete_wifi_address(&self, address: &str) -> Result<(), String> {
-            self.db.delete_wifi_address(address).map_err(|err| err.to_string())
+            self.db
+                .delete_wifi_address(address)
+                .map_err(|err| err.to_string())
         }
 
         fn setting(&self, key: &str) -> Option<String> {

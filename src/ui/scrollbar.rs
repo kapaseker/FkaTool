@@ -514,11 +514,8 @@ mod tests {
             crate::ui::init(cx);
         });
         for axis in [Axis::Horizontal, Axis::Vertical] {
-            let (window, _) = crate::test_window::open_test_window(
-                cx,
-                None,
-                |_, cx| cx.new(|_| Harness(axis)),
-            );
+            let (window, _) =
+                crate::test_window::open_test_window(cx, None, |_, cx| cx.new(|_| Harness(axis)));
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
                 assert_eq!(thickness(window, axis), 6.);

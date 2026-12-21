@@ -88,7 +88,11 @@ pub fn status_bar(
 
     // 当前设备：圆点 + 状态文案/序列号，点击打开设备选择弹窗；行高与工具轮播一致（10px）。
     let device_text = device.label;
-    let device_dot = if device.connected { t.success } else { t.text_dim };
+    let device_dot = if device.connected {
+        t.success
+    } else {
+        t.text_dim
+    };
     let device_item = gpui::div()
         .id("status-device")
         .aria_label(device_text.clone())

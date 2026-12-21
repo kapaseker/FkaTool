@@ -1054,11 +1054,9 @@ mod tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, view) = crate::test_window::open_test_window(
-            cx,
-            None,
-            |_, cx| cx.new(|_| ApkPage::new(backend.clone())),
-        );
+        let (window, view) = crate::test_window::open_test_window(cx, None, |_, cx| {
+            cx.new(|_| ApkPage::new(backend.clone()))
+        });
         let drive = |cx: &mut TestAppContext| {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);

@@ -99,7 +99,9 @@ mod tests {
     impl Render for Probe {
         fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let t = crate::ui::theme::app(cx);
-            gpui::div().w(px(240.)).child(field("probe-field", &self.input, None, &t, cx))
+            gpui::div()
+                .w(px(240.))
+                .child(field("probe-field", &self.input, None, &t, cx))
         }
     }
 
@@ -117,16 +119,25 @@ mod tests {
         let input = cx.update(|_, cx| view.read(cx).input.clone());
         cx.update(|window, cx| {
             window.render_frame(cx);
-            assert!(window.try_find("input-clear").is_none(), "空值不应出现清除按钮");
+            assert!(
+                window.try_find("input-clear").is_none(),
+                "空值不应出现清除按钮"
+            );
 
             input.update(cx, |s, cx| s.set_value("abc", window, cx));
             window.render_frame(cx);
-            assert!(window.try_find("input-clear").is_some(), "非空应出现清除按钮");
+            assert!(
+                window.try_find("input-clear").is_some(),
+                "非空应出现清除按钮"
+            );
 
             window.click("input-clear", cx);
             window.render_frame(cx);
             assert_eq!(input.read(cx).value(), "", "点击应清空输入");
-            assert!(window.try_find("input-clear").is_none(), "点击清除后按钮应消失");
+            assert!(
+                window.try_find("input-clear").is_none(),
+                "点击清除后按钮应消失"
+            );
         });
     }
 }

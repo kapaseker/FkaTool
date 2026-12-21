@@ -2,8 +2,8 @@ use crate::ui::interaction::PressFeedbackExt;
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::gpui::{
-    self, App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement, Styled,
-    StatefulInteractiveElement, Window, WindowControlArea, px,
+    self, App, ClickEvent, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, WindowControlArea, px,
 };
 
 use super::metrics::{GAP, ICON_MD, PAD, TEXT_MD, TITLEBAR_H};
@@ -114,12 +114,9 @@ fn window_controls(t: &AppTokens, maximized: bool) -> gpui::Div {
             t.hover,
             |_, window, _| window.minimize_window(),
         ))
-        .child(control(
-            "win-max",
-            max_icon,
-            t.hover,
-            |_, window, _| window.zoom_window(),
-        ))
+        .child(control("win-max", max_icon, t.hover, |_, window, _| {
+            window.zoom_window()
+        }))
         .child(control(
             "win-close",
             icon("win-close", Icon::WinClose, t.error),
@@ -196,7 +193,9 @@ mod tests {
     #[gpui_kit::test]
     fn hovering_real_win_min_button_triggers_repaint(cx: &mut TestAppContext) {
         cx.update(crate::ui::init);
-        let (view, cx) = cx.add_window_view(|_, _| CountProbe { renders: Default::default() });
+        let (view, cx) = cx.add_window_view(|_, _| CountProbe {
+            renders: Default::default(),
+        });
         cx.update(|window, cx| {
             window.render_frame(cx);
             let before = view.read(cx).renders.get();
@@ -228,39 +227,42 @@ mod tests {
     struct GlyphVsBorderProbe;
     impl Render for GlyphVsBorderProbe {
         fn render(&mut self, _w: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            gpui::div().flex().child(
-                // 复刻 glyph 子：含文字子节点的 div，group_hover 改宽度。
-                gpui::div()
-                    .id("g-text")
-                    .test_support()
-                    .group("g-text")
-                    .w(px(46.))
-                    .h(px(34.))
-                    .child(
-                        gpui::div()
-                            .id("g-text-icon")
-                            .test_support()
-                            .w(px(10.))
-                            .group_hover("g-text", |s| s.w(px(20.)))
-                            .child("—"),
-                    ),
-            ).child(
-                // 复刻 max 子：纯边框 div，group_hover 改宽度。
-                gpui::div()
-                    .id("g-border")
-                    .test_support()
-                    .group("g-border")
-                    .w(px(46.))
-                    .h(px(34.))
-                    .child(
-                        gpui::div()
-                            .id("g-border-icon")
-                            .test_support()
-                            .w(px(10.))
-                            .group_hover("g-border", |s| s.w(px(20.)))
-                            .border_1(),
-                    ),
-            )
+            gpui::div()
+                .flex()
+                .child(
+                    // 复刻 glyph 子：含文字子节点的 div，group_hover 改宽度。
+                    gpui::div()
+                        .id("g-text")
+                        .test_support()
+                        .group("g-text")
+                        .w(px(46.))
+                        .h(px(34.))
+                        .child(
+                            gpui::div()
+                                .id("g-text-icon")
+                                .test_support()
+                                .w(px(10.))
+                                .group_hover("g-text", |s| s.w(px(20.)))
+                                .child("—"),
+                        ),
+                )
+                .child(
+                    // 复刻 max 子：纯边框 div，group_hover 改宽度。
+                    gpui::div()
+                        .id("g-border")
+                        .test_support()
+                        .group("g-border")
+                        .w(px(46.))
+                        .h(px(34.))
+                        .child(
+                            gpui::div()
+                                .id("g-border-icon")
+                                .test_support()
+                                .w(px(10.))
+                                .group_hover("g-border", |s| s.w(px(20.)))
+                                .border_1(),
+                        ),
+                )
         }
     }
 
@@ -306,8 +308,16 @@ mod tests {
             window.render_frame(cx);
             let paints = view.read(cx).paints.take();
             println!("paints={paints:?}");
-            assert_eq!(paints.first(), Some(&gpui::black()), "常态文字色未按基础样式绘制");
-            assert_eq!(paints.last(), Some(&gpui::red()), "group_hover 的 text_color 未传导到绘制期");
+            assert_eq!(
+                paints.first(),
+                Some(&gpui::black()),
+                "常态文字色未按基础样式绘制"
+            );
+            assert_eq!(
+                paints.last(),
+                Some(&gpui::red()),
+                "group_hover 的 text_color 未传导到绘制期"
+            );
         });
     }
 

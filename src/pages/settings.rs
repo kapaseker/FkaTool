@@ -1,5 +1,5 @@
-use gpui_kit::base::TestTextExt;
 use gpui_kit::TestSupportExt;
+use gpui_kit::base::TestTextExt;
 use gpui_kit::gpui::{
     self, Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window, px,
 };
@@ -85,7 +85,13 @@ impl Render for SettingsPage {
             .px(px(metrics::PAGE_PX))
             .pb(px(metrics::PAGE_PX))
             .gap(px(metrics::GAP))
-            .child(panel::panel(&t).child(head).child(body).id("settings-about").test_support())
+            .child(
+                panel::panel(&t)
+                    .child(head)
+                    .child(body)
+                    .id("settings-about")
+                    .test_support(),
+            )
             .child(
                 panel::panel(&t)
                     .child(exp_head)
@@ -123,8 +129,14 @@ mod tests {
             assert!(window.try_find("settings-restart").is_some());
             let texts = crate::resource::text::rendered_texts(window);
             assert!(crate::resource::text::has(&texts, "FkaTool"));
-            assert!(crate::resource::text::has(&texts, env!("CARGO_PKG_VERSION")));
-            assert!(crate::resource::text::has(&texts, env!("CARGO_PKG_DESCRIPTION")));
+            assert!(crate::resource::text::has(
+                &texts,
+                env!("CARGO_PKG_VERSION")
+            ));
+            assert!(crate::resource::text::has(
+                &texts,
+                env!("CARGO_PKG_DESCRIPTION")
+            ));
             assert!(crate::resource::text::has(&texts, "重启应用"));
         })
         .unwrap();

@@ -111,8 +111,12 @@ const SCENARIOS: &[&Scenario] = &[
 
 const PRESS_PRIMARY: Scenario = Scenario {
     name: "press-primary",
-    steps: &[Step::Wait(800), Step::Click("rail-startup"), Step::Wait(300),
-        Step::MouseDown("startup-add")],
+    steps: &[
+        Step::Wait(800),
+        Step::Click("rail-startup"),
+        Step::Wait(300),
+        Step::MouseDown("startup-add"),
+    ],
     hold: Duration::from_secs(30),
 };
 
@@ -124,8 +128,12 @@ const PRESS_NEUTRAL: Scenario = Scenario {
 
 const PRESS_SECONDARY: Scenario = Scenario {
     name: "press-secondary",
-    steps: &[Step::Wait(800), Step::OpenTools, Step::Wait(300),
-        Step::MouseDown("tools-refresh")],
+    steps: &[
+        Step::Wait(800),
+        Step::OpenTools,
+        Step::Wait(300),
+        Step::MouseDown("tools-refresh"),
+    ],
     hold: Duration::from_secs(30),
 };
 

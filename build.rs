@@ -39,8 +39,8 @@ fn main() {
     // 供 ShellText::AppTitle 使用，使显示名与 MSI 名称共用单一事实源。
     // ponytail: 按行扫描只认 `name = "..."` 标准写法；升级路径是换 toml crate 解析。
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
-    let manifest =
-        fs::read_to_string(Path::new(&manifest_dir).join("Cargo.toml")).expect("读取 Cargo.toml 失败");
+    let manifest = fs::read_to_string(Path::new(&manifest_dir).join("Cargo.toml"))
+        .expect("读取 Cargo.toml 失败");
     let mut in_wix = false;
     let mut wix_name: Option<String> = None;
     for line in manifest.lines() {
