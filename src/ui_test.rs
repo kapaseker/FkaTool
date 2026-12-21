@@ -93,6 +93,8 @@ const SCENARIOS: &[&Scenario] = &[
     &TOOLS_DRAG,
     &TOOLS_REFRESH,
     &STARTUP_HOVER,
+    &TITLEBAR_HOVER_MIN,
+    &TITLEBAR_HOVER_MAX,
     &REPO,
     &REPO_DIALOG,
     &REPO_DETAIL,
@@ -337,6 +339,25 @@ const TOOLS_REFRESH: Scenario = Scenario {
         Step::Wait(400),
         Step::Click("tools-refresh"),
         Step::Wait(400),
+    ],
+    hold: Duration::from_secs(9),
+};
+
+/// 标题栏 hover 对照：分别停在缩小/放大按钮上，截图比较反馈是否一致。
+const TITLEBAR_HOVER_MIN: Scenario = Scenario {
+    name: "titlebar-hover-min",
+    steps: &[Step::Wait(900), Step::Hover("win-min"), Step::Wait(300)],
+    hold: Duration::from_secs(9),
+};
+
+const TITLEBAR_HOVER_MAX: Scenario = Scenario {
+    name: "titlebar-hover-max",
+    steps: &[
+        Step::Wait(900),
+        Step::Click("win-max"),
+        Step::Wait(600),
+        Step::Hover("win-max"),
+        Step::Wait(300),
     ],
     hold: Duration::from_secs(9),
 };

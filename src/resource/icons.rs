@@ -42,6 +42,10 @@ pub enum Icon {
     Terminal,
     Trash,
     Wifi,
+    WinMinimize,
+    WinMaximize,
+    WinRestore,
+    WinClose,
 }
 
 impl Icon {
@@ -88,6 +92,10 @@ impl Icon {
         Icon::Terminal,
         Icon::Trash,
         Icon::Wifi,
+        Icon::WinMinimize,
+        Icon::WinMaximize,
+        Icon::WinRestore,
+        Icon::WinClose,
     ];
 
     pub const fn path(self) -> &'static str {
@@ -133,6 +141,10 @@ impl Icon {
             Icon::Terminal => "icon_terminal.svg",
             Icon::Trash => "icon_trash.svg",
             Icon::Wifi => "icon_wifi.svg",
+            Icon::WinMinimize => "icon_win_minimize.svg",
+            Icon::WinMaximize => "icon_win_maximize.svg",
+            Icon::WinRestore => "icon_win_restore.svg",
+            Icon::WinClose => "icon_win_close.svg",
         }
     }
 }

@@ -56,6 +56,10 @@ impl AssetSource for Assets {
             "icon_terminal.svg" => Some(image::ICON_TERMINAL),
             "icon_trash.svg" => Some(image::ICON_TRASH),
             "icon_wifi.svg" => Some(image::ICON_WIFI),
+            "icon_win_minimize.svg" => Some(image::ICON_WIN_MINIMIZE),
+            "icon_win_maximize.svg" => Some(image::ICON_WIN_MAXIMIZE),
+            "icon_win_restore.svg" => Some(image::ICON_WIN_RESTORE),
+            "icon_win_close.svg" => Some(image::ICON_WIN_CLOSE),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))

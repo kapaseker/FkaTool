@@ -386,7 +386,7 @@ impl gpui::Render for AppShell {
                         _window.window_decorations(),
                         gpui::Decorations::Client { .. }
                     ))
-                .then(|| title_bar::title_bar(&t)),
+                .then(|| title_bar::title_bar(&t, _window.is_maximized())),
             )
             .child(
                 gpui::div()
