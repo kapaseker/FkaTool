@@ -344,6 +344,23 @@ pub fn ready() -> bool {
 
 #[wasm_bindgen]
 pub fn set_device_scenario(scope: &str, state: &str) {
+    if scope == "unplug" {
+        let on = state == "on";
+        with_preview(|pages, cx| {
+            let (backend, page) = &pages.device;
+            *backend.unplugged.lock().unwrap() = on;
+            if on {
+                // 模拟拔线：强刷属性 Tab，失败后由 DevicePage 用设备列表核实并纠正状态栏。
+                page.update(cx, |page, cx| {
+                    page.preview_set_tab(Tab::Props, cx);
+                    page.refresh_preview_tab(Tab::Props, cx);
+                });
+            } else {
+                page.update(cx, |page, cx| page.refresh_devices(cx));
+            }
+        });
+        return;
+    }
     if scope == "runtime-detail" {
         let scenario = match state {
             "normal" => DetailScenario::Normal,
@@ -423,7 +440,6 @@ pub fn set_device_scenario(scope: &str, state: &str) {
             _ => return,
         };
         *state_slot.lock().unwrap() = scenario;
-        let visible = pages.frame.read(cx).page == Page::Device;
         let _ = cx.update_window(pages.window, |_, window, cx| {
             page.update(cx, |page, cx| {
                 if tab == Tab::Props {
@@ -437,9 +453,9 @@ pub fn set_device_scenario(scope: &str, state: &str) {
                         cx,
                     );
                 }
-                if visible {
-                    page.refresh_preview_tab(tab, cx);
-                }
+                // 演示态直达：未选设备时自动选中第一台在线设备，跳过设备弹窗。
+                page.preview_set_tab(tab, cx);
+                page.refresh_preview_tab(tab, cx);
             });
         });
     });

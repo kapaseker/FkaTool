@@ -3,13 +3,13 @@ use std::{
     sync::Arc,
 };
 
-use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::base::DialogChangeReason;
+use gpui_kit::base::input::{InputEvent, InputState};
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, AppContext, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, Task, Window, point, px,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Task, Window, point, px,
 };
 use gpui_kit::{StyledImage, TestSupportExt};
 
@@ -326,9 +326,7 @@ impl AppsTab {
                             ActionKind::ClearData => {
                                 backend.clear_app_data(&serial, &package, user)
                             }
-                            ActionKind::Uninstall => {
-                                backend.uninstall_app(&serial, &package, user)
-                            }
+                            ActionKind::Uninstall => backend.uninstall_app(&serial, &package, user),
                         }
                     }
                 })
@@ -351,11 +349,7 @@ impl AppsTab {
                             ActionKind::ClearData => DeviceText::AppClearDataDone,
                             ActionKind::Uninstall => DeviceText::AppUninstallDone,
                         };
-                        toast::success(
-                            window,
-                            cx,
-                            text::format(id, &[("name", name.as_str())]),
-                        )
+                        toast::success(window, cx, text::format(id, &[("name", name.as_str())]))
                     }
                     Err(error) => toast::error(
                         window,
@@ -369,7 +363,12 @@ impl AppsTab {
         .detach();
     }
 
-    fn action_cell(&self, row: &InstalledApp, t: &theme::AppTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn action_cell(
+        &self,
+        row: &InstalledApp,
+        t: &theme::AppTokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let package = row.package.clone();
         let name = row.name.clone().unwrap_or_else(|| row.package.clone());
         let busy = self.pending.contains(&package);
@@ -479,12 +478,7 @@ impl AppsTab {
                 t,
                 cancel,
             ))
-            .child(button::danger(
-                "app-confirm-ok",
-                action_label,
-                t,
-                confirm,
-            ));
+            .child(button::danger("app-confirm-ok", action_label, t, confirm));
 
         let body = gpui::div()
             .flex()
@@ -675,11 +669,20 @@ impl Render for AppsTab {
     }
 }
 
+impl super::DeviceFailure for AppsTab {
+    fn device_failure(&self) -> Option<(String, String)> {
+        let LoadState::Failed(error) = &self.rows else {
+            return None;
+        };
+        Some((self.serial.clone()?, error.clone()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::test::TestWindowExt;
     use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt;
 
     fn open(cx: &mut TestAppContext) -> (gpui_kit::gpui::AnyWindowHandle, Entity<AppsTab>) {
         cx.update(|cx| {
@@ -689,7 +692,11 @@ mod tests {
         crate::test_window::open_test_window(cx, None, |window, cx| {
             let db = Arc::new(crate::db::Db::in_memory().unwrap());
             cx.new(|cx| {
-                AppsTab::new(Arc::new(crate::device::NativeDeviceBackend::new(db)), window, cx)
+                AppsTab::new(
+                    Arc::new(crate::device::NativeDeviceBackend::new(db)),
+                    window,
+                    cx,
+                )
             })
         })
     }
@@ -771,7 +778,10 @@ mod tests {
             // 清空 pending 后，清除数据按钮应能打开确认弹窗。
             window.click("app-data-com.example.user", cx);
             window.render_frame(cx);
-            assert!(tab.read(cx).confirm.is_some(), "busy 释放后应能打开确认弹窗");
+            assert!(
+                tab.read(cx).confirm.is_some(),
+                "busy 释放后应能打开确认弹窗"
+            );
         })
         .unwrap();
     }

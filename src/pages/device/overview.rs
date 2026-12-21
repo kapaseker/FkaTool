@@ -477,6 +477,17 @@ impl Render for OverviewTab {
     }
 }
 
+impl super::DeviceFailure for OverviewTab {
+    fn device_failure(&self) -> Option<(String, String)> {
+        let serial = self.serial.clone()?;
+        let error = match (&self.props, &self.signature) {
+            (LoadState::Failed(error), _) | (_, LoadState::Failed(error)) => error.clone(),
+            _ => return None,
+        };
+        Some((serial, error))
+    }
+}
+
 #[cfg(test)]
 mod scroll_tests {
     use super::*;

@@ -71,12 +71,20 @@ impl Tab {
     }
 }
 
+/// 断联汇聚的只读探针：任一刷新态为 `Failed` 时返回（当前设备序列号，错误文本）。
+/// DevicePage 观察各 Tab 实体并据此做底层断联判定，Tab 的失败分支无需逐点埋线。
+pub(super) trait DeviceFailure {
+    fn device_failure(&self) -> Option<(String, String)>;
+}
+
 /// 设备页：当前设备的详情 Tab；设备列表迁入状态栏触发的设备选择模态弹窗。
 pub struct DevicePage {
     backend: Arc<dyn DeviceBackend>,
     devices: LoadState<Vec<DeviceInfo>>,
     devices_generation: u64,
     devices_task: Option<Task<()>>,
+    /// 断联核实去重：已用列表核实过的（设备序列号，失败文本）。
+    gone_checked: Option<(String, String)>,
     selected: Option<String>,
     pending_device: Option<String>,
     search: Entity<InputState>,
@@ -125,7 +133,7 @@ impl DevicePage {
         let wifi_input =
             cx.new(|cx| input::state(window, cx, text::text(DeviceText::WifiIpPlaceholder)));
         input::style(&wifi_input, cx);
-        Self {
+        let page = Self {
             overview: cx.new(|_| OverviewTab::new(backend.clone())),
             props: cx.new(|cx| PropsTab::new(backend.clone(), window, cx)),
             disk: cx.new(|_| DiskTab::new(backend.clone())),
@@ -136,6 +144,7 @@ impl DevicePage {
             devices: LoadState::Idle,
             devices_generation: 0,
             devices_task: None,
+            gone_checked: None,
             selected: None,
             pending_device: None,
             search,
@@ -153,7 +162,16 @@ impl DevicePage {
             wifi_focus: cx.focus_handle(),
             dialog_focus: cx.focus_handle(),
             scroll: scrollbar::VerticalScroll::default(),
-        }
+        };
+        // 断联汇聚：Tab 刷新失败时错误文本已存于自身状态，这里统一观察并在
+        // 命中后用设备列表核实存活（事件驱动，无定时器）。
+        Self::watch_gone(&page.overview, cx);
+        Self::watch_gone(&page.props, cx);
+        Self::watch_gone(&page.disk, cx);
+        Self::watch_gone(&page.files, cx);
+        Self::watch_gone(&page.perf, cx);
+        Self::watch_gone(&page.apps, cx);
+        page
     }
 
     pub fn on_activate(&mut self, cx: &mut Context<Self>) {
@@ -219,12 +237,11 @@ impl DevicePage {
     #[cfg(target_arch = "wasm32")]
     pub fn preview_set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.selected.is_none()
-            && let Some(device) =
-                self.devices
-                    .ready()
-                    .and_then(|devices| devices.iter().find(|device| {
-                        device.state == DeviceState::Online
-                    }))
+            && let Some(device) = self.devices.ready().and_then(|devices| {
+                devices
+                    .iter()
+                    .find(|device| device.state == DeviceState::Online)
+            })
         {
             self.select_device(device.serial.clone(), cx);
         }
@@ -270,13 +287,16 @@ impl DevicePage {
             }
             if self.selected.is_none()
                 && let Some(device) = self.devices.ready().and_then(|devices| {
-                    devices.iter().find(|device| device.state == DeviceState::Online)
+                    devices
+                        .iter()
+                        .find(|device| device.state == DeviceState::Online)
                 })
             {
                 self.select_device(device.serial.clone(), cx);
             }
         }
-        self.files.update(cx, |tab, cx| tab.set_preview_drop_hover(hovering, cx));
+        self.files
+            .update(cx, |tab, cx| tab.set_preview_drop_hover(hovering, cx));
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -307,6 +327,39 @@ impl DevicePage {
             LoadState::Ready(_) => text::text(ShellText::DeviceSelect),
         };
         (label.into(), false)
+    }
+
+    /// 观察单个 Tab 实体：任何 notify 后只读一次其失败探针，命中即处理。
+    fn watch_gone<T: DeviceFailure + 'static>(tab: &Entity<T>, cx: &mut Context<Self>) {
+        cx.observe(tab, |this, tab, cx| {
+            let failure = tab.read(cx).device_failure();
+            this.handle_tab_failure(failure, cx);
+        })
+        .detach();
+    }
+
+    /// 当前选中设备的刷新失败：不猜错误文本，立即用设备列表核实一次存活（事件驱动，无定时器），
+    /// 由 apply_devices 依据权威结果决定去留——设备不在场或列表拉不到即清空选择，
+    /// 业务性失败（权限、路径等）设备仍在列表则保留。同一（设备，错误）只核实一次，
+    /// 防止 Failed 常驻态在后续 notify 时反复触发刷新。
+    fn handle_tab_failure(&mut self, failure: Option<(String, String)>, cx: &mut Context<Self>) {
+        let Some((serial, error)) = failure else {
+            return;
+        };
+        // 只响应仍被选中的那台设备的失败；陈旧任务与其它设备一律忽略。
+        if self.selected.as_deref() != Some(serial.as_str()) {
+            return;
+        }
+        if self
+            .gone_checked
+            .as_ref()
+            .is_some_and(|(s, e)| *s == serial && *e == error)
+        {
+            return;
+        }
+        log::info!("device: probe liveness after tab failure: {serial}");
+        self.gone_checked = Some((serial, error));
+        self.refresh_devices(cx);
     }
 
     fn select_device(&mut self, serial: String, cx: &mut Context<Self>) {
@@ -394,15 +447,18 @@ impl DevicePage {
     fn matches_search(device: &DeviceInfo, query: &str) -> bool {
         query.is_empty()
             || device.serial.to_lowercase().contains(query)
-            || device.model.as_ref().is_some_and(|model| model.to_lowercase().contains(query))
+            || device
+                .model
+                .as_ref()
+                .is_some_and(|model| model.to_lowercase().contains(query))
     }
 
     fn validate_pending_device(&mut self) {
         if !self.devices.is_loading()
             && let Some(serial) = &self.pending_device
-            && self.online_device(serial).is_none_or(|device| {
-                !Self::matches_search(device, &self.query.to_lowercase())
-            })
+            && self
+                .online_device(serial)
+                .is_none_or(|device| !Self::matches_search(device, &self.query.to_lowercase()))
         {
             self.pending_device = None;
         }
@@ -429,7 +485,11 @@ impl DevicePage {
 
     #[cfg(feature = "ui-test")]
     pub(crate) fn search_state_for_test(&self, cx: &App) -> (String, String, Vec<String>) {
-        let online = self.devices.ready().into_iter().flatten()
+        let online = self
+            .devices
+            .ready()
+            .into_iter()
+            .flatten()
             .filter(|device| device.state == DeviceState::Online)
             .map(|device| device.serial.clone())
             .collect();
@@ -460,7 +520,8 @@ impl DevicePage {
         self.dialog_open = true;
         self.pending_device = self.selected.clone();
         if !self.query.is_empty() {
-            self.search.update(cx, |input, cx| input.set_value("", window, cx));
+            self.search
+                .update(cx, |input, cx| input.set_value("", window, cx));
             self.query.clear();
         }
         window.focus(&self.dialog_focus, cx);
@@ -603,7 +664,7 @@ impl DevicePage {
             LoadState::Failed(error) => {
                 let retry =
                     cx.listener(|this, _: &ClickEvent, _window, cx| this.refresh_devices(cx));
-                list = list.child(table::error(t, error.clone(), retry));
+                list = list.child(table::error(t, error.clone(), retry).px(px(metrics::GAP)));
             }
             LoadState::Ready(devices) => {
                 let query = self.query.to_lowercase();
@@ -614,11 +675,15 @@ impl DevicePage {
                 if rows.is_empty() {
                     if devices.is_empty() && query.is_empty() {
                         // 空态：文案已引导点击刷新按钮，无需额外的重新加载按钮。
-                        list =
-                            list.child(table::hint(t, text::text(DeviceText::NoConnectedDevice)));
+                        list = list.child(
+                            table::hint(t, text::text(DeviceText::NoConnectedDevice))
+                                .px(px(metrics::GAP)),
+                        );
                     } else {
-                        list =
-                            list.child(table::hint(t, text::text(DeviceText::NoMatchingDevices)));
+                        list = list.child(
+                            table::hint(t, text::text(DeviceText::NoMatchingDevices))
+                                .px(px(metrics::GAP)),
+                        );
                     }
                 }
                 for device in rows {
@@ -1038,9 +1103,11 @@ impl DevicePage {
                 let delete = cx.listener(move |this, _: &ClickEvent, window, cx| {
                     match this.backend.delete_wifi_address(&address) {
                         Ok(()) => this.load_wifi_history(cx),
-                        Err(error) => toast::error(window, cx, text::format(
-                            DeviceText::WifiDeleteFailed, &[("error", &error)],
-                        )),
+                        Err(error) => toast::error(
+                            window,
+                            cx,
+                            text::format(DeviceText::WifiDeleteFailed, &[("error", &error)]),
+                        ),
                     }
                 });
                 hist = hist.child(
@@ -1297,7 +1364,10 @@ mod tests {
         cx.update(|window, cx| window.click("device-emulator-5554", cx));
         cx.update(|window, cx| {
             assert_eq!(page.read(cx).selected_serial(), None);
-            assert_eq!(page.read(cx).pending_device.as_deref(), Some("emulator-5554"));
+            assert_eq!(
+                page.read(cx).pending_device.as_deref(),
+                Some("emulator-5554")
+            );
             assert!(page.read(cx).dialog_open);
             window.render_frame(cx);
             window.click("device-confirm", cx);
@@ -1315,9 +1385,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn manual_selection_is_remembered_and_restored_on_next_startup(
-        cx: &mut TestAppContext,
-    ) {
+    fn manual_selection_is_remembered_and_restored_on_next_startup(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
@@ -1344,7 +1412,10 @@ mod tests {
                 page.apply_devices(0, devices(), cx);
             });
             window.render_frame(cx);
-            assert!(has(&rendered_texts(window), text::text(DeviceText::CurrentDevice)));
+            assert!(has(
+                &rendered_texts(window),
+                text::text(DeviceText::CurrentDevice)
+            ));
             window.click("device-device-a", cx);
             window.render_frame(cx);
             window.click("device-dialog-close", cx);
@@ -1364,13 +1435,20 @@ mod tests {
                 let generation = page.devices_generation;
                 page.apply_devices(generation, devices(), cx);
                 assert_eq!(page.pending_device.as_deref(), Some("device-a"));
-                page.apply_devices(generation, Ok(vec![offline_device("device-a"), device("device-b")]), cx);
+                page.apply_devices(
+                    generation,
+                    Ok(vec![offline_device("device-a"), device("device-b")]),
+                    cx,
+                );
                 assert!(page.pending_device.is_none());
                 page.apply_devices(generation, devices(), cx);
             });
             window.render_frame(cx);
             window.click("device-device-a", cx);
-            assert_eq!(db.get_setting(LAST_DEVICE_KEY).unwrap().as_deref(), Some("device-b"));
+            assert_eq!(
+                db.get_setting(LAST_DEVICE_KEY).unwrap().as_deref(),
+                Some("device-b")
+            );
             window.render_frame(cx);
             window.click("device-confirm", cx);
             assert_eq!(page.read(cx).selected_serial(), Some("device-a"));
@@ -1431,6 +1509,98 @@ mod tests {
             let (label, online) = page.read(cx).status_bar_state();
             assert_eq!(label.as_ref(), "emulator-5554");
             assert!(online);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn tab_failure_probes_device_list_and_clears_status_bar(cx: &mut TestAppContext) {
+        let (window, page) = setup(cx);
+        // 选中设备（直接写状态，避免触发真实 adb 抓取），设备列表停留在陈旧 Ready 数据。
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("emulator-5554")]), cx);
+                page.selected = Some("emulator-5554".into());
+            });
+        });
+        drive(cx, window, |_, cx| {
+            assert!(page.read(cx).status_bar_state().1);
+        });
+
+        // 非选中设备报失败（陈旧任务）：不触发列表核实。
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.props.update(cx, |tab, cx| {
+                    tab.fail_for_test("other-device", "error: device not found", cx)
+                });
+            });
+        });
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, _| assert!(page.devices_task.is_none()));
+            assert_eq!(page.read(cx).selected_serial(), Some("emulator-5554"));
+        });
+
+        // 选中设备报失败（adb 真实断联格式：serial 夹在 device 与 not found 之间）：
+        // 仍触发一次列表核实，核实结果为设备不在场 → 清空选择、状态栏灭灯。
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.props.update(cx, |tab, cx| {
+                    tab.fail_for_test(
+                        "emulator-5554",
+                        "读取设备属性失败: adb.exe: device 'emulator-5554' not found",
+                        cx,
+                    )
+                });
+            });
+        });
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                assert!(page.devices_task.is_some());
+                // 取消真实抓取任务，直接应用「设备不在列表」的结果。
+                page.devices_task = None;
+                let generation = page.devices_generation;
+                page.apply_devices(generation, Ok(vec![]), cx);
+            });
+            let (label, connected) = page.read(cx).status_bar_state();
+            assert!(!connected);
+            assert_eq!(page.read(cx).selected_serial(), None);
+            assert_eq!(label.as_ref(), text::text(ShellText::DeviceNone));
+        });
+
+        // 同一（设备，错误）只核实一次：重新选中后再次同样失败，不重复拉列表。
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.selected = Some("emulator-5554".into());
+                page.props.update(cx, |tab, cx| {
+                    tab.fail_for_test(
+                        "emulator-5554",
+                        "读取设备属性失败: adb.exe: device 'emulator-5554' not found",
+                        cx,
+                    )
+                });
+            });
+        });
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, _| assert!(page.devices_task.is_none()));
+        });
+
+        // 业务性失败（设备仍在列表）：核实一次但保留选择，状态栏保持亮灯。
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                page.props.update(cx, |tab, cx| {
+                    tab.fail_for_test("emulator-5554", "读取目录失败：权限不足", cx)
+                });
+            });
+        });
+        drive(cx, window, |_, cx| {
+            page.update(cx, |page, cx| {
+                assert!(page.devices_task.is_some());
+                page.devices_task = None;
+                let generation = page.devices_generation;
+                page.apply_devices(generation, Ok(vec![device("emulator-5554")]), cx);
+            });
+            let (label, connected) = page.read(cx).status_bar_state();
+            assert!(connected);
+            assert_eq!(label.as_ref(), "emulator-5554");
         });
     }
 
@@ -1730,14 +1900,20 @@ mod tests {
         cx.run_until_parked();
         drive(cx, window, |window, cx| {
             assert!(page.read(cx).wifi_open);
-            assert_eq!(page.read(cx).wifi_input.read(cx).value().as_str(), "192.168.1.91:5556");
+            assert_eq!(
+                page.read(cx).wifi_input.read(cx).value().as_str(),
+                "192.168.1.91:5556"
+            );
             assert_eq!(
                 page.read(cx).wifi_history,
                 ["192.168.1.91:5556", "10.0.0.88:5555", "192.168.1.36:5555"]
             );
             window.render_frame(cx);
             window.click("wifi-history-1", cx);
-            assert_eq!(page.read(cx).wifi_input.read(cx).value().as_str(), "10.0.0.88:5555");
+            assert_eq!(
+                page.read(cx).wifi_input.read(cx).value().as_str(),
+                "10.0.0.88:5555"
+            );
         });
 
         let before = backend.wifi_history();
@@ -1753,7 +1929,11 @@ mod tests {
             assert!(page.read(cx).wifi_open);
             assert!(page.read(cx).wifi_error.is_some());
             assert!(
-                !page.read(cx).wifi_history.iter().any(|address| address == "192.168.1.99:5555")
+                !page
+                    .read(cx)
+                    .wifi_history
+                    .iter()
+                    .any(|address| address == "192.168.1.99:5555")
             );
         });
     }
@@ -1786,7 +1966,10 @@ mod tests {
         });
         cx.run_until_parked();
         drive(cx, window, |_, cx| {
-            assert!(!page.read(cx).wifi_open, "Enter 应触发连接并在成功后关闭弹窗");
+            assert!(
+                !page.read(cx).wifi_open,
+                "Enter 应触发连接并在成功后关闭弹窗"
+            );
             assert_eq!(
                 backend.wifi_history().last().unwrap().as_str(),
                 "192.168.1.90:5555"
@@ -1940,7 +2123,10 @@ mod tests {
         drive(cx, window, |window, cx| {
             window.render_frame(cx);
             assert!(page.read(cx).search.read(cx).value().is_empty());
-            assert!(page.read(cx).query.is_empty(), "清空输入框必须同步清空过滤条件");
+            assert!(
+                page.read(cx).query.is_empty(),
+                "清空输入框必须同步清空过滤条件"
+            );
             assert!(page.read(cx).pending_device.is_none());
             window.find("device-usb-device");
             window.find("device-10.0.0.2:5555");

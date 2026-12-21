@@ -48,6 +48,8 @@ pub struct DemoDeviceBackend {
     pub transfer_failure: Mutex<bool>,
     pub runtime: Mutex<Scenario>,
     pub wifi: Mutex<Scenario>,
+    /// 模拟拔线：设备从列表消失，且所有按序列号的命令返回 adb 断联标记。
+    pub unplugged: Mutex<bool>,
     wifi_addresses: Arc<Mutex<Option<Vec<String>>>>,
     pub detail: Mutex<DetailScenario>,
     detail_calls: Mutex<u32>,
@@ -57,6 +59,10 @@ pub struct DemoDeviceBackend {
 }
 
 impl DemoDeviceBackend {
+    fn is_unplugged(&self) -> bool {
+        *self.unplugged.lock().unwrap()
+    }
+
     /// Dock 切换演示态时重置抓取计数，让 Gone 等按次分支可重复演示。
     pub fn reset_detail_tick(&self) {
         *self.detail_calls.lock().unwrap() = 0;
@@ -118,7 +124,11 @@ impl DeviceBackend for DemoDeviceBackend {
     ) -> DeviceTask<'a, ()> {
         let scenario = *self.apps.lock().unwrap();
         let names_loading = *self.app_names_loading.lock().unwrap();
+        let unplugged = self.is_unplugged();
         Box::pin(async move {
+            if unplugged {
+                return Err(unplugged_adb_error(serial));
+            }
             match scenario {
                 Scenario::Normal => {
                     let extra = if serial == example::DEVICE {
@@ -204,7 +214,11 @@ impl DeviceBackend for DemoDeviceBackend {
 
     fn devices(&self) -> DeviceTask<'_, Vec<DeviceInfo>> {
         let scenario = *self.devices.lock().unwrap();
+        let unplugged = self.is_unplugged();
         Box::pin(async move {
+            if unplugged {
+                return Ok(Vec::new());
+            }
             match scenario {
                 Scenario::Normal => Ok([
                     (example::DEVICE, DeviceState::Online, Some("Pixel 7")),
@@ -227,12 +241,22 @@ impl DeviceBackend for DemoDeviceBackend {
     }
 
     fn overview_props<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DeviceProp>> {
-        Box::pin(async move { Ok(sample_properties(serial)) })
+        let unplugged = self.is_unplugged();
+        Box::pin(async move {
+            if unplugged {
+                return Err(unplugged_adb_error(serial));
+            }
+            Ok(sample_properties(serial))
+        })
     }
 
     fn props<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DeviceProp>> {
         let scenario = *self.props.lock().unwrap();
+        let unplugged = self.is_unplugged();
         Box::pin(async move {
+            if unplugged {
+                return Err(unplugged_adb_error(serial));
+            }
             match scenario {
                 Scenario::Normal => Ok(sample_properties(serial)),
                 Scenario::Loading => pending().await,
@@ -242,7 +266,10 @@ impl DeviceBackend for DemoDeviceBackend {
         })
     }
 
-    fn permissions(&self, _: &str) -> Result<Vec<DevicePermission>, String> {
+    fn permissions(&self, serial: &str) -> Result<Vec<DevicePermission>, String> {
+        if self.is_unplugged() {
+            return Err(unplugged_adb_error(serial));
+        }
         match *self.props.lock().unwrap() {
             Scenario::Empty => Ok(Vec::new()),
             Scenario::Error => Err("读取设备权限列表失败".into()),
@@ -298,9 +325,13 @@ impl DeviceBackend for DemoDeviceBackend {
         })
     }
 
-    fn disks<'a>(&self, _: &'a str) -> DeviceTask<'a, Vec<DiskInfo>> {
+    fn disks<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DiskInfo>> {
         let scenario = *self.disks.lock().unwrap();
+        let unplugged = self.is_unplugged();
         Box::pin(async move {
+            if unplugged {
+                return Err(unplugged_adb_error(serial));
+            }
             match scenario {
                 Scenario::Normal => Ok([
                     ("/dev/block/dm-0", "2.6G", "2.4G", "200M", "93%", "/system"),
@@ -326,9 +357,13 @@ impl DeviceBackend for DemoDeviceBackend {
         })
     }
 
-    fn files<'a>(&self, _: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
+    fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
         let scenario = *self.files.lock().unwrap();
+        let unplugged = self.is_unplugged();
         Box::pin(async move {
+            if unplugged {
+                return Err(unplugged_adb_error(serial));
+            }
             match scenario {
                 Scenario::Loading => return pending().await,
                 Scenario::Error => return Err("读取目录失败：权限不足".into()),
@@ -456,6 +491,7 @@ impl DeviceBackend for DemoDeviceBackend {
 
     fn runtime<'a>(&self, serial: &'a str) -> DeviceTask<'a, RuntimeInfo> {
         let scenario = *self.runtime.lock().unwrap();
+        let unplugged = self.is_unplugged();
         let stopped = self.stopped.lock().unwrap().clone();
         let app_pid = self
             .demo_app_pids
@@ -465,6 +501,9 @@ impl DeviceBackend for DemoDeviceBackend {
             .copied()
             .unwrap_or(3975);
         Box::pin(async move {
+            if unplugged {
+                return Err(unplugged_adb_error(serial));
+            }
             match scenario {
                 Scenario::Loading => pending().await,
                 Scenario::Error => Err("top 返回失败".into()),
@@ -535,7 +574,8 @@ impl DeviceBackend for DemoDeviceBackend {
         Ok(RestartOutcome::Restarted)
     }
 
-    fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String> {        let pid = if process.args == "com.example.demo" {
+    fn kill_process(&self, serial: &str, process: &ProcessInfo) -> Result<StopOutcome, String> {
+        let pid = if process.args == "com.example.demo" {
             self.demo_app_pids
                 .lock()
                 .unwrap()
@@ -642,7 +682,13 @@ fn sample_wifi_addresses() -> Vec<String> {
     vec!["192.168.1.36:5555".into(), "10.0.0.88:5555".into()]
 }
 
-fn sample_properties(serial: &str) -> Vec<DeviceProp> {    let model = if serial == example::DEVICE {
+/// 模拟拔线时 adb 的真实错误格式（serial 夹在中间）；DevicePage 收到失败后用设备列表核实存活。
+fn unplugged_adb_error(serial: &str) -> String {
+    format!("adb.exe: device '{serial}' not found")
+}
+
+fn sample_properties(serial: &str) -> Vec<DeviceProp> {
+    let model = if serial == example::DEVICE {
         "Pixel 7"
     } else {
         "Pixel 6a"
@@ -665,8 +711,6 @@ fn sample_properties(serial: &str) -> Vec<DeviceProp> {    let model = if serial
     })
     .collect()
 }
-
-
 
 /// 轮询演示用的小幅波动：按抓取次数在 ±4% 内抖动，模拟真实内存增长。
 fn jitter(kb: u64, call: u32, seed: u64) -> u64 {
@@ -757,7 +801,9 @@ fn sample_detail(pid: &str, worker: bool, call: u32) -> ProcessDetail {
 /// 类别稀疏演示：只有 Unknown / .stack / TOTAL 三行。
 fn sparse_detail(pid: &str, worker: bool) -> ProcessDetail {
     let mut detail = sample_detail(pid, worker, 0);
-    detail.categories.retain(|row| matches!(row.name.as_str(), "Unknown" | ".stack" | "TOTAL"));
+    detail
+        .categories
+        .retain(|row| matches!(row.name.as_str(), "Unknown" | ".stack" | "TOTAL"));
     detail.categories = detail
         .categories
         .iter()

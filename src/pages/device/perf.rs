@@ -27,6 +27,7 @@ use crate::ui::{
 };
 
 use super::perf_detail::PerfDetailTab;
+use super::DeviceFailure;
 
 const INTERVALS: [u64; 5] = [1, 5, 10, 20, 50];
 const PROCESS_ACTIONS_WIDTH: f32 = 96.;
@@ -167,6 +168,8 @@ pub struct PerfTab {
     kill_target: Option<ProcessInfo>,
     /// 打开的进程详情页（独立整页，跨 rail 切换保留）。
     detail: Option<Entity<PerfDetailTab>>,
+    /// 镜像详情页的失败态：嵌套实体 notify 不会冒泡，供 DevicePage 断联观察读取。
+    detail_failure: Option<(String, String)>,
     dialog_focus: FocusHandle,
     session: u64,
     poll_task: Option<Task<()>>,
@@ -238,6 +241,7 @@ impl PerfTab {
             process_actions: HashSet::new(),
             kill_target: None,
             detail: None,
+            detail_failure: None,
             dialog_focus: cx.focus_handle(),
             session: 0,
             poll_task: None,
@@ -257,6 +261,7 @@ impl PerfTab {
                 return;
             }
             self.detail = None;
+            self.detail_failure = None;
         }
         self.serial = Some(serial);
         self.session += 1;
@@ -323,6 +328,12 @@ impl PerfTab {
             let _ = weak.update(cx, |this, cx| this.close_detail(window, cx));
         });
         let detail = cx.new(|cx| PerfDetailTab::new(backend, serial, target, on_back, cx));
+        // 详情页失败态镜像到本 Tab，使 DevicePage 的断联观察能感知嵌套实体变化。
+        cx.observe(&detail, |this, detail, cx| {
+            this.detail_failure = detail.read(cx).device_failure();
+            cx.notify();
+        })
+        .detach();
         detail.update(cx, |tab, cx| tab.on_activate(cx));
         self.detail = Some(detail);
         self.sync_detail_system(cx);
@@ -331,6 +342,7 @@ impl PerfTab {
 
     fn close_detail(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         self.detail = None;
+        self.detail_failure = None;
         cx.notify();
         // 回到列表：立即抓取并恢复轮询。
         if self.serial.is_some() {
@@ -605,7 +617,13 @@ impl PerfTab {
                 proc.time.clone(),
                 t,
             ))
-            .child(table::td(SortKey::Args.width(), false, false, proc.args.clone(), t))
+            .child(table::td(
+                SortKey::Args.width(),
+                false,
+                false,
+                proc.args.clone(),
+                t,
+            ))
             .child(
                 gpui::div()
                     .w(px(PROCESS_ACTIONS_WIDTH))
@@ -1230,7 +1248,12 @@ pub(crate) fn metric_card(t: &AppTokens) -> Div {
         .bg(t.panel)
 }
 
-pub(crate) fn metric_top(label: &'static str, value: String, t: &AppTokens, color: gpui::Hsla) -> Div {
+pub(crate) fn metric_top(
+    label: &'static str,
+    value: String,
+    t: &AppTokens,
+    color: gpui::Hsla,
+) -> Div {
     gpui::div()
         .flex()
         .items_center()
@@ -1403,9 +1426,18 @@ impl Render for PerfTab {
     }
 }
 
+impl super::DeviceFailure for PerfTab {
+    fn device_failure(&self) -> Option<(String, String)> {
+        if let LoadState::Failed(error) = &self.info {
+            return Some((self.serial.clone()?, error.clone()));
+        }
+        self.detail_failure.clone()
+    }
+}
+
 #[cfg(test)]
 mod interval_tests {
-    use super::{SortKey, ProcessInfo, interval_value, parse_interval, sorted_processes};
+    use super::{ProcessInfo, SortKey, interval_value, parse_interval, sorted_processes};
     use gpui_kit::gpui::WindowOptions;
     #[gpui_kit::test]
     fn commits_and_restores_interval(cx: &mut gpui_kit::TestAppContext) {
@@ -1415,20 +1447,16 @@ mod interval_tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, tab) = crate::test_window::open_test_window(
-            cx,
-            None,
-            |window, cx| {
-                let db = Arc::new(crate::db::Db::in_memory().unwrap());
-                cx.new(|cx| {
-                    super::PerfTab::new(
-                        Arc::new(crate::device::NativeDeviceBackend::new(db)),
-                        window,
-                        cx,
-                    )
-                })
-            },
-        );
+        let (window, tab) = crate::test_window::open_test_window(cx, None, |window, cx| {
+            let db = Arc::new(crate::db::Db::in_memory().unwrap());
+            cx.new(|cx| {
+                super::PerfTab::new(
+                    Arc::new(crate::device::NativeDeviceBackend::new(db)),
+                    window,
+                    cx,
+                )
+            })
+        });
         cx.update_window(window, |_, window, cx| {
             tab.update(cx, |tab, cx| {
                 tab.interval_input
@@ -1457,16 +1485,16 @@ mod interval_tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, tab) = crate::test_window::open_test_window(
-            cx,
-            None,
-            |window, cx| {
-                let db = Arc::new(crate::db::Db::in_memory().unwrap());
-                cx.new(|cx| {
-                    PerfTab::new(Arc::new(crate::device::NativeDeviceBackend::new(db)), window, cx)
-                })
-            },
-        );
+        let (window, tab) = crate::test_window::open_test_window(cx, None, |window, cx| {
+            let db = Arc::new(crate::db::Db::in_memory().unwrap());
+            cx.new(|cx| {
+                PerfTab::new(
+                    Arc::new(crate::device::NativeDeviceBackend::new(db)),
+                    window,
+                    cx,
+                )
+            })
+        });
         cx.update_window(window, |_, window, cx| {
             tab.update(cx, |tab, cx| {
                 tab.serial = Some("fixture".into());
@@ -1553,16 +1581,16 @@ mod interval_tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, tab) = crate::test_window::open_test_window(
-            cx,
-            None,
-            |window, cx| {
-                let db = Arc::new(crate::db::Db::in_memory().unwrap());
-                cx.new(|cx| {
-                    PerfTab::new(Arc::new(crate::device::NativeDeviceBackend::new(db)), window, cx)
-                })
-            },
-        );
+        let (window, tab) = crate::test_window::open_test_window(cx, None, |window, cx| {
+            let db = Arc::new(crate::db::Db::in_memory().unwrap());
+            cx.new(|cx| {
+                PerfTab::new(
+                    Arc::new(crate::device::NativeDeviceBackend::new(db)),
+                    window,
+                    cx,
+                )
+            })
+        });
         cx.update_window(window, |_, window, cx| {
             tab.update(cx, |tab, _cx| {
                 tab.serial = Some("fixture".into());
@@ -1665,16 +1693,16 @@ mod interval_tests {
             gpui_kit::base::init(cx);
             crate::ui::init(cx);
         });
-        let (window, tab) = crate::test_window::open_test_window(
-            cx,
-            None,
-            |window, cx| {
-                let db = Arc::new(crate::db::Db::in_memory().unwrap());
-                cx.new(|cx| {
-                    PerfTab::new(Arc::new(crate::device::NativeDeviceBackend::new(db)), window, cx)
-                })
-            },
-        );
+        let (window, tab) = crate::test_window::open_test_window(cx, None, |window, cx| {
+            let db = Arc::new(crate::db::Db::in_memory().unwrap());
+            cx.new(|cx| {
+                PerfTab::new(
+                    Arc::new(crate::device::NativeDeviceBackend::new(db)),
+                    window,
+                    cx,
+                )
+            })
+        });
         cx.update_window(window, |_, window, cx| {
             tab.update(cx, |tab, cx| {
                 tab.serial = Some("fixture".into());
@@ -1700,8 +1728,14 @@ mod interval_tests {
             });
             window.render_frame(cx);
             window.render_frame(cx);
-            assert!(window.try_find("detail-100").is_some(), "app row must expose detail entry");
-            assert!(window.try_find("detail-200").is_none(), "non-app row must not");
+            assert!(
+                window.try_find("detail-100").is_some(),
+                "app row must expose detail entry"
+            );
+            assert!(
+                window.try_find("detail-200").is_none(),
+                "non-app row must not"
+            );
             window.click("detail-100", cx);
             assert!(tab.read(cx).detail.is_some());
             let detail = tab.read(cx).detail.clone().unwrap();

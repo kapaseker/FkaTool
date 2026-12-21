@@ -4,14 +4,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::AppContext;
+use gpui_kit::TestSupportExt;
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, Div, ElementId, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
     Styled, Task, Window, px,
 };
-use gpui_kit::AppContext;
-use gpui_kit::TestSupportExt;
 
 use crate::device::{DeviceBackend, ProcessDetail, ProcessInfo, RuntimeInfo};
 use crate::resource::icons::Icon;
@@ -38,7 +38,10 @@ fn interval_label(seconds: u64) -> SharedString {
 }
 
 fn interval_labels() -> Vec<SharedString> {
-    DETAIL_INTERVALS.iter().map(|v| interval_label(*v)).collect()
+    DETAIL_INTERVALS
+        .iter()
+        .map(|v| interval_label(*v))
+        .collect()
 }
 
 /// 与进程 CPU 来自同一轮 top 的系统占用快照。
@@ -135,10 +138,7 @@ impl PerfDetailTab {
         let process = self.process.clone();
         self.poll_task = Some(cx.spawn(async move |this, cx| {
             if delay_first {
-                let wait = this
-                    .update(cx, |this, _| this.interval)
-                    .unwrap_or(5)
-                    .max(1);
+                let wait = this.update(cx, |this, _| this.interval).unwrap_or(5).max(1);
                 cx.background_executor()
                     .timer(Duration::from_secs(wait))
                     .await;
@@ -150,10 +150,8 @@ impl PerfDetailTab {
                 let result = cx
                     .background_spawn(async move {
                         let runtime = backend.runtime(&target).await?;
-                        let Some(current) = runtime
-                            .processes
-                            .iter()
-                            .find(|item| item.pid == proc.pid)
+                        let Some(current) =
+                            runtime.processes.iter().find(|item| item.pid == proc.pid)
                         else {
                             return Ok(None);
                         };
@@ -307,15 +305,18 @@ impl PerfDetailTab {
                             .flex()
                             .items_center()
                             .gap(px(metrics::GAP))
-                            .child(gpui::div().id("perf-detail-back").child(
-                                button::icon_small(
-                                    "perf-detail-back-button",
-                                    Icon::Back,
-                                    t.text_secondary,
-                                    t,
-                                    back_target,
-                                ),
-                            ).test_support())
+                            .child(
+                                gpui::div()
+                                    .id("perf-detail-back")
+                                    .child(button::icon_small(
+                                        "perf-detail-back-button",
+                                        Icon::Back,
+                                        t.text_secondary,
+                                        t,
+                                        back_target,
+                                    ))
+                                    .test_support(),
+                            )
                             .child(
                                 gpui::div()
                                     .text_size(px(metrics::TEXT_XL))
@@ -519,8 +520,16 @@ impl PerfDetailTab {
                     .px(px(metrics::PAD_X))
                     .pt(px(metrics::GAP_SM))
                     .pb(px(metrics::GAP_XL))
-                    .child(info_cell(text::text(DeviceText::ProcPid), self.process.pid.clone(), t))
-                    .child(info_cell(text::text(DeviceText::ProcUser), detail.user.clone(), t))
+                    .child(info_cell(
+                        text::text(DeviceText::ProcPid),
+                        self.process.pid.clone(),
+                        t,
+                    ))
+                    .child(info_cell(
+                        text::text(DeviceText::ProcUser),
+                        detail.user.clone(),
+                        t,
+                    ))
                     .child(info_cell(text::text(DeviceText::DetailUid), uid, t))
                     .child(info_cell(
                         text::text(DeviceText::ProcCpu),
@@ -587,20 +596,36 @@ impl PerfDetailTab {
                     .px(px(metrics::PAD_X))
                     .pt(px(metrics::GAP_SM))
                     .pb(px(metrics::PAD))
-                    .child(summary_cell(text::text(DeviceText::SumJavaHeap), detail.java_heap_kb, t))
+                    .child(summary_cell(
+                        text::text(DeviceText::SumJavaHeap),
+                        detail.java_heap_kb,
+                        t,
+                    ))
                     .child(summary_cell(
                         text::text(DeviceText::SumNativeHeap),
                         detail.native_heap_kb,
                         t,
                     ))
-                    .child(summary_cell(text::text(DeviceText::SumCode), detail.code_kb, t))
-                    .child(summary_cell(text::text(DeviceText::SumStack), detail.stack_kb, t))
+                    .child(summary_cell(
+                        text::text(DeviceText::SumCode),
+                        detail.code_kb,
+                        t,
+                    ))
+                    .child(summary_cell(
+                        text::text(DeviceText::SumStack),
+                        detail.stack_kb,
+                        t,
+                    ))
                     .child(summary_cell(
                         text::text(DeviceText::SumGraphics),
                         detail.graphics_kb,
                         t,
                     ))
-                    .child(summary_cell(text::text(DeviceText::SumSystem), detail.system_kb, t))
+                    .child(summary_cell(
+                        text::text(DeviceText::SumSystem),
+                        detail.system_kb,
+                        t,
+                    ))
                     .child(summary_cell(
                         text::text(DeviceText::SumTotalPss),
                         detail.total_pss_kb,
@@ -609,10 +634,27 @@ impl PerfDetailTab {
             )
     }
 
-    fn categories_panel(&self, detail: &ProcessDetail, t: &AppTokens, cx: &mut Context<Self>) -> Div {
+    fn categories_panel(
+        &self,
+        detail: &ProcessDetail,
+        t: &AppTokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let head = table::head(t)
-            .child(table::th(text::text(DeviceText::ColCategory), None, false, false, t))
-            .child(table::th(text::text(DeviceText::ColPss), Some(84.), true, true, t))
+            .child(table::th(
+                text::text(DeviceText::ColCategory),
+                None,
+                false,
+                false,
+                t,
+            ))
+            .child(table::th(
+                text::text(DeviceText::ColPss),
+                Some(84.),
+                true,
+                true,
+                t,
+            ))
             .child(table::th(
                 text::text(DeviceText::ColPrivateDirty),
                 Some(104.),
@@ -640,13 +682,7 @@ impl PerfDetailTab {
             body = body.child(
                 table::row(t)
                     .id(ElementId::from(format!("cat-{}", category.name)))
-                    .child(table::td(
-                        None,
-                        false,
-                        false,
-                        category.name.clone(),
-                        t,
-                    ))
+                    .child(table::td(None, false, false, category.name.clone(), t))
                     .child(table::td(
                         Some(84.),
                         true,
@@ -675,9 +711,7 @@ impl PerfDetailTab {
                         format_kb(category.swap_pss_kb),
                         t,
                     ))
-                    .when(total, |row| {
-                        row.border_t_1().border_color(t.border_strong)
-                    })
+                    .when(total, |row| row.border_t_1().border_color(t.border_strong))
                     .test_support(),
             );
         }
@@ -783,20 +817,25 @@ impl PerfDetailTab {
                                     )),
                             ),
                     )
-                    .child(
-                        gpui::div()
-                            .flex()
-                            .child(button::primary(
-                                "perf-detail-gone-back",
-                                text::text(DeviceText::DetailBack),
-                                t,
-                                back,
-                            )),
-                    )
+                    .child(gpui::div().flex().child(button::primary(
+                        "perf-detail-gone-back",
+                        text::text(DeviceText::DetailBack),
+                        t,
+                        back,
+                    )))
                     .id("perf-detail-gone")
                     .test_support(),
             )
             .into_any_element()
+    }
+}
+
+impl super::DeviceFailure for PerfDetailTab {
+    fn device_failure(&self) -> Option<(String, String)> {
+        let LoadState::Failed(error) = &self.state else {
+            return None;
+        };
+        Some((self.serial.clone(), error.clone()))
     }
 }
 

@@ -467,12 +467,7 @@ impl FilesTab {
     }
 
     /// 拖拽入口：外部拖入的本地文件/目录直接推送到当前目录。
-    fn push_dropped(
-        &mut self,
-        paths: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn push_dropped(&mut self, paths: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
         };
@@ -1017,12 +1012,14 @@ impl Render for FilesTab {
             .px(px(metrics::PAGE_PX))
             .pb(px(metrics::PAGE_PX))
             // 外部文件拖入：悬停时显示推送提示遮罩，释放即推送到当前目录。
-            .on_drag_move::<ExternalPaths>(cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
-                if !this.drop_hover {
-                    this.drop_hover = true;
-                    cx.notify();
-                }
-            }))
+            .on_drag_move::<ExternalPaths>(cx.listener(
+                |this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    if !this.drop_hover {
+                        this.drop_hover = true;
+                        cx.notify();
+                    }
+                },
+            ))
             .on_file_drop_exit(cx.listener(|this, _: &FileDropEvent, _, cx| {
                 if this.drop_hover {
                     this.drop_hover = false;
@@ -1281,6 +1278,12 @@ fn drop_overlay(t: &theme::AppTokens) -> impl IntoElement {
                 .test_support(),
         )
         .test_support()
+}
+
+impl super::DeviceFailure for FilesTab {
+    fn device_failure(&self) -> Option<(String, String)> {
+        Some((self.serial.clone()?, self.error.clone()?))
+    }
 }
 
 #[cfg(test)]
@@ -2547,15 +2550,17 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn dropping_external_files_pushes_into_current_directory(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn dropping_external_files_pushes_into_current_directory(cx: &mut gpui_kit::TestAppContext) {
         let (window, tab, backend) = setup(cx);
         let position = point(px(360.), px(250.));
         let entered = |paths: &[&str]| {
             let mut external = ExternalPaths::default();
             external.0.extend(paths.iter().map(PathBuf::from));
-            FileDropEvent::Entered { position, paths: external }.to_platform_input()
+            FileDropEvent::Entered {
+                position,
+                paths: external,
+            }
+            .to_platform_input()
         };
         // 拖入悬停显示提示遮罩，释放即推送到当前目录。
         drive(cx, window, |window, cx| {
@@ -2570,10 +2575,7 @@ mod tests {
             assert_eq!(tab.read(cx).directory.path, "/");
             assert!(window.try_find("files-drop-overlay").is_none());
         });
-        assert_eq!(
-            backend.transfers(),
-            [("push", vec!["demo.apk".into()])]
-        );
+        assert_eq!(backend.transfers(), [("push", vec!["demo.apk".into()])]);
         // 拖拽中途移出窗口：遮罩消失且不触发推送。
         drive(cx, window, |window, cx| {
             window.dispatch_event(entered(&["C:\\tmp\\a.txt"]), cx);
@@ -2584,10 +2586,7 @@ mod tests {
             assert!(window.try_find("files-drop-overlay").is_none());
         });
         cx.run_until_parked();
-        assert_eq!(
-            backend.transfers(),
-            [("push", vec!["demo.apk".into()])]
-        );
+        assert_eq!(backend.transfers(), [("push", vec!["demo.apk".into()])]);
     }
 
     #[gpui_kit::test]

@@ -269,11 +269,19 @@ impl Render for DiskTab {
             }
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
-                body.push(table::error(&t, error.clone(), retry).into_any_element());
+                body.push(
+                    table::error(&t, error.clone(), retry)
+                        .px(px(metrics::PAD_X))
+                        .into_any_element(),
+                );
             }
             LoadState::Ready(disks) => {
                 if disks.is_empty() {
-                    body.push(table::hint(&t, text::text(DeviceText::NoDisk)).into_any_element());
+                    body.push(
+                        table::hint(&t, text::text(DeviceText::NoDisk))
+                            .px(px(metrics::PAD_X))
+                            .into_any_element(),
+                    );
                 }
                 for disk in self.sorted(disks) {
                     let percent = parse_percent(&disk.use_percent);
@@ -376,6 +384,15 @@ impl Render for DiskTab {
                     ),
             )
             .into_any_element()
+    }
+}
+
+impl super::DeviceFailure for DiskTab {
+    fn device_failure(&self) -> Option<(String, String)> {
+        let LoadState::Failed(error) = &self.disks else {
+            return None;
+        };
+        Some((self.serial.clone()?, error.clone()))
     }
 }
 

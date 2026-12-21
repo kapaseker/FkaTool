@@ -118,6 +118,14 @@ impl PropsTab {
         self.level_open = false;
     }
 
+    /// 离屏测试桩：注入指定设备的属性刷新失败，触发 DevicePage 断联观察。
+    #[cfg(test)]
+    pub(super) fn fail_for_test(&mut self, serial: &str, error: &str, cx: &mut Context<Self>) {
+        self.serial = Some(serial.into());
+        self.props = LoadState::Failed(error.into());
+        cx.notify();
+    }
+
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
@@ -309,7 +317,11 @@ impl PropsTab {
             }
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
-                rows.push(table::error(t, error.clone(), retry).into_any_element());
+                rows.push(
+                    table::error(t, error.clone(), retry)
+                        .px(px(metrics::PAD_X))
+                        .into_any_element(),
+                );
             }
             LoadState::Ready(props) => {
                 let matched: Vec<&DeviceProp> = props
@@ -318,7 +330,9 @@ impl PropsTab {
                     .collect();
                 if matched.is_empty() {
                     rows.push(
-                        table::hint(t, text::text(DeviceText::NoMatchingProps)).into_any_element(),
+                        table::hint(t, text::text(DeviceText::NoMatchingProps))
+                            .px(px(metrics::PAD_X))
+                            .into_any_element(),
                     );
                 }
                 for prop in matched {
@@ -346,7 +360,11 @@ impl PropsTab {
             }
             LoadState::Failed(error) => {
                 let retry = cx.listener(|this, _: &ClickEvent, _window, cx| this.reload(cx));
-                rows.push(table::error(t, error.clone(), retry).into_any_element());
+                rows.push(
+                    table::error(t, error.clone(), retry)
+                        .px(px(metrics::PAD_X))
+                        .into_any_element(),
+                );
             }
             LoadState::Ready(permissions) => {
                 let level = self.level;
@@ -370,6 +388,7 @@ impl PropsTab {
                 if matched.is_empty() {
                     rows.push(
                         table::hint(t, text::text(DeviceText::NoMatchingPermissions))
+                            .px(px(metrics::PAD_X))
                             .into_any_element(),
                     );
                 }
@@ -504,6 +523,17 @@ impl Render for PropsTab {
                     ),
             )
             .into_any_element()
+    }
+}
+
+impl super::DeviceFailure for PropsTab {
+    fn device_failure(&self) -> Option<(String, String)> {
+        let serial = self.serial.clone()?;
+        let error = match (&self.props, &self.permissions) {
+            (LoadState::Failed(error), _) | (_, LoadState::Failed(error)) => error.clone(),
+            _ => return None,
+        };
+        Some((serial, error))
     }
 }
 
