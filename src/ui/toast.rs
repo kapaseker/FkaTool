@@ -5,7 +5,8 @@ use gpui_kit::base::{Root, RootPlugin, TestTextExt};
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, App, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, px,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, deferred,
+    px,
 };
 
 use crate::resource::{
@@ -58,6 +59,8 @@ struct Message {
 
 const DISPLAY_SECS: u64 = 5;
 const TOAST_STACK_PAD: f32 = 8.;
+/// 绘制优先级需压过所有浮层：Dialog 为 10+layer、popup 为 100、tooltip 为 200。
+const TOAST_PRIORITY: usize = 300;
 
 /// 挂在窗口 Root 层右下角的通知栈。
 #[derive(Default)]
@@ -132,21 +135,26 @@ impl RootPlugin for ToastHost {}
 impl Render for ToastHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = app(cx);
-        gpui::div()
-            .id("toast-stack")
-            .absolute()
-            .bottom(px(STATUS_H + PAGE_PX - TOAST_STACK_PAD))
-            .right(px(PAGE_PX - TOAST_STACK_PAD))
-            .max_h((window.viewport_size().height - px(48.)).max(px(0.)))
-            .max_w((window.viewport_size().width - px(20.)).max(px(0.)))
-            .p(px(TOAST_STACK_PAD))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .flex()
-            .flex_col()
-            .gap(px(GAP))
-            .w(px(356.))
-            .children(self.items.iter().map(|m| toast_row(m, &t, cx)))
+        // 延迟绘制并抬高优先级：普通绘制会被 Dialog 的 deferred 浮层盖住，
+        // 导致弹窗内的操作报错（如空 IP）时 toast 藏在遮罩后面不可见。
+        deferred(
+            gpui::div()
+                .id("toast-stack")
+                .absolute()
+                .bottom(px(STATUS_H + PAGE_PX - TOAST_STACK_PAD))
+                .right(px(PAGE_PX - TOAST_STACK_PAD))
+                .max_h((window.viewport_size().height - px(48.)).max(px(0.)))
+                .max_w((window.viewport_size().width - px(20.)).max(px(0.)))
+                .p(px(TOAST_STACK_PAD))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .flex()
+                .flex_col()
+                .gap(px(GAP))
+                .w(px(356.))
+                .children(self.items.iter().map(|m| toast_row(m, &t, cx))),
+        )
+        .with_priority(TOAST_PRIORITY)
     }
 }
 
