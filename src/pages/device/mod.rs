@@ -712,29 +712,21 @@ impl DevicePage {
         t: &theme::AppTokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // 原型 .device 状态 chip：在线 success_bg/success，其余 border_row/text_dim。
-        let (status, dot_color, chip_bg, chip_fg) = match device.state {
-            DeviceState::Online => (
-                text::text(DeviceText::StatusOnline),
-                t.success,
-                t.success_bg,
-                t.success,
-            ),
+        // 状态 chip：在线 success_bg/success，未授权 warning_bg/warning，其余 border_row/text_dim。
+        let (status, chip_bg, chip_fg) = match device.state {
+            DeviceState::Online => (text::text(DeviceText::StatusOnline), t.success_bg, t.success),
             DeviceState::Offline => (
                 text::text(DeviceText::StatusOffline),
-                t.text_dim,
                 t.border_row,
                 t.text_dim,
             ),
             DeviceState::Unauthorized => (
                 text::text(DeviceText::StatusUnauthorized),
+                t.warning_bg,
                 t.warning,
-                t.border_row,
-                t.text_dim,
             ),
             DeviceState::Other => (
                 text::text(DeviceText::StatusOffline),
-                t.text_dim,
                 t.border_row,
                 t.text_dim,
             ),
@@ -768,28 +760,34 @@ impl DevicePage {
                     .items_center()
                     .gap(px(metrics::GAP_SM))
                     .min_w(px(0.))
-                    .child(list_row::dot(dot_color, 5.))
                     .child(
+                        // 名字 +「当前」同容器：名字可截断，「当前」始终紧跟名字尾部。
                         gpui::div()
+                            .flex()
                             .flex_1()
+                            .items_center()
+                            .gap(px(metrics::GAP_SM))
                             .min_w(px(0.))
-                            .text_size(px(metrics::TEXT_MD))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .font_family(t.sans.clone())
-                            .text_color(t.text)
-                            .text_ellipsis()
-                            .child(name),
+                            .child(
+                                gpui::div()
+                                    .min_w(px(0.))
+                                    .text_size(px(metrics::TEXT_MD))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_family(t.sans.clone())
+                                    .text_color(t.text)
+                                    .text_ellipsis()
+                                    .child(name),
+                            )
+                            .when(current, |row| {
+                                let label = text::text(DeviceText::CurrentDevice);
+                                row.child(
+                                    gpui::div()
+                                        .flex_shrink_0()                                        .text_size(px(metrics::TEXT_XS))
+                                        .text_color(t.primary)
+                                        .child(SharedString::from(label).test_text(label)),
+                                )
+                            }),
                     )
-                    .when(current, |row| {
-                        let label = text::text(DeviceText::CurrentDevice);
-                        row.child(
-                            gpui::div()
-                                .flex_shrink_0()
-                                .text_size(px(metrics::TEXT_XS))
-                                .text_color(t.primary)
-                                .child(SharedString::from(label).test_text(label)),
-                        )
-                    })
                     .child(
                         gpui::div()
                             .flex_shrink_0()
