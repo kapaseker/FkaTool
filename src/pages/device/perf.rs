@@ -26,8 +26,8 @@ use crate::ui::{
     button, dialog, input, list_row, metrics, panel, progress, scrollbar, select, table, toast,
 };
 
-use super::perf_detail::PerfDetailTab;
 use super::DeviceFailure;
+use super::perf_detail::PerfDetailTab;
 
 const INTERVALS: [u64; 5] = [1, 5, 10, 20, 50];
 const PROCESS_ACTIONS_WIDTH: f32 = 96.;

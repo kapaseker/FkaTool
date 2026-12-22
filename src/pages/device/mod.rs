@@ -93,6 +93,8 @@ pub struct DevicePage {
     dialog_open: bool,
     /// 启动后尚未拿到首个扫描结果：首个结果到达时尝试恢复记忆设备。
     remember_pending: bool,
+    /// 原型演示态直达：一次性补选意图，下一次设备列表 Ready 时选中首台在线设备。
+    preview_autoselect: bool,
     tab: Tab,
     overview: Entity<OverviewTab>,
     props: Entity<PropsTab>,
@@ -110,6 +112,7 @@ pub struct DevicePage {
     wifi_focus: FocusHandle,
     dialog_focus: FocusHandle,
     scroll: scrollbar::VerticalScroll,
+    wifi_scroll: scrollbar::VerticalScroll,
 }
 
 impl DevicePage {
@@ -151,6 +154,7 @@ impl DevicePage {
             query: String::new(),
             dialog_open: false,
             remember_pending: true,
+            preview_autoselect: false,
             tab: Tab::Overview,
             wifi_open: false,
             wifi_input,
@@ -162,6 +166,7 @@ impl DevicePage {
             wifi_focus: cx.focus_handle(),
             dialog_focus: cx.focus_handle(),
             scroll: scrollbar::VerticalScroll::default(),
+            wifi_scroll: scrollbar::VerticalScroll::default(),
         };
         // 断联汇聚：Tab 刷新失败时错误文本已存于自身状态，这里统一观察并在
         // 命中后用设备列表核实存活（事件驱动，无定时器）。
@@ -376,6 +381,22 @@ impl DevicePage {
         cx.notify();
     }
 
+    /// 原型演示态直达：下一次设备列表 Ready 时补选首台在线设备（一次性意图）。
+    pub fn preview_autoselect_online(&mut self) {
+        self.preview_autoselect = true;
+    }
+
+    /// 原型演示态直达：清空选中并驻留空态，后续列表刷新不自动补选，
+    /// 直到再次置补选意图或用户在弹窗手动选择。
+    pub fn preview_unselect_device(&mut self, cx: &mut Context<Self>) {
+        self.preview_autoselect = false;
+        if self.selected.take().is_some() {
+            self.stop_polling(cx);
+            self.apps.update(cx, |tab, _| tab.clear_device());
+        }
+        cx.notify();
+    }
+
     pub fn refresh_devices(&mut self, cx: &mut Context<Self>) {
         self.devices_generation += 1;
         let generation = self.devices_generation;
@@ -429,6 +450,19 @@ impl DevicePage {
                             self.selected = Some(serial);
                             self.activate_tab(cx);
                         }
+                    }
+                }
+                // 原型演示态直达：消费一次性补选意图（真机无人置位，行为不变）。
+                if self.preview_autoselect {
+                    self.preview_autoselect = false;
+                    if self.selected.is_none()
+                        && let Some(device) = self.devices.ready().and_then(|list| {
+                            list.iter()
+                                .find(|device| device.state == DeviceState::Online)
+                        })
+                    {
+                        let serial = device.serial.clone();
+                        self.select_device(serial, cx);
                     }
                 }
             }
@@ -507,7 +541,7 @@ impl DevicePage {
                 .background_spawn(async move { backend.wifi_history() })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.wifi_history = history.into_iter().rev().take(3).collect();
+                this.wifi_history = history.into_iter().rev().collect();
                 cx.notify();
             });
         }));
@@ -714,7 +748,11 @@ impl DevicePage {
     ) -> AnyElement {
         // 状态 chip：在线 success_bg/success，未授权 warning_bg/warning，其余 border_row/text_dim。
         let (status, chip_bg, chip_fg) = match device.state {
-            DeviceState::Online => (text::text(DeviceText::StatusOnline), t.success_bg, t.success),
+            DeviceState::Online => (
+                text::text(DeviceText::StatusOnline),
+                t.success_bg,
+                t.success,
+            ),
             DeviceState::Offline => (
                 text::text(DeviceText::StatusOffline),
                 t.border_row,
@@ -782,7 +820,8 @@ impl DevicePage {
                                 let label = text::text(DeviceText::CurrentDevice);
                                 row.child(
                                     gpui::div()
-                                        .flex_shrink_0()                                        .text_size(px(metrics::TEXT_XS))
+                                        .flex_shrink_0()
+                                        .text_size(px(metrics::TEXT_XS))
                                         .text_color(t.primary)
                                         .child(SharedString::from(label).test_text(label)),
                                 )
@@ -1028,6 +1067,8 @@ impl DevicePage {
         if self.wifi_connecting {
             let address = self.wifi_input.read(cx).value().to_string();
             return wifi_placeholder(t)
+                .flex_1()
+                .min_h(px(0.))
                 .child(text::text(DeviceText::Connecting))
                 .child(wifi_placeholder_detail(t, t.text_dim).child(address));
         }
@@ -1039,6 +1080,8 @@ impl DevicePage {
                 cx.notify();
             });
             return wifi_placeholder(t)
+                .flex_1()
+                .min_h(px(0.))
                 .child(button::svg_icon(Icon::Alert, 22., t.error))
                 .child(text::text(DeviceText::ErrAdbConnectFailed))
                 .child(wifi_placeholder_detail(t, t.text_faint).child(error))
@@ -1051,7 +1094,13 @@ impl DevicePage {
         }
 
         // 正常态：设备 IP 输入框整行（「连接」移到底栏）+ 历史 IP 描边条目。
-        let mut body = gpui::div().flex().flex_col().gap(px(12.));
+        // flex_1 + min_h 0：弹窗到达 max_h 时收缩传导到历史滚动区，条目多时出滚动条。
+        let mut body = gpui::div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .gap(px(12.));
         body = body
             .child(field_label(text::text(DeviceText::WifiIpLabel), t))
             .child(input::field("wifi-ip", &self.wifi_input, None, t, cx))
@@ -1111,6 +1160,7 @@ impl DevicePage {
                 hist = hist.child(
                     gpui::div()
                         .flex()
+                        .flex_shrink_0()
                         .items_center()
                         .h(px(26.))
                         .rounded(px(3.))
@@ -1129,7 +1179,18 @@ impl DevicePage {
                         )),
                 );
             }
-            body = body.child(hist);
+            body = body.child(self.wifi_scroll.render(
+                scrollbar::ScrollbarIds {
+                    bar: "wifi-scrollbar",
+                    track: "wifi-scroll-track",
+                    thumb: "wifi-scroll-thumb",
+                    start: "wifi-scroll-up",
+                    end: "wifi-scroll-down",
+                },
+                gpui::div().id("wifi-history-list").child(hist),
+                t,
+                cx,
+            ));
         }
         body
     }
@@ -1380,6 +1441,51 @@ mod tests {
             });
         });
         cx.update(|_, cx| assert_eq!(page.read(cx).selected_serial(), None));
+    }
+
+    /// 原型演示态直达：补选意图在列表 Ready 时选中首台在线设备；「未选中」驻留空态。
+    #[gpui_kit::test]
+    fn preview_autoselect_picks_first_online_and_unselect_stays(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let db = Arc::new(Db::in_memory().unwrap());
+        let (page, cx) = cx.add_window_view(|window, cx| {
+            DevicePage::new(Arc::new(NativeDeviceBackend::new(db)), window, cx)
+        });
+
+        cx.update(|_, cx| {
+            page.update(cx, |page, _| page.preview_autoselect_online());
+            page.update(cx, |page, cx| {
+                page.apply_devices(
+                    0,
+                    Ok(vec![
+                        offline_device("off-1"),
+                        device("online-1"),
+                        device("online-2"),
+                    ]),
+                    cx,
+                );
+            });
+            // 跳过离线设备，补选首台在线。
+            assert_eq!(page.read(cx).selected_serial(), Some("online-1"));
+
+            // 未选中：清空选择并驻留，后续列表刷新不再补选。
+            page.update(cx, |page, cx| page.preview_unselect_device(cx));
+            assert_eq!(page.read(cx).selected_serial(), None);
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("online-1")]), cx);
+            });
+            assert_eq!(page.read(cx).selected_serial(), None);
+
+            // 再点「正常」重新置意图：恢复补选。
+            page.update(cx, |page, _| page.preview_autoselect_online());
+            page.update(cx, |page, cx| {
+                page.apply_devices(0, Ok(vec![device("online-1")]), cx);
+            });
+            assert_eq!(page.read(cx).selected_serial(), Some("online-1"));
+        });
     }
 
     #[gpui_kit::test]
@@ -1753,6 +1859,7 @@ mod tests {
                 ("device-home", "桌面"),
                 ("device-settings", "设置"),
                 ("device-developer", "开发者选项"),
+                ("device-wlan", "WLAN"),
                 ("device-back", "返回"),
             ];
             let mut previous_x = info.origin.x;
@@ -1875,20 +1982,13 @@ mod tests {
                 );
             });
         }
-        assert_eq!(
-            backend.wifi_history(),
-            vec![
-                "192.168.1.36:5555",
-                "10.0.0.88:5555",
-                "192.168.1.90:5555",
-                "192.168.1.91:5556",
-            ]
-        );
+        let history = backend.wifi_history();
+        assert_eq!(history.len(), 14);
+        assert_eq!(&history[12..], ["192.168.1.90:5555", "192.168.1.91:5556"]);
+        let mut expected = history.clone();
+        expected.reverse();
         drive(cx, window, |_, cx| {
-            assert_eq!(
-                page.read(cx).wifi_history,
-                vec!["192.168.1.91:5556", "192.168.1.90:5555", "10.0.0.88:5555"]
-            );
+            assert_eq!(page.read(cx).wifi_history, expected);
         });
 
         drive(cx, window, |window, cx| {
@@ -1902,15 +2002,15 @@ mod tests {
                 page.read(cx).wifi_input.read(cx).value().as_str(),
                 "192.168.1.91:5556"
             );
-            assert_eq!(
-                page.read(cx).wifi_history,
-                ["192.168.1.91:5556", "10.0.0.88:5555", "192.168.1.36:5555"]
-            );
+            // 删除的是第 2 条「192.168.1.90:5555」，其余顺序保持倒序。
+            let mut after_delete = expected.clone();
+            assert_eq!(after_delete.remove(1), "192.168.1.90:5555");
+            assert_eq!(page.read(cx).wifi_history, after_delete);
             window.render_frame(cx);
             window.click("wifi-history-1", cx);
             assert_eq!(
                 page.read(cx).wifi_input.read(cx).value().as_str(),
-                "10.0.0.88:5555"
+                after_delete[1]
             );
         });
 
@@ -1933,6 +2033,42 @@ mod tests {
                     .iter()
                     .any(|address| address == "192.168.1.99:5555")
             );
+        });
+    }
+
+    /// 历史条目展示不设条数上限：超出弹窗高度时整列表可滚动并出现滚动条。
+    #[gpui_kit::test]
+    fn wifi_history_shows_all_entries_with_scrollbar_on_overflow(cx: &mut TestAppContext) {
+        use crate::demo_device::DemoDeviceBackend;
+
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let backend = Arc::new(DemoDeviceBackend::default());
+        let (window, page) = crate::test_window::open_test_window(cx, None, |window, cx| {
+            cx.new(|cx| DevicePage::new(backend.clone(), window, cx))
+        });
+        cx.run_until_parked();
+        drive(cx, window, |_, cx| {
+            // 离屏根视图不走 on_activate，手动触发一次历史加载。
+            page.update(cx, |page, cx| page.load_wifi_history(cx));
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            page.update(cx, |page, cx| page.open_wifi(window, cx));
+        });
+        cx.run_until_parked();
+        drive(cx, window, |window, cx| {
+            // 演示样本 12 条即超出弹窗可视高度（约 7 条），无需再额外连接。
+            assert_eq!(page.read(cx).wifi_history.len(), 12);
+            window.render_frame(cx);
+            window.render_frame(cx);
+            // 第 4 条及最末条均渲染，无 take(3) 截断。
+            assert!(window.try_find("wifi-history-3").is_some());
+            assert!(window.try_find("wifi-history-11").is_some());
+            // 内容超出弹窗可用高度，滚动条出现。
+            assert!(window.try_find("wifi-scrollbar").is_some());
         });
     }
 

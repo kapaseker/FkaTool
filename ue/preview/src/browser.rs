@@ -290,6 +290,8 @@ pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
                         let startup = cx.new(|cx| StartupPage::new(sb.clone(), window, cx));
                         let apk = cx.new(|_| ApkPage::new(ab.clone()));
                         device.update(cx, |page, cx| page.on_activate(cx));
+                        // 原型打开即进入正常页面：首个列表结果到达时补选首台在线设备。
+                        device.update(cx, |page, _| page.preview_autoselect_online());
                         cx.new(|cx| {
                             cx.observe(&device, |this: &mut BrowserFrame, page, cx| {
                                 let serial = page.read(cx).selected_serial().map(str::to_owned);
@@ -382,7 +384,9 @@ pub fn set_device_scenario(scope: &str, state: &str) {
         return;
     }
     let scenario = match state {
-        "normal" | "nomatch" | "transfer-error" | "names-loading" | "drag-in" => Scenario::Normal,
+        "normal" | "nomatch" | "transfer-error" | "names-loading" | "drag-in" | "unselected" => {
+            Scenario::Normal
+        }
         "loading" | "connecting" => Scenario::Loading,
         "empty" => Scenario::Empty,
         "error" => Scenario::Error,
@@ -405,6 +409,12 @@ pub fn set_device_scenario(scope: &str, state: &str) {
         }
         if scope == "device" {
             *backend.devices.lock().unwrap() = scenario;
+            // 正常 = 列表有设备且自动选中首台在线；未选中 = 驻留「请先选择设备」空态。
+            match state {
+                "normal" => page.update(cx, |page, _| page.preview_autoselect_online()),
+                "unselected" => page.update(cx, |page, cx| page.preview_unselect_device(cx)),
+                _ => {}
+            }
             page.update(cx, |page, cx| page.refresh_devices(cx));
             return;
         }

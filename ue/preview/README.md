@@ -2,7 +2,7 @@
 
 浏览器直接构建 `src/` 中的正式 GPUI 页面、交互和样式。预览入口提供内存演示数据，底部 Dock 可以切换数据状态、恢复窗口。Windows 正式版继续使用 SQLite、ADB、Git 和原生文件选择器。
 
-修改页面时直接编辑共用 GPUI 实现，并按 [设计规范](design-spec.md) 评审页面布局和状态。演示响应在 [`src/`](src/) 的预览后端，Dock 和窗口模拟在 [`web/index.html`](web/index.html)。
+修改页面时直接编辑共用 GPUI 实现，并按 [设计规范](design-spec.md) 评审页面布局和状态。演示响应在 [`src/`](src/) 的预览后端，Dock 和窗口模拟在 [`web/index.html`](web/index.html)。注意 `src/demo_device.rs` 同时被主 crate 经 `src/lib.rs` 的 `#[path]` 引用编译，其中的样本数据（设备列表、WiFi 历史 IP 等）是主 crate 离屏用例的断言基线，改样本必须同步核对相关测试。
 
 ## 启动
 
@@ -17,5 +17,26 @@ node ue/preview/serve.mjs
 预览读取本机字体目录的 Microsoft YaHei UI（`msyh.ttc`）和 Cascadia Mono（`CascadiaMono.ttf`）。前者可随 Windows 的简体中文字体安装。Plex Sans 随入口提供，许可证与字体放在一起。 [IBM Plex Sans](https://github.com/IBM/plex/tree/master/packages/plex-sans)
 
 保存 `src/` 或 `ue/preview/src/` 中的改动后会重建 WASM。成功则自动刷新浏览器，并重置内存演示数据。失败时保留上一版，构建输出见运行命令的终端。
+
+## 浏览器驱动演示状态
+
+页面是单 canvas 渲染，DOM 快照看不到内部元素；Dock 按钮本质是 wasm 导出的状态切换函数的封装，自动化验证（如浏览器子代理）应直接在控制台调用这些 hook，跳过在画布上的试错点击：
+
+```js
+const { revision } = await (await fetch('/__preview')).json();
+const preview = await import(`/pkg/${revision}/fkatool_preview.js`);
+// ready() 为 true 表示应用已初始化，未就绪先等待
+while (!preview.ready()) await new Promise(r => setTimeout(r, 500));
+preview.set_device_scenario('wifi', 'normal'); // 直达：打开 WiFi 弹窗（含 12 条历史 IP）
+```
+
+设备页常用 hook（完整签名与语义见 [`src/browser.rs`](src/browser.rs)）：
+
+- `set_device_scenario(scope, state)`：直达演示态，多数 scope 自动切到设备页对应 Tab，无需先选设备。
+  - `scope`：`device` / `signature` / `wifi` / `props` / `disk` / `files` / `runtime` / `apps` / `runtime-detail` / `unplug`
+  - `state`：通用 `normal` / `loading` / `empty` / `error`；特例——`device` 的 `normal` 会自动补选首台在线设备（原型初始启动同样自动补选，打开即进正常页面），`unselected` 驻留「请先选择设备」空态且后续刷新不补选、`wifi` 非 `normal` 会顺带触发一次连接、`unplug` 取 `on` / `off`、`runtime-detail` 另有 `gone` / `sparse`、`props` 支持 `nomatch`、`files` 支持 `transfer-error` / `drag-in`、`apps` 支持 `names-loading`
+- `set_device_tab(tab)`：切设备页 Tab，取值 `overview` / `props` / `disk` / `files` / `perf` / `apps`。
+
+其余页面（启动 / APK / 仓库）的演示态 hook：`set_startup_populated` / `set_apk` / `set_populated` / `set_manifest` / `set_git`。
 
 端口已占用时，可以在同一 PowerShell 会话设置 `$env:FKA_PREVIEW_PORT` 后重试。服务仅监听本机回环地址。按 `Ctrl+C` 停止。
