@@ -237,6 +237,7 @@ impl OverviewTab {
                 DeviceText::OpenDeveloperOptions,
                 "developer",
             ),
+            ("device-wlan", DeviceText::OpenWlan, "wifi"),
             ("device-back", DeviceText::BackKey, "KEYCODE_BACK"),
         ];
         let buttons = actions.into_iter().map(|(id, label, action)| {

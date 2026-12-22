@@ -184,6 +184,29 @@ pub fn open_system_settings(serial: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn open_wifi_settings(serial: &str) -> Result<()> {
+    let output = new_command("adb")
+        .args([
+            "-s",
+            serial,
+            "shell",
+            "am",
+            "start",
+            "-a",
+            "android.settings.WIFI_SETTINGS",
+        ])
+        .output()
+        .context(text::text(DeviceText::ErrOpenWlanFailed))?;
+    if !output.status.success() {
+        let message = text::format(
+            DeviceText::ErrOpenWlanNonZero,
+            &[("error", String::from_utf8_lossy(&output.stderr).trim())],
+        );
+        bail!(message);
+    }
+    Ok(())
+}
+
 pub fn open_developer_options(serial: &str) -> Result<()> {
     let output = new_command("adb")
         .args([

@@ -106,6 +106,7 @@ pub enum DeviceText {
     OpenPageTitle,
     OpenSystemSettings,
     OpenDeveloperOptions,
+    OpenWlan,
     HomeKey,
     BackKey,
     // WiFi ADB
@@ -237,6 +238,8 @@ pub enum DeviceText {
     ErrOpenSettingsNonZero,
     ErrOpenDeveloperFailed,
     ErrOpenDeveloperNonZero,
+    ErrOpenWlanFailed,
+    ErrOpenWlanNonZero,
     ErrReadCurrentDirFailed,
     ErrCreateDirFailed,
     ErrPullFrameworkFailed,
@@ -338,6 +341,7 @@ impl DeviceText {
         DeviceText::OpenPageTitle,
         DeviceText::OpenSystemSettings,
         DeviceText::OpenDeveloperOptions,
+        DeviceText::OpenWlan,
         DeviceText::HomeKey,
         DeviceText::BackKey,
         DeviceText::WifiTitle,
@@ -462,6 +466,8 @@ impl DeviceText {
         DeviceText::ErrOpenSettingsNonZero,
         DeviceText::ErrOpenDeveloperFailed,
         DeviceText::ErrOpenDeveloperNonZero,
+        DeviceText::ErrOpenWlanFailed,
+        DeviceText::ErrOpenWlanNonZero,
         DeviceText::ErrReadCurrentDirFailed,
         DeviceText::ErrCreateDirFailed,
         DeviceText::ErrPullFrameworkFailed,
@@ -573,6 +579,7 @@ impl TextEntry for DeviceText {
             DeviceText::OpenPageTitle => "打开页面",
             DeviceText::OpenSystemSettings => "设置",
             DeviceText::OpenDeveloperOptions => "开发者选项",
+            DeviceText::OpenWlan => "WLAN",
             DeviceText::HomeKey => "桌面",
             DeviceText::BackKey => "返回",
             // WiFi ADB
@@ -706,6 +713,8 @@ impl TextEntry for DeviceText {
             DeviceText::ErrOpenSettingsNonZero => "打开系统设置失败：{error}",
             DeviceText::ErrOpenDeveloperFailed => "打开开发者选项失败",
             DeviceText::ErrOpenDeveloperNonZero => "打开开发者选项失败：{error}",
+            DeviceText::ErrOpenWlanFailed => "打开 WLAN 设置失败",
+            DeviceText::ErrOpenWlanNonZero => "打开 WLAN 设置失败：{error}",
             DeviceText::ErrReadCurrentDirFailed => "读取当前运行目录失败",
             DeviceText::ErrCreateDirFailed => "创建目录失败：{path}",
             DeviceText::ErrPullFrameworkFailed => "获取系统签名文件失败（设备：{serial}）",
@@ -746,6 +755,7 @@ impl TextEntry for DeviceText {
             | DeviceText::ErrAdbDevicesNonZero
             | DeviceText::ErrOpenSettingsNonZero
             | DeviceText::ErrOpenDeveloperNonZero
+            | DeviceText::ErrOpenWlanNonZero
             | DeviceText::ErrReadSignatureFailed
             | DeviceText::KillFailed
             | DeviceText::AppActionFailed => &["error"],

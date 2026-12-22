@@ -522,6 +522,7 @@ mod native {
             match action {
                 "settings" => platform::open_system_settings(serial),
                 "developer" => platform::open_developer_options(serial),
+                "wifi" => platform::open_wifi_settings(serial),
                 keycode => platform::send_key_event(serial, keycode),
             }
             .map_err(|err| err.to_string())
