@@ -11,7 +11,7 @@ use gpui_kit::gpui::{
 
 use crate::resource::{
     icons::Icon,
-    text::{self, CommonText},
+    text::{self, CommonText, DeviceText},
 };
 
 use super::metrics::{GAP, GAP_LG, GAP_SM, PAD, PAGE_PX, RADIUS, STATUS_H, TEXT_SM, TEXT_XS};
@@ -33,6 +33,10 @@ pub(crate) enum TaskResult {
 
 enum Content {
     Brief,
+    Pending {
+        detail: SharedString,
+        cancel: Rc<dyn Fn()>,
+    },
     Indeterminate {
         detail: SharedString,
     },
@@ -76,6 +80,7 @@ impl ToastHost {
         kind: ToastKind,
         title: SharedString,
         content: Content,
+        scroll_to_bottom: bool,
         cx: &mut Context<Self>,
     ) -> u64 {
         let id = self.next_id;
@@ -86,7 +91,9 @@ impl ToastHost {
             title,
             content,
         });
-        self.scroll.scroll_to_bottom();
+        if scroll_to_bottom {
+            self.scroll.scroll_to_bottom();
+        }
         cx.notify();
         id
     }
@@ -191,6 +198,41 @@ fn toast_row(message: &Message, t: &AppTokens, cx: &Context<ToastHost>) -> impl 
         );
     let body = match &message.content {
         Content::Brief => header.into_any_element(),
+        Content::Pending { detail, cancel } => {
+            let cancel = cancel.clone();
+            gpui::div()
+                .id("toast-pending")
+                .flex()
+                .flex_col()
+                .gap(px(GAP_SM))
+                .child(header)
+                .child(
+                    gpui::div()
+                        .flex()
+                        .items_center()
+                        .gap(px(GAP_SM))
+                        .child(
+                            gpui::div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .text_size(px(TEXT_XS))
+                                .text_color(t.text_weak)
+                                .child(detail.clone().test_text(detail.clone())),
+                        )
+                        .child(button::tiny_danger_icon(
+                            ("toast-remove", id),
+                            Icon::Close,
+                            text::text(CommonText::Cancel),
+                            t,
+                            cx.listener(move |host, _, _, cx| {
+                                cancel();
+                                host.remove(id, cx);
+                            }),
+                        )),
+                )
+                .test_support()
+                .into_any_element()
+        }
         Content::Indeterminate { detail } => gpui::div()
             .id("toast-indeterminate-progress")
             .flex()
@@ -333,26 +375,46 @@ pub(crate) struct TaskToast {
 }
 
 impl TaskToast {
-    pub(crate) fn start(
+    pub(crate) fn start_pending(
         window: &mut Window,
         cx: &mut App,
-        title: impl Into<SharedString>,
         detail: impl Into<SharedString>,
-        cancel_label: impl Into<SharedString>,
         cancel: impl Fn() + 'static,
     ) -> Option<Self> {
         Self::start_with(
             window,
             cx,
-            title.into(),
-            Content::Progress {
+            text::text(DeviceText::TransferPending).into(),
+            Content::Pending {
                 detail: detail.into(),
-                ratio: 0.,
-                cancel_label: cancel_label.into(),
                 cancel: Rc::new(cancel),
-                cancelling: false,
             },
+            false,
         )
+    }
+
+    pub(crate) fn begin_progress(
+        &self,
+        title: impl Into<SharedString>,
+        detail: impl Into<SharedString>,
+        cancel_label: impl Into<SharedString>,
+        cancel: impl Fn() + 'static,
+        cx: &mut App,
+    ) {
+        let _ = self.host.update(cx, |host, cx| {
+            if let Some(message) = host.items.iter_mut().find(|message| message.id == self.id) {
+                message.kind = ToastKind::Info;
+                message.title = title.into();
+                message.content = Content::Progress {
+                    detail: detail.into(),
+                    ratio: 0.,
+                    cancel_label: cancel_label.into(),
+                    cancel: Rc::new(cancel),
+                    cancelling: false,
+                };
+                cx.notify();
+            }
+        });
     }
 
     pub(crate) fn start_indeterminate(
@@ -368,6 +430,7 @@ impl TaskToast {
             Content::Indeterminate {
                 detail: detail.into(),
             },
+            true,
         )
     }
 
@@ -376,10 +439,11 @@ impl TaskToast {
         cx: &mut App,
         title: SharedString,
         content: Content,
+        scroll_to_bottom: bool,
     ) -> Option<Self> {
         let host = host(window, cx)?;
         let id = host.update(cx, |host, cx| {
-            host.push(ToastKind::Info, title, content, cx)
+            host.push(ToastKind::Info, title, content, scroll_to_bottom, cx)
         });
         Some(Self {
             host: host.downgrade(),
@@ -465,7 +529,7 @@ fn host(window: &mut Window, cx: &App) -> Option<Entity<ToastHost>> {
 fn emit(window: &mut Window, cx: &mut App, kind: ToastKind, text: SharedString) {
     if let Some(host) = host(window, cx) {
         host.update(cx, |host, cx| {
-            let id = host.push(kind, text, Content::Brief, cx);
+            let id = host.push(kind, text, Content::Brief, true, cx);
             host.expire(id, false, cx);
         });
     }
