@@ -1,6 +1,6 @@
 use super::{apk::read_apk_fingerprint, new_command};
 pub use crate::device::{
-    DeviceInfo, DevicePermission, DeviceProp, DeviceState, DiskInfo, SignatureInfo,
+    DeviceInfo, DevicePermission, DeviceProp, DeviceState, DiskInfo, SignatureInfo, WifiInfo,
 };
 use crate::resource::text::{self, DeviceText};
 use anyhow::{Context, Result, anyhow, bail};
@@ -278,6 +278,61 @@ pub fn list_device_props(serial: &str) -> Result<Vec<DeviceProp>> {
         .collect();
 
     Ok(props)
+}
+
+/// 非 root shell 读不了 `/sys/class/net/*/address` 和 `ip link` 的 MAC，改从 `dumpsys wifi` 一次取 IP 与 MAC。
+pub fn fetch_wifi_info(serial: &str) -> Result<WifiInfo> {
+    let output = new_command("adb")
+        .args(["-s", serial, "shell", "dumpsys", "wifi"])
+        .output()
+        .context("Failed to run dumpsys wifi")?;
+    if !output.status.success() {
+        bail!(
+            "dumpsys wifi failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(parse_wifi_info(&String::from_utf8_lossy(&output.stdout)))
+}
+
+fn valid_mac(value: &str) -> Option<String> {
+    let value = value.trim().trim_matches('"');
+    (value.len() == 17 && value.matches(':').count() == 5).then(|| value.to_string())
+}
+
+fn parse_wifi_info(dump: &str) -> WifiInfo {
+    let mut ip = None;
+    let mut mac = None;
+    let mut factory_mac = None;
+    for line in dump.lines() {
+        let line = line.trim();
+        if let Some((_, value)) = line.split_once("wifi_sta_factory_mac_address=") {
+            factory_mac = valid_mac(value);
+        }
+        if let Some((_, rest)) = line.split_once("mWifiInfo") {
+            for field in rest.split(", ") {
+                if let Some((key, value)) = field.trim().split_once(": ") {
+                    match key {
+                        "IP" if ip.is_none() => {
+                            let value = value.trim().strip_prefix('/').unwrap_or(value.trim());
+                            if value
+                                .parse::<std::net::IpAddr>()
+                                .is_ok_and(|ip| !ip.is_unspecified())
+                            {
+                                ip = Some(value.to_string());
+                            }
+                        }
+                        "MAC" if mac.is_none() => mac = valid_mac(value),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    WifiInfo {
+        ip,
+        mac: mac.or(factory_mac),
+    }
 }
 
 pub fn list_device_permissions(serial: &str) -> Result<Vec<DevicePermission>> {
@@ -1706,6 +1761,36 @@ pub fn kill_process(serial: &str, process: &ProcessInfo) -> Result<StopOutcome> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wifi_info_parses_connected_and_fallbacks_to_factory_mac() {
+        let connected = "\
+mWifiInfo SSID: \"AndroidWifi\", BSSID: 00:13:10:85:fe:01, MAC: 02:15:b2:00:00:00, IP: /10.0.2.16, Security type: 0
+wifi_sta_factory_mac_address=aa:bb:cc:dd:ee:ff";
+        assert_eq!(
+            super::parse_wifi_info(connected),
+            super::WifiInfo {
+                ip: Some("10.0.2.16".into()),
+                mac: Some("02:15:b2:00:00:00".into()),
+            }
+        );
+
+        let disconnected = "\
+mWifiInfo SSID: <unknown ssid>, BSSID: <none>, MAC: <none>, IP: null, Security type: -1
+wifi_sta_factory_mac_address=aa:bb:cc:dd:ee:ff";
+        assert_eq!(
+            super::parse_wifi_info(disconnected),
+            super::WifiInfo {
+                ip: None,
+                mac: Some("aa:bb:cc:dd:ee:ff".into()),
+            }
+        );
+
+        assert_eq!(
+            super::parse_wifi_info("mWifiInfo SSID: <unknown ssid>, IP: /0.0.0.0, MAC: <none>"),
+            super::WifiInfo::default()
+        );
+    }
+
     #[test]
     fn runtime_cpu_uses_same_machine_time_for_process_and_system() {
         let first = "Tasks: 1 total\n800%cpu 800%user 0%sys 0%idle\nPID USER PR NI VIRT RES SHR S %CPU %MEM TIME+ ARGS\n9588 u0_a317 10 -10 8G 714M 280M S 800 12.4 1:00 com.mxnavi.travel.assistant\n";

@@ -33,8 +33,8 @@ preview.set_device_scenario('wifi', 'normal'); // 直达：打开 WiFi 弹窗（
 设备页常用 hook（完整签名与语义见 [`src/browser.rs`](src/browser.rs)）：
 
 - `set_device_scenario(scope, state)`：直达演示态，多数 scope 自动切到设备页对应 Tab，无需先选设备。
-  - `scope`：`device` / `signature` / `wifi` / `props` / `disk` / `files` / `runtime` / `apps` / `runtime-detail` / `unplug`
-  - `state`：通用 `normal` / `loading` / `empty` / `error`；特例——`device` 的 `normal` 会自动补选首台在线设备（原型初始启动同样自动补选，打开即进正常页面），`unselected` 驻留「请先选择设备」空态且后续刷新不补选、`wifi` 非 `normal` 会顺带触发一次连接、`unplug` 取 `on` / `off`、`runtime-detail` 另有 `gone` / `sparse`、`props` 支持 `nomatch`、`files` 支持 `transfer-error` / `drag-in`、`apps` 支持 `names-loading`
+  - `scope`：`device` / `signature` / `wifi` / `overview` / `props` / `disk` / `files` / `runtime` / `apps` / `runtime-detail` / `unplug`
+  - `state`：通用 `normal` / `loading` / `empty` / `error`；特例——`device` 的 `normal` 会自动补选首台在线设备（原型初始启动同样自动补选，打开即进正常页面），`unselected` 驻留「请先选择设备」空态且后续刷新不补选、`wifi` 非 `normal` 会顺带触发一次连接、`unplug` 取 `on` / `off`、`runtime-detail` 另有 `gone` / `sparse`、`overview` 支持 `wifi-disconnected` / `partial-error`（仅 getprop 组失败）、`props` 支持 `nomatch`、`files` 支持 `transfer-error` / `drag-in`、`apps` 支持 `names-loading`
 - `set_device_tab(tab)`：切设备页 Tab，取值 `overview` / `props` / `disk` / `files` / `perf` / `apps`。
 
 其余页面（启动 / APK / 仓库）的演示态 hook：`set_startup_populated` / `set_apk` / `set_populated` / `set_manifest` / `set_git`。

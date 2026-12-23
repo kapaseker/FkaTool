@@ -35,6 +35,17 @@ pub enum DetailScenario {
     Sparse,
 }
 
+/// 概览「设备信息」演示态：两组独立加载，PartialError 模拟仅 getprop 组失败。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum OverviewScenario {
+    #[default]
+    Normal,
+    Loading,
+    Error,
+    WifiDisconnected,
+    PartialError,
+}
+
 #[derive(Default)]
 pub struct DemoDeviceBackend {
     pub executor: Option<gpui_kit::gpui::BackgroundExecutor>,
@@ -48,6 +59,7 @@ pub struct DemoDeviceBackend {
     pub transfer_failure: Mutex<bool>,
     pub runtime: Mutex<Scenario>,
     pub wifi: Mutex<Scenario>,
+    pub overview: Mutex<OverviewScenario>,
     /// 模拟拔线：设备从列表消失，且所有按序列号的命令返回 adb 断联标记。
     pub unplugged: Mutex<bool>,
     wifi_addresses: Arc<Mutex<Option<Vec<String>>>>,
@@ -242,11 +254,44 @@ impl DeviceBackend for DemoDeviceBackend {
 
     fn overview_props<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DeviceProp>> {
         let unplugged = self.is_unplugged();
+        let scenario = *self.overview.lock().unwrap();
         Box::pin(async move {
             if unplugged {
                 return Err(unplugged_adb_error(serial));
             }
-            Ok(sample_properties(serial))
+            match scenario {
+                OverviewScenario::Normal | OverviewScenario::WifiDisconnected => {
+                    Ok(sample_properties(serial))
+                }
+                OverviewScenario::Loading => pending().await,
+                OverviewScenario::Error | OverviewScenario::PartialError => {
+                    Err("getprop 返回失败".into())
+                }
+            }
+        })
+    }
+
+    fn wifi_info<'a>(&self, serial: &'a str) -> DeviceTask<'a, crate::device::WifiInfo> {
+        let unplugged = self.is_unplugged();
+        let scenario = *self.overview.lock().unwrap();
+        Box::pin(async move {
+            if unplugged {
+                return Err(unplugged_adb_error(serial));
+            }
+            match scenario {
+                OverviewScenario::Normal | OverviewScenario::PartialError => {
+                    Ok(crate::device::WifiInfo {
+                        ip: Some("192.168.1.36".into()),
+                        mac: Some("02:15:b2:00:00:00".into()),
+                    })
+                }
+                OverviewScenario::WifiDisconnected => Ok(crate::device::WifiInfo {
+                    ip: None,
+                    mac: Some("02:15:b2:00:00:00".into()),
+                }),
+                OverviewScenario::Loading => pending().await,
+                OverviewScenario::Error => Err("dumpsys wifi 返回失败".into()),
+            }
         })
     }
 

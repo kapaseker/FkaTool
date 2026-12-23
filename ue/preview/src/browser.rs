@@ -13,7 +13,7 @@ use crate::{
     apk_page::ApkPage,
     demo_apk::{ApkScenario, DemoApkBackend},
     demo_db::{DemoRepoBackend, Git, Manifest},
-    demo_device::{DemoDeviceBackend, DetailScenario, Scenario},
+    demo_device::{DemoDeviceBackend, DetailScenario, OverviewScenario, Scenario},
     demo_launcher::DemoLauncherBackend,
     device_page::{DevicePage, Tab},
     repo::RepoPage,
@@ -390,6 +390,28 @@ pub fn set_device_scenario(scope: &str, state: &str) {
             } else {
                 page.update(cx, |page, cx| page.refresh_devices(cx));
             }
+        });
+        return;
+    }
+    if scope == "overview" {
+        let scenario = match state {
+            "normal" => OverviewScenario::Normal,
+            "loading" => OverviewScenario::Loading,
+            "error" => OverviewScenario::Error,
+            "wifi-disconnected" => OverviewScenario::WifiDisconnected,
+            "partial-error" => OverviewScenario::PartialError,
+            _ => return,
+        };
+        with_preview(|pages, cx| {
+            let (backend, page) = &pages.device;
+            *backend.overview.lock().unwrap() = scenario;
+            pages
+                .frame
+                .update(cx, |frame, cx| frame.switch_page(Page::Device, cx));
+            page.update(cx, |page, cx| {
+                page.preview_set_tab(Tab::Overview, cx);
+                page.refresh_preview_tab(Tab::Overview, cx);
+            });
         });
         return;
     }

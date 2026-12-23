@@ -53,6 +53,13 @@ pub struct DeviceProp {
     pub value: String,
 }
 
+/// 概览设备信息面板的 WiFi 信息；`ip` 为空表示未连接 WiFi，`mac` 已按当前 MAC → 出厂 MAC 兜底。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WifiInfo {
+    pub ip: Option<String>,
+    pub mac: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevicePermission {
     pub name: String,
@@ -272,6 +279,7 @@ pub trait DeviceBackend: Send + Sync {
         self.props(serial)
     }
     fn props<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DeviceProp>>;
+    fn wifi_info<'a>(&self, serial: &'a str) -> DeviceTask<'a, WifiInfo>;
     fn permissions(&self, serial: &str) -> Result<Vec<DevicePermission>, String>;
     fn framework_signature<'a>(
         &self,
@@ -388,6 +396,12 @@ mod native {
         fn props<'a>(&self, serial: &'a str) -> DeviceTask<'a, Vec<DeviceProp>> {
             Box::pin(
                 async move { platform::list_device_props(serial).map_err(|err| err.to_string()) },
+            )
+        }
+
+        fn wifi_info<'a>(&self, serial: &'a str) -> DeviceTask<'a, WifiInfo> {
+            Box::pin(
+                async move { platform::fetch_wifi_info(serial).map_err(|err| err.to_string()) },
             )
         }
 
