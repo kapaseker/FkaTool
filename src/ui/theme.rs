@@ -4,14 +4,35 @@ use gpui_kit::base::{
 };
 use gpui_kit::gpui::{App, BoxShadow, FontWeight, Global, Hsla, SharedString, point, px, rgb};
 
-#[cfg(target_os = "linux")]
-pub const FONT_SANS: &str = "Noto Sans CJK SC";
-#[cfg(target_os = "linux")]
-pub const FONT_MONO: &str = "DejaVu Sans Mono";
-#[cfg(not(target_os = "linux"))]
-pub const FONT_SANS: &str = "Microsoft YaHei UI";
-#[cfg(not(target_os = "linux"))]
-pub const FONT_MONO: &str = "Cascadia Mono";
+/// 全平台统一内嵌 MiSans（Regular + Semibold），许可证见 `assets/fonts/MiSans-LICENSE.pdf`。
+pub const FONT_SANS: &str = "MiSans";
+
+/// 数值列等宽数字（MiSans `tnum` 特性，数字宽度统一 0.6em）。
+pub fn tnum_features() -> gpui_kit::gpui::FontFeatures {
+    gpui_kit::gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".to_string(), 1)]))
+}
+
+struct MiSansRegistered;
+
+impl Global for MiSansRegistered {}
+
+/// 每个 App 实例只注册一次 MiSans（测试上下文各自独立）。
+fn register_fonts(cx: &mut App) {
+    if cx.try_global::<MiSansRegistered>().is_some() {
+        return;
+    }
+    cx.text_system()
+        .add_fonts(vec![
+            std::borrow::Cow::Borrowed(include_bytes!(
+                "../../assets/fonts/MiSans-Regular.otf"
+            )),
+            std::borrow::Cow::Borrowed(include_bytes!(
+                "../../assets/fonts/MiSans-Semibold.otf"
+            )),
+        ])
+        .expect("register MiSans fonts");
+    cx.set_global(MiSansRegistered);
+}
 
 /// 弹窗投影（design-spec §2.5）：`0 16px 48px rgba(0,0,0,.55)`，两主题共用同一定义。
 fn shadow_lg() -> Vec<BoxShadow> {
@@ -93,7 +114,6 @@ pub struct AppTokens {
     pub menu_scrim: Hsla,
     pub shadow_lg: Vec<BoxShadow>,
     pub sans: SharedString,
-    pub mono: SharedString,
 }
 
 impl Global for AppTokens {}
@@ -152,7 +172,6 @@ impl AppTokens {
             menu_scrim: c(0x000000).alpha(0.40),
             shadow_lg: shadow_lg(),
             sans: FONT_SANS.into(),
-            mono: FONT_MONO.into(),
         }
     }
 
@@ -212,7 +231,6 @@ impl AppTokens {
             menu_scrim: c(0x000000).alpha(0.18),
             shadow_lg: shadow_lg(),
             sans: FONT_SANS.into(),
-            mono: FONT_MONO.into(),
         }
     }
 }
@@ -279,7 +297,7 @@ fn radius_tokens() -> RadiusTokens {
 fn typography_tokens() -> TypographyTokens {
     let mut typography = TypographyTokens::default();
     typography.sans = FONT_SANS.into();
-    typography.mono = FONT_MONO.into();
+    typography.mono = FONT_SANS.into();
     typography.xs = style(11., 16.);
     typography.sm = style(12., 18.);
     typography.md = style(13., 20.);
@@ -296,6 +314,7 @@ fn shadow_tokens() -> ShadowTokens {
 }
 
 fn apply(cx: &mut App, tokens: AppTokens, colors: ColorTokens, appearance: ThemeAppearance) {
+    register_fonts(cx);
     cx.set_global(tokens);
 
     let theme = Theme::global_mut(cx);
@@ -335,6 +354,20 @@ pub fn app(cx: &App) -> AppTokens {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 内嵌的是合法 CFF OTF（OTTO 头），且同一 App 重复/浅色初始化只注册一次、字体 token 为 MiSans。
+    /// 注：无头 TestAppContext 的 PlatformTextSystem 不存 all_font_names，真实字体度量已由原生端验证。
+    #[gpui_kit::test]
+    fn misans_fonts_registered_once(cx: &mut gpui_kit::TestAppContext) {
+        assert!(include_bytes!("../../assets/fonts/MiSans-Regular.otf").starts_with(b"OTTO"));
+        assert!(include_bytes!("../../assets/fonts/MiSans-Semibold.otf").starts_with(b"OTTO"));
+        cx.update(|cx| {
+            init(cx);
+            assert!(cx.try_global::<MiSansRegistered>().is_some());
+            apply_light(cx);
+            assert_eq!(app(cx).sans.as_str(), "MiSans");
+        });
+    }
 
     /// 原型对齐：主按钮前景 `#0d0f11`、危险描边 `#6b2f2c`（两主题一致）。
     #[test]
@@ -420,7 +453,6 @@ mod tests {
         let dark = AppTokens::dark();
         let light = AppTokens::light();
         assert_eq!(dark.sans, light.sans);
-        assert_eq!(dark.mono, light.mono);
         assert_eq!(dark.sans, SharedString::from(FONT_SANS));
         assert_eq!(dark.shadow_lg, light.shadow_lg);
     }

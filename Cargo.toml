@@ -15,11 +15,12 @@ name = "fkatool"
 maintainer = "kapaseker <kapaseker@users.noreply.github.com>"
 section = "devel"
 priority = "optional"
-depends = "$auto, libglib2.0-bin, xdg-utils, libvulkan1, libxkbcommon-x11-0, libwayland-client0, fonts-noto-cjk, fonts-dejavu-core"
+depends = "$auto, libglib2.0-bin, xdg-utils, libvulkan1, libxkbcommon-x11-0, libwayland-client0, fonts-noto-cjk"
 assets = [
     ["target/release/fka_tool", "usr/bin/fkatool", "755"],
     ["packaging/linux/fkatool.desktop", "usr/share/applications/fkatool.desktop", "644"],
     ["assets/app-icon.svg", "usr/share/icons/hicolor/scalable/apps/fkatool.svg", "644"],
+    ["assets/fonts/MiSans-LICENSE.pdf", "usr/share/doc/fkatool/MiSans-LICENSE.pdf", "644"],
 ]
 
 [features]

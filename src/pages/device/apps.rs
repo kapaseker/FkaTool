@@ -494,7 +494,7 @@ impl AppsTab {
             .child(
                 gpui::div()
                     .text_size(px(11.))
-                    .font_family(t.mono.clone())
+                    .font_family(t.sans.clone())
                     .text_color(t.text_faint)
                     .child(action.package.clone()),
             )

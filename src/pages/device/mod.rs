@@ -845,7 +845,7 @@ impl DevicePage {
             .child(
                 gpui::div()
                     .text_size(px(metrics::TEXT_XS))
-                    .font_family(t.mono.clone())
+                    .font_family(t.sans.clone())
                     .text_color(t.text_faint)
                     .text_ellipsis()
                     .child(device.serial.clone()),
@@ -1142,7 +1142,7 @@ impl DevicePage {
                     .child(
                         gpui::div()
                             .text_size(px(11.))
-                            .font_family(t.mono.clone())
+                            .font_family(t.sans.clone())
                             .text_ellipsis()
                             .child(address.clone()),
                     );
@@ -1269,7 +1269,7 @@ fn wifi_placeholder(t: &theme::AppTokens) -> Div {
 fn wifi_placeholder_detail(t: &theme::AppTokens, color: gpui::Hsla) -> Div {
     gpui::div()
         .text_size(px(11.))
-        .font_family(t.mono.clone())
+        .font_family(t.sans.clone())
         .text_color(color)
 }
 

@@ -412,7 +412,7 @@ impl StartupPage {
                     .min_w(px(0.))
                     .overflow_hidden()
                     .text_size(px(metrics::TEXT_SM))
-                    .font_family(t.mono.clone())
+                    .font_family(t.sans.clone())
                     .text_color(t.text_faint)
                     .text_ellipsis()
                     .child(launcher.path),
@@ -570,7 +570,7 @@ impl StartupPage {
                     .child(
                         gpui::div()
                             .text_size(px(metrics::TEXT_SM))
-                            .font_family(t.mono.clone())
+                            .font_family(t.sans.clone())
                             .text_color(t.text_faint)
                             .child(launcher.path.clone()),
                     ),

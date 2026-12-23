@@ -28,30 +28,30 @@ pub fn head(t: &AppTokens) -> Div {
         .border_color(t.border)
 }
 
-/// 普通表头单元格。
+/// 普通表头单元格。`tabular` 为数值列样式（等宽数字）。
 pub fn th(
     label: &'static str,
     width: Option<f32>,
     right: bool,
-    mono: bool,
+    tabular: bool,
     t: &AppTokens,
 ) -> AnyElement {
-    th_inner(label, width, right, mono, t.text_faint, t).into_any_element()
+    th_inner(label, width, right, tabular, t.text_faint, t).into_any_element()
 }
 
-/// 可排序表头单元格：`sorted` 为 `None` 表示未参与排序。
+/// 可排序表头单元格：`sorted` 为 `None` 表示未参与排序。`tabular` 为数值列样式（等宽数字）。
 #[allow(clippy::too_many_arguments)]
 pub fn sort_th(
     id: impl Into<ElementId>,
     label: &'static str,
     width: Option<f32>,
     right: bool,
-    mono: bool,
+    tabular: bool,
     sorted: Option<bool>,
     t: &AppTokens,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let cell = th_inner(label, width, right, mono, t.text_faint, t)
+    let cell = th_inner(label, width, right, tabular, t.text_faint, t)
         .id(id)
         .gap(px(3.))
         .cursor_pointer()
@@ -81,7 +81,7 @@ fn th_inner(
     label: &'static str,
     width: Option<f32>,
     right: bool,
-    mono: bool,
+    tabular: bool,
     color: Hsla,
     t: &AppTokens,
 ) -> Div {
@@ -98,7 +98,8 @@ fn th_inner(
     cell.when(right, |d| d.justify_end())
         .text_size(px(TEXT_XS))
         .line_height(relative(TEXT_LINE_HEIGHT))
-        .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
+        .font_family(t.sans.clone())
+        .when(tabular, |d| d.font_features(super::theme::tnum_features()))
         .text_color(color)
         .child(SharedString::from(label).test_text(label))
 }
@@ -115,11 +116,11 @@ pub fn row(t: &AppTokens) -> Div {
         .hover(|s| s.bg(t.hover))
 }
 
-/// 普通单元格。
+/// 普通单元格。`tabular` 为数值列样式（11px、MiSans `tnum` 等宽数字）。
 pub fn td(
     width: Option<f32>,
     right: bool,
-    mono: bool,
+    tabular: bool,
     text: impl Into<SharedString>,
     t: &AppTokens,
 ) -> Div {
@@ -136,8 +137,9 @@ pub fn td(
         None => cell.flex_1(),
     };
     cell.when(right, |d| d.justify_end())
-        .text_size(px(if mono { TEXT_SM } else { TEXT_MD }))
-        .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
+        .text_size(px(if tabular { TEXT_SM } else { TEXT_MD }))
+        .font_family(t.sans.clone())
+        .when(tabular, |d| d.font_features(super::theme::tnum_features()))
         .text_color(t.text_secondary)
         .text_ellipsis()
         .child(text.clone().test_text(text.as_ref()))
@@ -174,7 +176,7 @@ pub fn error(
                 .gap(px(GAP_SM))
                 .w_full()
                 .text_size(px(TEXT_SM))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(t.error)
                 // 原型 `.ph.err .ic`：22px 告警图标。
                 .child(svg_icon(Icon::Alert, 22., t.error))

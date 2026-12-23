@@ -174,6 +174,12 @@ impl Render for SettingsPage {
                 env!("CARGO_PKG_VERSION").test_text(env!("CARGO_PKG_VERSION")),
                 &t,
                 true,
+            ))
+            .child(panel::kv(
+                text::text(SettingsText::AboutFont),
+                "MiSans".test_text("MiSans"),
+                &t,
+                false,
             ));
         let exp_head = panel::head(
             &t,
@@ -243,7 +249,7 @@ mod tests {
     use gpui_kit::gpui::size;
     use gpui_kit::test::TestWindowExt;
 
-    /// 关于面板渲染出名称/描述/版本三行，版本号取自 Cargo.toml；
+    /// 关于面板渲染出名称/描述/版本/字体四行，版本号取自 Cargo.toml，注明内嵌 MiSans 字体；
     /// 实验性面板含「重启应用」按钮。
     #[gpui_kit::test]
     fn about_panel_renders_cargo_info(cx: &mut gpui_kit::TestAppContext) {
@@ -272,6 +278,7 @@ mod tests {
                 &texts,
                 env!("CARGO_PKG_DESCRIPTION")
             ));
+            assert!(crate::resource::text::has(&texts, "MiSans"));
             assert!(crate::resource::text::has(&texts, "重启应用"));
         })
         .unwrap();

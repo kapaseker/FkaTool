@@ -572,7 +572,7 @@ impl PerfDetailTab {
                         gpui::div()
                             .mt(px(2.))
                             .text_size(px(metrics::TEXT_SM))
-                            .font_family(t.mono.clone())
+                            .font_family(t.sans.clone())
                             .text_color(t.text)
                             .child(detail.cmdline.clone()),
                     ),
@@ -942,7 +942,7 @@ fn info_cell(label: &'static str, value: String, t: &AppTokens) -> Div {
         .child(
             gpui::div()
                 .text_size(px(metrics::TEXT_SM))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(t.text)
                 .child(value),
         )
@@ -964,7 +964,7 @@ fn summary_cell(label: &'static str, kb: u64, t: &AppTokens) -> Div {
         .child(
             gpui::div()
                 .text_size(px(14.))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(t.info)
                 .child(format_kb(kb)),
         )

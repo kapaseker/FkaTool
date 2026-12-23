@@ -9,17 +9,8 @@ const port = Number(process.env.FKA_PREVIEW_PORT ?? 18332);
 if (process.platform !== "win32") throw new Error("The preview launcher requires Windows.");
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid FKA_PREVIEW_PORT.");
 
-const fonts = join(process.env.SystemRoot ?? "C:\\Windows", "Fonts");
-for (const name of ["msyh.ttc", "CascadiaMono.ttf"]) {
-  if (!existsSync(join(fonts, name))) {
-    throw new Error("Required Windows font is missing: " + join(fonts, name));
-  }
-}
 const files = new Map([
   ["/", [new URL("index.html", web), "text/html; charset=utf-8"]],
-  ["/plex.ttf", [new URL("plex.ttf", web), "font/ttf"]],
-  ["/chinese.ttc", [join(fonts, "msyh.ttc"), "font/collection"]],
-  ["/mono.ttf", [join(fonts, "CascadiaMono.ttf"), "font/ttf"]],
 ]);
 const packageFiles = new Map([
   ["fkatool_preview.js", "text/javascript"],

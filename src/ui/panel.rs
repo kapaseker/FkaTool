@@ -1,3 +1,4 @@
+use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{self, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, px};
 
 use super::metrics::{GAP, PAD, PANEL_HEADER_H, RADIUS, TABLE_ROW_H, TEXT_MD, TEXT_SM, TEXT_XS};
@@ -54,18 +55,18 @@ pub fn title(text: impl Into<SharedString>, t: &AppTokens) -> Div {
         .child(text.into())
 }
 
-/// 面板头弱说明：等宽小字（原型 `.panel-head em` 用极淡色）。
+/// 面板头弱说明：小字（原型 `.panel-head em` 用极淡色）。
 pub fn meta(text: impl Into<SharedString>, t: &AppTokens) -> Div {
     gpui::div()
         .text_size(px(TEXT_XS))
-        .font_family(t.mono.clone())
+        .font_family(t.sans.clone())
         .text_color(t.text_dim)
         .child(text.into())
 }
 
-/// 键值行（原型 `.kv`）：28px 行高、分隔线，左标签 230px 等宽弱色，右值 mono?11:12。
+/// 键值行（原型 `.kv`）：28px 行高、分隔线，左标签 230px 弱色，右值 11px 等宽数字或 12px 正文。
 /// 值是任意元素：传文本即可，离屏断言文本时用 `.test_text(...)` 包一层。
-pub fn kv(label: &'static str, value: impl IntoElement, t: &AppTokens, mono: bool) -> Div {
+pub fn kv(label: &'static str, value: impl IntoElement, t: &AppTokens, tabular: bool) -> Div {
     gpui::div()
         .flex()
         .items_center()
@@ -78,7 +79,7 @@ pub fn kv(label: &'static str, value: impl IntoElement, t: &AppTokens, mono: boo
                 .w(px(230.))
                 .flex_shrink_0()
                 .text_size(px(TEXT_SM))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(t.text_weak)
                 .text_ellipsis()
                 .child(label),
@@ -87,8 +88,11 @@ pub fn kv(label: &'static str, value: impl IntoElement, t: &AppTokens, mono: boo
             gpui::div()
                 .flex_1()
                 .min_w(px(0.))
-                .text_size(px(if mono { TEXT_SM } else { TEXT_MD }))
-                .font_family(if mono { t.mono.clone() } else { t.sans.clone() })
+                .text_size(px(if tabular { TEXT_SM } else { TEXT_MD }))
+                .font_family(t.sans.clone())
+                .when(tabular, |d| {
+                    d.font_features(super::theme::tnum_features())
+                })
                 .text_color(t.text_secondary)
                 .child(value),
         )

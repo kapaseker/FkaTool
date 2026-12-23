@@ -349,7 +349,7 @@ fn version_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::
         gpui::div()
             .whitespace_nowrap()
             .text_size(px(11.))
-            .font_family(t.mono.clone())
+            .font_family(t.sans.clone())
             .text_color(t.text_weak)
             .child(match &item.version {
                 Some(version) => format!("v{version}"),
@@ -363,7 +363,7 @@ fn path_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div
         gpui::div()
             .whitespace_nowrap()
             .text_size(px(11.))
-            .font_family(t.mono.clone())
+            .font_family(t.sans.clone())
             .text_color(t.text_faint)
             .child(if item.ok {
                 item.path.clone()

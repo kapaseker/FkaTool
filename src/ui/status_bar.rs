@@ -68,7 +68,7 @@ pub fn status_bar(
     let label = gpui::div()
         .text_size(px(TEXT_XS))
         .line_height(px(10.))
-        .font_family(t.mono.clone())
+        .font_family(t.sans.clone())
         .whitespace_nowrap()
         .child(label);
 
@@ -112,7 +112,7 @@ pub fn status_bar(
                 .text_ellipsis()
                 .text_size(px(TEXT_XS))
                 .line_height(px(10.))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .whitespace_nowrap()
                 .child(device_text),
         )

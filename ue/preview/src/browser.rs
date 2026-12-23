@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::AppContext;
 use gpui_kit::gpui::{
@@ -272,7 +272,7 @@ thread_local! {
 }
 
 #[wasm_bindgen]
-pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
+pub fn start() {
     console_error_panic_hook::set_once();
     gpui_kit::platform::web_init();
     let platform = WebPlatform::new_with_backend_and_font_fallback(
@@ -283,13 +283,7 @@ pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
     let handle = Application::with_platform(Rc::new(platform))
         .with_assets(Assets)
         .run_embedded(move |cx| {
-            cx.text_system()
-                .add_fonts(vec![
-                    Cow::Owned(plex),
-                    Cow::Owned(chinese),
-                    Cow::Owned(mono),
-                ])
-                .expect("register preview fonts");
+            // MiSans 由共用 ui::init 内嵌注册，预览无需加载外部字体。
             let repo_backend = Arc::new(DemoRepoBackend::default());
             let mut device_backend = DemoDeviceBackend::default();
             device_backend.executor = Some(cx.background_executor().clone());

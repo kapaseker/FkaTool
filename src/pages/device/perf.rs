@@ -893,7 +893,7 @@ impl PerfTab {
             .child(
                 gpui::div()
                     .text_size(px(10.))
-                    .font_family(t.mono.clone())
+                    .font_family(t.sans.clone())
                     .text_color(t.text_faint)
                     .child(text::format(
                         CommonText::ItemCount,
@@ -1066,14 +1066,14 @@ impl PerfTab {
             .child(
                 gpui::div()
                     .text_size(px(12.))
-                    .font_family(t.mono.clone())
+                    .font_family(t.sans.clone())
                     .text_color(t.text)
                     .child(target.args.clone()),
             )
             .child(
                 gpui::div()
                     .text_size(px(11.))
-                    .font_family(t.mono.clone())
+                    .font_family(t.sans.clone())
                     .text_color(t.text_faint)
                     .child(text::format(
                         DeviceText::KillSummary,
@@ -1268,7 +1268,7 @@ pub(crate) fn metric_top(
         .child(
             gpui::div()
                 .text_size(px(14.))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(color)
                 .child(value),
         )
@@ -1283,7 +1283,7 @@ pub(crate) fn legend(label: &str, color: gpui::Hsla, t: &AppTokens) -> Div {
         .child(
             gpui::div()
                 .text_size(px(10.))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .line_height(gpui::relative(1.35))
                 .text_color(t.text_faint)
                 .child(label.to_string()),

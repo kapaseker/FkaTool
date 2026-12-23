@@ -333,7 +333,7 @@ impl Render for DiskTab {
                                         gpui::div()
                                             .w(px(38.))
                                             .text_size(px(11.))
-                                            .font_family(t.mono.clone())
+                                            .font_family(t.sans.clone())
                                             .text_color(color)
                                             .child(disk.use_percent.clone()),
                                     ),

@@ -94,8 +94,8 @@
 
 ### 2.3 字体
 
-- UI 主字体：**Microsoft YaHei UI**（回退 Segoe UI / system-ui），正文 13px 基准。
-- 等宽：**Cascadia Mono**（回退 Consolas），11px，用于序列号 / 哈希 / 路径 / PID / 数字列，`tabular-nums`。
+- UI 主字体：**MiSans**（内嵌 Regular + Semibold 原版 OTF 注册，全平台及浏览器预览统一，字重 400/600 直接对应；原版字体不裁改，授权协议随包附带于 `assets/fonts/MiSans-LICENSE.pdf`），正文 13px 基准。
+- 数字与文本统一用 **MiSans**：表格数值列和键值行数值使用 11px MiSans 并开启 OpenType `tnum`（等宽数字，宽度统一 0.6em）；序列号 / 哈希 / 路径 / 权限等普通文本直接用 MiSans（不开 `tnum`），不再依赖系统 Cascadia Mono / DejaVu Sans Mono 等宽字体。
 - 字号阶梯：页标题 19px/600 → 面板题 12px/600 → 正文/表格 12px → 辅助 11px → 标签 10px → eyebrow 10px 大写 +0.14em 字距。
 
 ### 2.4 尺寸阶梯

@@ -14,7 +14,7 @@ node ue/preview/serve.mjs
 
 打开 [本地预览](http://127.0.0.1:18332/)。首次启动会准备 WASM 目标，使用已安装且版本匹配的 `wasm-bindgen`，或下载并校验锁定版 Windows 程序。Cargo 会按 `ue/preview/Cargo.lock` 构建预览，产物在 `target/preview/`。首次构建需要网络和一些时间。
 
-预览读取本机字体目录的 Microsoft YaHei UI（`msyh.ttc`）和 Cascadia Mono（`CascadiaMono.ttf`）。前者可随 Windows 的简体中文字体安装。Plex Sans 随入口提供，许可证与字体放在一起。 [IBM Plex Sans](https://github.com/IBM/plex/tree/master/packages/plex-sans)
+UI 字体 MiSans（Regular + Semibold）与原生一致，全部由共用代码内嵌注册，预览不依赖任何本机字体文件；授权协议随附在 [`assets/fonts/`](../../assets/fonts/)。
 
 保存 `src/` 或 `ue/preview/src/` 中的改动后会重建 WASM。成功则自动刷新浏览器，并重置内存演示数据。失败时保留上一版，构建输出见运行命令的终端。
 

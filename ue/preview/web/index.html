@@ -172,12 +172,6 @@
     };
   }
 
-  async function font(name) {
-    const response = await fetch(name);
-    if (!response.ok) throw Error("无法加载字体 " + name);
-    return new Uint8Array(await response.arrayBuffer());
-  }
-
   try {
     const build = () => fetch("/__preview").then(response => response.json());
     const first = await build();
@@ -201,7 +195,7 @@
     if (revision) {
       preview = await import(`/pkg/${revision}/fkatool_preview.js`);
       await preview.default();
-      preview.start(...await Promise.all(["plex.ttf", "chinese.ttc", "mono.ttf"].map(font)));
+      preview.start();
       const deadline = Date.now() + 20000;
       while (!preview.ready() && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 50));

@@ -16,6 +16,7 @@ pub enum SettingsText {
     AboutName,
     AboutDesc,
     AboutVersion,
+    AboutFont,
     ExperimentalTitle,
     RestartApp,
 }
@@ -34,6 +35,7 @@ impl SettingsText {
         SettingsText::AboutName,
         SettingsText::AboutDesc,
         SettingsText::AboutVersion,
+        SettingsText::AboutFont,
         SettingsText::ExperimentalTitle,
         SettingsText::RestartApp,
     ];
@@ -53,6 +55,7 @@ impl TextEntry for SettingsText {
             SettingsText::AboutName => "软件名称",
             SettingsText::AboutDesc => "描述",
             SettingsText::AboutVersion => "版本号",
+            SettingsText::AboutFont => "字体",
             SettingsText::ExperimentalTitle => "实验性",
             SettingsText::RestartApp => "重启应用",
         }

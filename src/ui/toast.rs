@@ -181,7 +181,7 @@ fn toast_row(message: &Message, t: &AppTokens, cx: &Context<ToastHost>) -> impl 
         .child(
             gpui::div()
                 .text_size(px(TEXT_XS))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(accent)
                 .child(match message.kind {
                     ToastKind::Success => "OK",
@@ -284,7 +284,7 @@ fn toast_row(message: &Message, t: &AppTokens, cx: &Context<ToastHost>) -> impl 
                         .children(seconds.map(|seconds| {
                             let label = SharedString::from(format!("{seconds}s"));
                             gpui::div()
-                                .font_family(t.mono.clone())
+                                .font_family(t.sans.clone())
                                 .child(label.clone().test_text(label))
                         }))
                         .child(button::tiny(

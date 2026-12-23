@@ -671,7 +671,7 @@ impl RepoPage {
                     .min_w(px(0.))
                     .overflow_hidden()
                     .text_size(px(metrics::TEXT_SM))
-                    .font_family(t.mono.clone())
+                    .font_family(t.sans.clone())
                     .text_color(t.text_faint)
                     .text_ellipsis()
                     .child(repo.path.clone()),
@@ -784,7 +784,7 @@ impl RepoPage {
                             .mt(px(3.)) // 原型 .sub margin-top 3，阶梯外值
                             .overflow_hidden()
                             .text_size(px(metrics::TEXT_XS))
-                            .font_family(t.mono.clone())
+                            .font_family(t.sans.clone())
                             .text_color(t.text_faint)
                             .text_ellipsis()
                             .child(manifest_path),
@@ -1071,7 +1071,7 @@ impl RepoPage {
                             .overflow_hidden()
                             .text_ellipsis()
                             .text_size(px(metrics::TEXT_XS))
-                            .font_family(t.mono.clone())
+                            .font_family(t.sans.clone())
                             .text_color(t.text_faint)
                             .child(title),
                     )
@@ -1271,7 +1271,7 @@ impl RepoPage {
                     .child(
                         gpui::div()
                             .text_size(px(metrics::TEXT_SM))
-                            .font_family(t.mono.clone())
+                            .font_family(t.sans.clone())
                             .text_color(t.text_faint)
                             .child(repo.path.clone()),
                     ),
@@ -1434,7 +1434,7 @@ fn icon_empty(
         .py(px(36.)) // 原型 .ph 上下留白，阶梯外值
         .px(px(metrics::PAD))
         .text_size(px(metrics::TEXT_SM))
-        .font_family(t.mono.clone())
+        .font_family(t.sans.clone())
         .text_color(t.text_faint)
         .child(button::svg_icon(icon, metrics::EMPTY_ICON, icon_color))
         .child(message)
@@ -1468,7 +1468,7 @@ fn branch_cell(value: Option<&str>, warn: bool, t: &theme::AppTokens) -> Div {
         .min_w(px(0.))
         .overflow_hidden()
         .text_size(px(metrics::TEXT_XS))
-        .font_family(t.mono.clone())
+        .font_family(t.sans.clone())
         .text_color(if warn { t.warning } else { t.text_secondary })
         .text_ellipsis()
         .child(
@@ -1497,7 +1497,7 @@ fn status_line(line: &str, t: &theme::AppTokens) -> Div {
                 .w(px(STATUS_CODE_W))
                 .flex_shrink_0()
                 .text_size(px(metrics::TEXT_SM))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(status_color(code, t))
                 .child(code.to_string()),
         )
@@ -1508,7 +1508,7 @@ fn status_line(line: &str, t: &theme::AppTokens) -> Div {
                 .overflow_hidden()
                 .text_ellipsis()
                 .text_size(px(metrics::TEXT_SM))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(t.text_faint)
                 .child(path.to_string()),
         )

@@ -303,7 +303,7 @@ impl ApkPage {
                         .bg(t.input_bg)
                         .overflow_hidden()
                         .text_size(px(metrics::TEXT_SM))
-                        .font_family(t.mono.clone())
+                        .font_family(t.sans.clone())
                         .text_color(if has_path {
                             t.text_secondary
                         } else {
@@ -365,7 +365,7 @@ impl ApkPage {
                             .child(
                                 gpui::div()
                                     .text_size(px(metrics::TEXT_SM))
-                                    .font_family(t.mono.clone())
+                                    .font_family(t.sans.clone())
                                     .text_color(t.text_weak)
                                     .child(text::text(ApkText::ReadingSignature)),
                             )
@@ -473,7 +473,7 @@ impl ApkPage {
                             .child(
                                 gpui::div()
                                     .text_size(px(metrics::TEXT_SM))
-                                    .font_family(t.mono.clone())
+                                    .font_family(t.sans.clone())
                                     .text_color(t.text_weak)
                                     .child(text::text(ApkText::ReadingManifest)),
                             )
@@ -582,7 +582,7 @@ impl ApkPage {
                                         .id("apk-perms-loading")
                                         .aria_label(text::text(ApkText::ReadingGrants))
                                         .text_size(px(metrics::TEXT_SM))
-                                        .font_family(t.mono.clone())
+                                        .font_family(t.sans.clone())
                                         .text_color(t.text_weak)
                                         .child(text::text(ApkText::ReadingGrants))
                                         .test_support(),
@@ -837,7 +837,7 @@ fn signature_row(
             .w(px(SIG_KEY_W))
             .flex_shrink_0()
             .text_size(px(metrics::TEXT_XS))
-            .font_family(t.mono.clone())
+            .font_family(t.sans.clone())
             .text_color(t.text_weak)
             .child(label),
     )
@@ -847,7 +847,7 @@ fn signature_row(
             .min_w(px(0.))
             .overflow_hidden()
             .text_size(px(metrics::TEXT_SM))
-            .font_family(t.mono.clone())
+            .font_family(t.sans.clone())
             .text_color(t.text_secondary)
             .text_ellipsis()
             .child(value),
@@ -871,7 +871,7 @@ fn component_row(index: usize, component: &ApkComponent, t: &theme::AppTokens) -
                 .min_w(px(0.))
                 .overflow_hidden()
                 .text_size(px(metrics::TEXT_SM))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(t.text_secondary)
                 .text_ellipsis()
                 .child(component.name.clone()),
@@ -909,7 +909,7 @@ fn component_row(index: usize, component: &ApkComponent, t: &theme::AppTokens) -
         .items_center()
         .px(px(metrics::PAD))
         .text_size(px(metrics::TEXT_SM))
-        .font_family(t.mono.clone())
+        .font_family(t.sans.clone())
         .text_color(if component.exported {
             t.text_secondary
         } else {
@@ -962,7 +962,7 @@ fn panel_meta(text: String, color: Hsla, t: &theme::AppTokens) -> AnyElement {
         .id("apk-perm-meta")
         .aria_label(text.clone())
         .text_size(px(metrics::TEXT_XS))
-        .font_family(t.mono.clone())
+        .font_family(t.sans.clone())
         .text_color(color)
         .child(text)
         .test_support()

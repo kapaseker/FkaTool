@@ -295,7 +295,7 @@ impl OverviewTab {
             let percent = format!("{:.0}%", (ratio * 100.).floor());
             heading = heading.child(
                 gpui::div()
-                    .font_family(t.mono.clone())
+                    .font_family(t.sans.clone())
                     .child(percent.clone().test_text(percent)),
             );
         }
@@ -330,7 +330,7 @@ impl OverviewTab {
             };
             body = body.child(
                 gpui::div()
-                    .font_family(t.mono.clone())
+                    .font_family(t.sans.clone())
                     .child(detail.clone().test_text(detail)),
             );
         }
@@ -424,7 +424,7 @@ fn signature_row(
                 .w(px(64.))
                 .flex_shrink_0()
                 .text_size(px(10.))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(t.text_weak)
                 .child(label),
         )
@@ -433,7 +433,7 @@ fn signature_row(
                 .flex_1()
                 .min_w(px(0.))
                 .text_size(px(11.))
-                .font_family(t.mono.clone())
+                .font_family(t.sans.clone())
                 .text_color(t.text_secondary)
                 .text_ellipsis()
                 .child(value),
