@@ -23,6 +23,7 @@ use crate::{
         strings,
         text::{self, ShellText},
     },
+    settings::SettingsPage,
     startup::StartupPage,
     ui::{
         self, rail,
@@ -32,12 +33,23 @@ use crate::{
     },
 };
 
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch, js_namespace = localStorage, js_name = getItem)]
+    fn load_setting(key: &str) -> Result<Option<String>, JsValue>;
+    #[wasm_bindgen(catch, js_namespace = localStorage, js_name = setItem)]
+    fn save_setting(key: &str, value: &str) -> Result<(), JsValue>;
+    #[wasm_bindgen(js_namespace = location, js_name = reload)]
+    pub(crate) fn restart();
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Device,
     Startup,
     Apk,
     Repo,
+    Settings,
 }
 
 struct BrowserFrame {
@@ -46,6 +58,7 @@ struct BrowserFrame {
     repo: Entity<RepoPage>,
     startup: Entity<StartupPage>,
     apk: Entity<ApkPage>,
+    settings: Entity<SettingsPage>,
     tools: LoadState<ToolReport>,
     tools_dialog: ToolsDialog,
     rotation: ToolRotation,
@@ -78,6 +91,7 @@ impl BrowserFrame {
             Page::Device => self.device.update(cx, |page, cx| page.on_deactivate(cx)),
             Page::Startup => self.startup.update(cx, |page, _| page.on_deactivate()),
             Page::Apk => self.apk.update(cx, |page, _| page.on_deactivate()),
+            Page::Settings => {}
             Page::Repo => self.repo.update(cx, |page, _| page.on_deactivate()),
         }
         self.page = page;
@@ -85,6 +99,7 @@ impl BrowserFrame {
             Page::Device => self.device.update(cx, |page, cx| page.on_activate(cx)),
             Page::Startup => self.startup.update(cx, |page, cx| page.on_activate(cx)),
             Page::Apk => self.apk.update(cx, |page, cx| page.on_activate(cx)),
+            Page::Settings => {}
             Page::Repo => self.repo.update(cx, |page, cx| page.on_activate(cx)),
         }
         cx.notify();
@@ -110,27 +125,38 @@ impl Render for BrowserFrame {
             (Page::Apk, "rail-apk", Icon::Shield, ShellText::NavApk),
             (Page::Repo, "rail-repo", Icon::Git, ShellText::NavRepo),
         ];
-        let navigation = rail::rail(
-            items
-                .into_iter()
-                .map(|(page, id, icon, label)| {
-                    rail::rail_item(
-                        id,
-                        icon,
-                        text::text(label),
-                        self.page == page,
-                        &t,
-                        cx.listener(move |this, _, _, cx| this.switch_page(page, cx)),
-                    )
-                    .into_any_element()
-                })
-                .collect(),
-            &t,
+        let mut rail_items = items
+            .into_iter()
+            .map(|(page, id, icon, label)| {
+                rail::rail_item(
+                    id,
+                    icon,
+                    text::text(label),
+                    self.page == page,
+                    &t,
+                    cx.listener(move |this, _, _, cx| this.switch_page(page, cx)),
+                )
+                .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        rail_items.push(gpui::div().flex_1().into_any_element());
+        rail_items.push(
+            rail::rail_item(
+                "rail-settings",
+                Icon::Setting,
+                text::text(ShellText::NavSettings),
+                self.page == Page::Settings,
+                &t,
+                cx.listener(|this, _, _, cx| this.switch_page(Page::Settings, cx)),
+            )
+            .into_any_element(),
         );
+        let navigation = rail::rail(rail_items, &t);
         let page = match self.page {
             Page::Device => self.device.clone().into_any_element(),
             Page::Startup => self.startup.clone().into_any_element(),
             Page::Apk => self.apk.clone().into_any_element(),
+            Page::Settings => self.settings.clone().into_any_element(),
             Page::Repo => self.repo.clone().into_any_element(),
         };
         let badges = self
@@ -285,6 +311,15 @@ pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
                     gpui_kit::init(cx);
                     ui::init(cx);
                     gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                        let settings = cx.new(|cx| {
+                            let saved = load_setting("fkatool.theme").ok().flatten();
+                            SettingsPage::new(
+                                saved.as_deref(),
+                                |mode| save_setting("fkatool.theme", mode).is_ok(),
+                                window,
+                                cx,
+                            )
+                        });
                         let device = cx.new(|cx| DevicePage::new(db.clone(), window, cx));
                         let repo = cx.new(|cx| RepoPage::new(rb.clone(), window, cx));
                         let startup = cx.new(|cx| StartupPage::new(sb.clone(), window, cx));
@@ -301,6 +336,7 @@ pub fn start(plex: Vec<u8>, chinese: Vec<u8>, mono: Vec<u8>) {
                             .detach();
                             BrowserFrame {
                                 page: Page::Device,
+                                settings,
                                 device,
                                 repo,
                                 startup,

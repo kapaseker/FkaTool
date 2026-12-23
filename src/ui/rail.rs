@@ -38,7 +38,7 @@ pub fn rail_item(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let group: SharedString = id.into();
-    let fg = if active { t.primary } else { t.text_weak };
+    let fg = if active { t.rail_selected_fg } else { t.text_weak };
     gpui::div()
         .id(ElementId::Name(group.clone().into()))
         .group(group.clone())
@@ -54,10 +54,9 @@ pub fn rail_item(
         .rounded(px(RAIL_RADIUS))
         .cursor_pointer()
         .text_color(fg)
-        .when(active, |d| d.bg(t.selected))
-        // 原型 hover：底色 + 文字、图标一并提到 `#cfd5da`（design-spec §3 currentColor 语义）。
+        .when(active, |d| d.bg(t.rail_selected))
         .when(!active, |d| {
-            d.hover(|s| s.bg(t.hover).text_color(t.text_secondary))
+            d.hover(|s| s.bg(t.rail_hover).text_color(t.text_secondary))
         })
         .press_feedback(t.pressed)
         .on_click(on_click)
@@ -87,7 +86,7 @@ pub fn rail_item(
                     .bottom(px(11.))
                     .w(px(2.))
                     .rounded(px(RADIUS_XS))
-                    .bg(t.primary),
+                    .bg(t.rail_selected_fg),
             )
         })
         .test_support()

@@ -1,10 +1,17 @@
-//! 设置页文字资源（关于软件 / 实验性栏目）。
+//! 设置页文字资源。
 
 use super::TextEntry;
 
 /// 设置页文字 ID。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SettingsText {
+    Appearance,
+    Theme,
+    Light,
+    Dark,
+    System,
+    Current,
+    SaveFailed,
     AboutTitle,
     AboutName,
     AboutDesc,
@@ -16,6 +23,13 @@ pub enum SettingsText {
 impl SettingsText {
     /// 全部变体，供一致性单测遍历。
     pub const ALL: &[SettingsText] = &[
+        SettingsText::Appearance,
+        SettingsText::Theme,
+        SettingsText::Light,
+        SettingsText::Dark,
+        SettingsText::System,
+        SettingsText::Current,
+        SettingsText::SaveFailed,
         SettingsText::AboutTitle,
         SettingsText::AboutName,
         SettingsText::AboutDesc,
@@ -28,12 +42,25 @@ impl SettingsText {
 impl TextEntry for SettingsText {
     fn zh(self) -> &'static str {
         match self {
+            SettingsText::Appearance => "外观",
+            SettingsText::Theme => "主题",
+            SettingsText::Light => "浅色",
+            SettingsText::Dark => "深色",
+            SettingsText::System => "跟随系统",
+            SettingsText::Current => "当前主题：{theme}",
+            SettingsText::SaveFailed => "主题设置保存失败",
             SettingsText::AboutTitle => "关于软件",
             SettingsText::AboutName => "软件名称",
             SettingsText::AboutDesc => "描述",
             SettingsText::AboutVersion => "版本号",
             SettingsText::ExperimentalTitle => "实验性",
             SettingsText::RestartApp => "重启应用",
+        }
+    }
+    fn params(self) -> &'static [&'static str] {
+        match self {
+            Self::Current => &["theme"],
+            _ => &[],
         }
     }
 }

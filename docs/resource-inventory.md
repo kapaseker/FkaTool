@@ -41,7 +41,7 @@
 
 ## 3. 颜色与主题（`src/ui/theme.rs`）
 
-- `AppTokens` 集中颜色；深/浅两套**分别定义**（`colors()` / `colors_light()`），值相同也不共享语义（规格要求）。浅色仅有定义与 `apply_light()`，**无界面切换入口**，启动固定深色。
+- `AppTokens` 集中颜色；深/浅两套**分别定义**（`colors()` / `colors_light()`），值相同也不共享语义（规格要求）。设置 → 外观支持浅色、深色和跟随系统，首次启动默认深色。
 - 字体：`FONT_SANS`（Microsoft YaHei UI）/ `FONT_MONO`（Cascadia Mono）常量；radius/typography/shadow 集中为独立函数，两主题共用同一定义。
 - 状态色（success/warning/error/info 及 alpha 底）不随主题翻转，浅色下按 §2.2 映射（`theme.rs` 单测覆盖）。
 
@@ -85,7 +85,6 @@
 
 | 项 | 状态 |
 |---|---|
-| 浅色主题 | 只有定义（`apply_light`），无切换入口；启动固定深色。运行时切换明确不在本次范围（规格）。浅色效果未做真实窗口验证 |
 | 加载态 spinner | 原型 `.spin` 未实现；沿用静态文案 + 骨架屏（工单 01/06 记录） |
 | `.field label` 的 `letter-spacing .08em` | gpui 无字距 API，无法实现（工单 01） |
 | 路径输入框 mono 字体（原型 `.input.mono`） | `InputEditorStyle` 无字体族/字号字段，input 组件不支持 mono 变体（工单 04，共享组件级差距） |

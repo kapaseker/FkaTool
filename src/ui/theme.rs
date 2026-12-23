@@ -44,6 +44,9 @@ pub struct AppTokens {
     pub bg: Hsla,
     pub panel: Hsla,
     pub chrome_bg: Hsla,
+    pub rail_hover: Hsla,
+    pub rail_selected: Hsla,
+    pub rail_selected_fg: Hsla,
     pub inspector_bg: Hsla,
     pub input_bg: Hsla,
     pub hover: Hsla,
@@ -102,6 +105,9 @@ impl AppTokens {
             bg: c(0x0d0f11),
             panel: c(0x101316),
             chrome_bg: c(0x0a0c0e),
+            rail_hover: c(0x14181c),
+            rail_selected: c(0x191e23),
+            rail_selected_fg: c(0xf2a93b),
             inspector_bg: c(0x0c0f11),
             input_bg: c(0x0b0e10),
             hover: c(0x14181c),
@@ -157,6 +163,9 @@ impl AppTokens {
             bg: c(0xf7f6f3),
             panel: c(0xffffff),
             chrome_bg: c(0xefede8),
+            rail_hover: c(0xe3e0da),
+            rail_selected: c(0xf6dfb6),
+            rail_selected_fg: c(0x804600),
             inspector_bg: c(0xf2f0ea),
             input_bg: c(0xf7f6f3),
             hover: c(0xeceae4),
@@ -297,14 +306,19 @@ fn apply(cx: &mut App, tokens: AppTokens, colors: ColorTokens, appearance: Theme
     theme.tokens.shadow = shadow_tokens();
 }
 
-/// 装配当前主题 token。启动固定深色；浅色定义已就绪（[`apply_light`]），
-/// 运行时切换入口留给后续工单。
 pub fn init(cx: &mut App) {
     apply(cx, AppTokens::dark(), colors_dark(), ThemeAppearance::Dark);
 }
 
-/// 应用浅色主题（design-spec §2.2）。暂无界面入口，供未来切换与测试使用。
-#[allow(dead_code)]
+pub fn set_dark(cx: &mut App, dark: bool) {
+    if dark {
+        init(cx);
+    } else {
+        apply_light(cx);
+    }
+    cx.refresh_windows();
+}
+
 pub fn apply_light(cx: &mut App) {
     apply(
         cx,
@@ -326,6 +340,9 @@ mod tests {
     #[test]
     fn dark_prototype_alignment() {
         let t = AppTokens::dark();
+        assert_eq!(t.rail_hover, t.hover);
+        assert_eq!(t.rail_selected, t.selected);
+        assert_eq!(t.rail_selected_fg, t.primary);
         assert_eq!(t.primary_fg, c(0x0d0f11));
         assert_eq!(t.error_border, c(0x6b2f2c));
     }
@@ -337,6 +354,9 @@ mod tests {
         assert_eq!(t.bg, c(0xf7f6f3));
         assert_eq!(t.panel, c(0xffffff));
         assert_eq!(t.chrome_bg, c(0xefede8));
+        assert_eq!(t.rail_hover, c(0xe3e0da));
+        assert_eq!(t.rail_selected, c(0xf6dfb6));
+        assert_eq!(t.rail_selected_fg, c(0x804600));
         assert_eq!(t.hover, c(0xeceae4));
         assert_eq!(t.selected, c(0xf0ede6));
         assert_eq!(t.border_strong, c(0xd9d4c9));

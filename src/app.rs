@@ -156,7 +156,6 @@ pub struct AppShell {
     _rot_task: Option<Task<()>>,
     /// `--ui-test` 注入脚本句柄，丢弃即取消。
     _ui_test_task: Option<Task<()>>,
-    _db: Arc<Db>,
 }
 
 impl AppShell {
@@ -182,12 +181,11 @@ impl AppShell {
             apk_page: cx.new(|_| ApkPage::new(Arc::new(NativeApkBackend))),
             repo_page: cx
                 .new(|cx| RepoPage::new(Arc::new(NativeRepoBackend::new(db.clone())), window, cx)),
-            settings_page: cx.new(|_| SettingsPage),
+            settings_page: cx.new(|cx| SettingsPage::native(db, window, cx)),
             tools_task: None,
             rotation: ToolRotation::new(),
             _rot_task: None,
             _ui_test_task,
-            _db: db,
         };
         this.device_page.update(cx, |page, cx| page.on_activate(cx));
         // 设备页的选中行是全局唯一「当前设备」：变化时同步给 APK 页。

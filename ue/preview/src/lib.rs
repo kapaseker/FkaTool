@@ -19,6 +19,8 @@ mod repo;
 mod repository;
 #[path = "../../../src/resource/mod.rs"]
 mod resource;
+#[path = "../../../src/pages/settings.rs"]
+mod settings;
 #[path = "../../../src/pages/startup.rs"]
 mod startup;
 #[path = "../../../src/ui/mod.rs"]
