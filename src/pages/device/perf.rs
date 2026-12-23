@@ -1438,7 +1438,6 @@ impl super::DeviceFailure for PerfTab {
 #[cfg(test)]
 mod interval_tests {
     use super::{ProcessInfo, SortKey, interval_value, parse_interval, sorted_processes};
-    use gpui_kit::gpui::WindowOptions;
     #[gpui_kit::test]
     fn commits_and_restores_interval(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::AppContext;

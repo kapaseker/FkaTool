@@ -463,7 +463,7 @@ mod tests {
 
     use super::*;
     use gpui_kit::AppContext;
-    use gpui_kit::gpui::{Context, Render, WindowOptions};
+    use gpui_kit::gpui::{Context, Render};
     use gpui_kit::test::TestWindowExt;
 
     struct Harness(Axis);

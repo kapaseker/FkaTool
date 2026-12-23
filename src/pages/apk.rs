@@ -988,7 +988,7 @@ mod tests {
     use super::{ApkPage, GrantState, file_name};
     use crate::apk::{ApkComponent, ApkManifest, ComponentKind, NativeApkBackend};
     use crate::ui::state::LoadState;
-    use gpui_kit::gpui::{self, WindowOptions, point, px};
+    use gpui_kit::gpui::{self, point, px};
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{AppContext, TestAppContext};
     use std::collections::HashMap;

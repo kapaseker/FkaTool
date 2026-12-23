@@ -32,21 +32,21 @@ anyhow = "=1.0.105"
 async-channel = "=2.5.0"
 base64 = "=0.23.1"
 env_logger = "=0.11.13"
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
 log = "=0.4.35"
-quick-xml = "=0.42.0"
+quick-xml = "=0.43.0"
 rfd = "=0.18.0"
-rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
 tempfile = "=3.27.0"
 
 [dev-dependencies]
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "x11", "test-support"] }
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11", "test-support"] }
 
 [build-dependencies]
 embed-resource = "=3.0.12"
 
 [profile.dev.package]
-gpui-pre = { opt-level = 3 }
+gpui = { opt-level = 3 }
 gpui-base = { opt-level = 3 }
 harfrust = { opt-level = 3 }
 taffy = { opt-level = 3 }

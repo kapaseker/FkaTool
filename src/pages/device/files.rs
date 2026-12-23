@@ -1353,8 +1353,8 @@ mod tests {
     use crate::device::*;
     use gpui_kit::gpui::InputEvent as _;
     use gpui_kit::gpui::{
-        AnyWindowHandle, Bounds, ExternalPaths, FileDropEvent, MouseButton, MouseDownEvent,
-        MouseUpEvent, WindowBounds, WindowOptions, point, size,
+        AnyWindowHandle, ExternalPaths, FileDropEvent, MouseButton, MouseDownEvent, MouseUpEvent,
+        point, size,
     };
     use gpui_kit::test::TestWindowExt;
     use std::path::PathBuf;

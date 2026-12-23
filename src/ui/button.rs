@@ -321,7 +321,7 @@ pub fn svg_icon(icon: Icon, size: f32, color: gpui::Hsla) -> impl IntoElement {
 mod tests {
     use super::*;
     use gpui_kit::gpui::{Context, Render, div, px};
-    use gpui_kit::test::{TestQueryExt, TestWindowExt};
+    use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, TestAppContext};
 
     struct Probe;

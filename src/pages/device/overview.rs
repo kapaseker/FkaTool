@@ -641,7 +641,7 @@ impl super::DeviceFailure for OverviewTab {
 #[cfg(test)]
 mod scroll_tests {
     use super::*;
-    use gpui_kit::gpui::{Bounds, WindowBounds, WindowOptions, point, size};
+    use gpui_kit::gpui::size;
     use gpui_kit::test::TestWindowExt;
 
     #[gpui_kit::test]

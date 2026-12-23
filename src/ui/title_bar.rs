@@ -129,8 +129,8 @@ fn window_controls(t: &AppTokens, maximized: bool) -> gpui::Div {
 mod tests {
     use super::*;
     use gpui_kit::gpui::{Context, Render};
-    use gpui_kit::test::{TestQueryExt, TestWindowExt};
-    use gpui_kit::{AppContext, TestAppContext};
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::TestAppContext;
 
     struct Probe(bool);
     impl Render for Probe {
