@@ -1051,29 +1051,44 @@ pub use crate::device::{ProcessInfo, RuntimeInfo};
 
 pub fn fetch_runtime_info(serial: &str) -> Result<RuntimeInfo> {
     let output = new_command("adb")
-        .args(["-s", serial, "shell", "top", "-b", "-n", "2", "-d", "1"])
+        .args(["-s", serial, "shell"])
+        .arg("top -b -n 2 -d 1 && echo __FKA_MEMINFO__ && cat /proc/meminfo")
         .output()
         .context(text::text(DeviceText::ErrRunTopFailed))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        warn!("top stderr: {}", stderr);
+        warn!("runtime stderr: {}", stderr);
         let message = text::format(DeviceText::ErrTopNonZero, &[("error", &stderr)]);
         bail!(message);
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(parse_runtime_info(&stdout))
+    parse_runtime_info(&stdout)
 }
 
-fn parse_runtime_info(stdout: &str) -> RuntimeInfo {
+fn parse_runtime_info(stdout: &str) -> Result<RuntimeInfo> {
+    let (stdout, meminfo) = stdout
+        .rsplit_once("__FKA_MEMINFO__")
+        .context("Missing /proc/meminfo")?;
+    let total = meminfo_kb(meminfo, "MemTotal")?;
+    let free = meminfo_kb(meminfo, "MemFree")?;
+    if total == 0 || free > total {
+        bail!("Invalid /proc/meminfo: MemTotal={total}, MemFree={free}");
+    }
+
     // 采用第二帧的一秒区间，避开 top 启动时过短的首帧统计窗口。
     let stdout = stdout
         .rfind("Tasks:")
         .map_or(stdout, |start| &stdout[start..]);
-    let mut info = RuntimeInfo::default();
+    let mut info = RuntimeInfo {
+        mem_total_kb: total,
+        // 延续 top 的 used 口径，可回收缓存仍计入已用。
+        mem_used_kb: total - free,
+        mem_free_kb: free,
+        ..Default::default()
+    };
     let mut cpu_scale = 1.;
     let mut cpu_matched = false;
-    let mut mem_matched = false;
     let mut proc_count = 0usize;
     let mut header_skipped = false;
 
@@ -1085,13 +1100,6 @@ fn parse_runtime_info(stdout: &str) -> RuntimeInfo {
             debug!("CPU line: {}", trimmed);
             cpu_scale = parse_cpu_line(trimmed, &mut info);
             cpu_matched = true;
-            continue;
-        }
-
-        if !mem_matched && lower.starts_with("mem") && lower.contains("total") {
-            debug!("MEM line: {}", trimmed);
-            parse_mem_line(trimmed, &mut info);
-            mem_matched = true;
             continue;
         }
 
@@ -1125,7 +1133,7 @@ fn parse_runtime_info(stdout: &str) -> RuntimeInfo {
         proc_count
     );
 
-    info
+    Ok(info)
 }
 
 fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) -> f32 {
@@ -1166,54 +1174,14 @@ fn parse_cpu_line(line: &str, info: &mut RuntimeInfo) -> f32 {
     1.
 }
 
-fn parse_kb_value(token: &str) -> u64 {
-    let trimmed = token.trim();
-    let lower = trimmed.to_lowercase();
-    let num_str: String = trimmed
-        .chars()
-        .filter(|c| c.is_ascii_digit() || *c == '.')
-        .collect();
-    let num: f64 = num_str.parse().unwrap_or(0.0);
-
-    if lower.ends_with('g') {
-        (num * 1024.0 * 1024.0) as u64
-    } else if lower.ends_with('m') {
-        (num * 1024.0) as u64
-    } else {
-        num as u64
-    }
-}
-
-fn parse_mem_line(line: &str, info: &mut RuntimeInfo) {
-    let mut total = 0u64;
-    let mut used = 0u64;
-    let mut free = 0u64;
-
-    for segment in line.split(',') {
-        let t = segment.trim();
-        if t.is_empty() {
-            continue;
-        }
-        let lower = t.to_lowercase();
-
-        if !t.chars().any(|c| c.is_ascii_digit()) {
-            continue;
-        }
-
-        let val_kb = parse_kb_value(t);
-
-        if total == 0 && lower.contains("total") && val_kb > 0 {
-            total = val_kb;
-        } else if used == 0 && lower.contains("used") && val_kb > 0 {
-            used = val_kb;
-        } else if free == 0 && lower.contains("free") && val_kb > 0 {
-            free = val_kb;
-        }
-    }
-
-    info.mem_total_kb = total;
-    info.mem_used_kb = used;
-    info.mem_free_kb = free;
+fn meminfo_kb(meminfo: &str, field: &str) -> Result<u64> {
+    meminfo
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.trim() == field)
+        .and_then(|(_, value)| value.trim().strip_suffix("kB"))
+        .and_then(|value| value.trim().parse().ok())
+        .with_context(|| format!("Invalid or missing /proc/meminfo field: {field}"))
 }
 
 fn parse_process_line(line: &str) -> Option<ProcessInfo> {
@@ -1792,10 +1760,64 @@ wifi_sta_factory_mac_address=aa:bb:cc:dd:ee:ff";
     }
 
     #[test]
+    fn runtime_memory_uses_memfree_even_when_top_reports_megabytes() {
+        let info = super::parse_runtime_info(
+            "Mem: 11515M total, 11285M used, 229M free, 3M buffers\n__FKA_MEMINFO__\r\n\
+             MemTotal: 11791388 kB\r\nMemFree: 236900 kB\r\nMemAvailable: 5043336 kB\r\n",
+        )
+        .unwrap();
+        assert_eq!(info.mem_total_kb, 11_791_388);
+        assert_eq!(info.mem_used_kb, 11_554_488);
+        assert_eq!(info.mem_free_kb, 236_900);
+    }
+
+    #[test]
+    fn runtime_memory_rejects_invalid_samples() {
+        for sample in [
+            "MemTotal: 100 kB",
+            "MemTotal: 0 kB\nMemFree: 0 kB",
+            "MemTotal: 100 kB\nMemFree: 101 kB",
+            "MemTotal: 100 MB\nMemFree: 1 kB",
+            "MemTotal: 100 kB\nMemFree: ? kB",
+        ] {
+            assert!(super::parse_runtime_info(&format!("__FKA_MEMINFO__\n{sample}")).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires FKA_TEST_DEVICE and a connected Android device"]
+    fn runtime_memory_on_device() {
+        let serial = std::env::var("FKA_TEST_DEVICE").expect("set FKA_TEST_DEVICE");
+        let info = super::fetch_runtime_info(&serial).unwrap();
+        let output = std::process::Command::new("adb")
+            .args(["-s", &serial, "shell", "cat", "/proc/meminfo"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let raw = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            info.mem_total_kb,
+            super::meminfo_kb(&raw, "MemTotal").unwrap()
+        );
+        assert_eq!(info.mem_used_kb + info.mem_free_kb, info.mem_total_kb);
+        assert!(!info.processes.is_empty());
+        println!(
+            "total={} used={} free={} kB, processes={}",
+            info.mem_total_kb,
+            info.mem_used_kb,
+            info.mem_free_kb,
+            info.processes.len()
+        );
+    }
+
+    #[test]
     fn runtime_cpu_uses_same_machine_time_for_process_and_system() {
         let first = "Tasks: 1 total\n800%cpu 800%user 0%sys 0%idle\nPID USER PR NI VIRT RES SHR S %CPU %MEM TIME+ ARGS\n9588 u0_a317 10 -10 8G 714M 280M S 800 12.4 1:00 com.mxnavi.travel.assistant\n";
         let second = "Tasks: 1 total\n800%cpu 112%user 27%nice 50%sys 610%idle 1%iow 0%irq 2%sirq 0%host\nPID USER PR NI VIRT RES SHR S %CPU %MEM TIME+ ARGS\n9588 u0_a317 10 -10 8G 714M 280M S 63.0 12.4 1:01 com.mxnavi.travel.assistant\n";
-        let info = super::parse_runtime_info(&format!("{first}{second}"));
+        let info = super::parse_runtime_info(&format!(
+            "{first}{second}__FKA_MEMINFO__\nMemTotal: 100 kB\nMemFree: 0 kB\n"
+        ))
+        .unwrap();
         assert_eq!(info.processes.len(), 1);
         assert_eq!(info.processes[0].cpu_percent, 7.875);
         assert_eq!(info.cpu_user, 17.375);
