@@ -342,7 +342,7 @@ fn toast_row(message: &Message, t: &AppTokens, cx: &Context<ToastHost>) -> impl 
         .border_1()
         .border_color(accent.alpha(0.35))
         .bg(t.panel)
-        .shadow(t.shadow_lg.clone())
+        .shadow(t.toast_shadow.clone())
         .font_family(t.sans.clone())
         .child(body)
         .test_support()

@@ -46,6 +46,17 @@ fn shadow_lg() -> Vec<BoxShadow> {
     }]
 }
 
+// 投影需在 Toast 滚动容器的 8px 内边距内淡出。
+fn toast_shadow(opacity: f32) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: c(0x000000).alpha(opacity),
+        offset: point(px(0.), px(2.)),
+        blur_radius: px(5.),
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
 fn c(hex: u32) -> Hsla {
     Hsla::from(rgb(hex))
 }
@@ -114,6 +125,7 @@ pub struct AppTokens {
     /// 右键菜单模态拦截层的压暗底色（比 Dialog 遮罩 0.5 轻一档）。
     pub menu_scrim: Hsla,
     pub shadow_lg: Vec<BoxShadow>,
+    pub toast_shadow: Vec<BoxShadow>,
     pub sans: SharedString,
 }
 
@@ -172,6 +184,7 @@ impl AppTokens {
             git_untracked: c(0x8b949e),
             menu_scrim: c(0x000000).alpha(0.40),
             shadow_lg: shadow_lg(),
+            toast_shadow: toast_shadow(0.36),
             sans: FONT_SANS.into(),
         }
     }
@@ -231,6 +244,7 @@ impl AppTokens {
             git_untracked: c(0x8b949e),
             menu_scrim: c(0x000000).alpha(0.18),
             shadow_lg: shadow_lg(),
+            toast_shadow: toast_shadow(0.12),
             sans: FONT_SANS.into(),
         }
     }
