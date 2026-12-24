@@ -17,6 +17,8 @@ fn file_list_command(path: &str) -> String {
 if [ -e "$path" ] && [ ! -d "$path" ]; then echo '{not_directory}' >&2; exit 1; fi
 cd -- "$path" || exit 1
 if [ ! -r . ] || [ ! -x . ]; then echo '{denied}' >&2; exit 1; fi
+[ -w . ]
+if [ "$?" = 1 ]; then printf 'denied\0'; fi
 emit_batch() {{
     [ "$#" -gt 0 ] || return 0
     printf '%s\0' "$@" '' || exit 1
@@ -77,6 +79,10 @@ fn file_list_error(stderr: &str) -> &str {
 fn parse_device_files(bytes: &[u8]) -> Result<Vec<crate::device::DeviceFile>> {
     let invalid = || anyhow!(text::text(DeviceText::FilesUnsupported));
     let mut remaining = std::str::from_utf8(bytes).map_err(|_| invalid())?;
+    // 只在父目录明确拒绝写入时隐藏删除项。
+    let denied = remaining.strip_prefix("denied\0");
+    let parent_write_denied = denied.is_some();
+    remaining = denied.unwrap_or(remaining);
     let mut files = Vec::new();
     while !remaining.is_empty() {
         let mut names = Vec::new();
@@ -103,6 +109,7 @@ fn parse_device_files(bytes: &[u8]) -> Result<Vec<crate::device::DeviceFile>> {
                 return Err(invalid());
             }
             files.push(crate::device::DeviceFile {
+                parent_write_denied,
                 name: name.into(),
                 is_dir: metadata[0].starts_with('d'),
                 permissions: metadata[0].into(),
@@ -576,6 +583,34 @@ pub fn install_local_apk(serial: &str, path: &Path) -> Result<()> {
         bail!("adb: {}", output.status);
     }
     bail!("{}", details.trim())
+}
+
+fn delete_command(path: &str, is_dir: bool) -> Result<String> {
+    if !path.starts_with('/')
+        || path.contains('\0')
+        || path[1..]
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+    {
+        bail!(text::text(DeviceText::FilesInvalidPath));
+    }
+    let quoted = path.replace('\'', "'\"'\"'");
+    let rm = if is_dir { "rm -r" } else { "rm" };
+    Ok(format!("{rm} -- '{quoted}' </dev/null"))
+}
+
+pub fn delete_device_file(serial: &str, path: &str, is_dir: bool) -> Result<()> {
+    let output = new_command("adb")
+        .args(["-s", serial, "shell", "-T", &delete_command(path, is_dir)?])
+        .output()?;
+    let error = String::from_utf8_lossy(&output.stderr);
+    if !error.trim().is_empty() {
+        bail!("{}", error.trim());
+    }
+    if !output.status.success() {
+        bail!("adb: {}", output.status);
+    }
+    Ok(())
 }
 
 pub fn install_device_apk(serial: &str, path: &str) -> Result<()> {
@@ -1830,6 +1865,32 @@ mod device_files_tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires FKA_TEST_DEVICE and a writable /data/local/tmp"]
+    fn deletes_only_temporary_device_entries() {
+        let serial = std::env::var("FKA_TEST_DEVICE").unwrap();
+        let setup = new_command("adb").args(["-s", &serial, "shell", "-T",
+            r#"d=$(mktemp -d /data/local/tmp/fka-delete-XXXXXX) && cd "$d" && mkdir sub && touch "a'b" sub/file && echo "$d""#])
+            .output().unwrap();
+        assert!(
+            setup.status.success(),
+            "{}",
+            String::from_utf8_lossy(&setup.stderr)
+        );
+        let dir = std::str::from_utf8(&setup.stdout).unwrap().trim();
+        let suffix = dir.strip_prefix("/data/local/tmp/fka-delete-").unwrap();
+        assert!(suffix.len() == 6 && suffix.bytes().all(|b| b.is_ascii_alphanumeric()));
+        let entries = list_device_files(&serial, dir).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|e| !e.parent_write_denied));
+        let file = format!("{dir}/a'b");
+        delete_device_file(&serial, &file, false).unwrap();
+        assert!(delete_device_file(&serial, &file, false).is_err());
+        assert_eq!(list_device_files(&serial, dir).unwrap().len(), 1);
+        delete_device_file(&serial, dir, true).unwrap();
+        assert!(list_device_files(&serial, dir).is_err());
+    }
+
+    #[test]
     #[ignore = "requires FKA_TEST_DEVICE and a connected Android device"]
     fn reads_real_device_directories() {
         let serial = std::env::var("FKA_TEST_DEVICE").expect("set FKA_TEST_DEVICE");
@@ -1873,6 +1934,9 @@ mod device_files_tests {
     fn parses_batched_names_without_splitting_whitespace_or_link_arrows() {
         let bytes = "./ 文件 ' 名\n -> .txt \0./.hidden|file\0\0-rw-r--r--|2048|1730000000|2026-11-25 10:00:00.000000000 +0800\r\n-rw-------|1|1730000000|2026-11-25 10:00:00.000000000 +0800\r\n./sdcard\0./broken-link\0\0drwxrwxrwx|4096|1730000001|2026-11-25 10:01:00.000000000 +0800\nlrwxrwxrwx|21|1730000001|2026-11-25 10:01:00.000000000 +0800\n";
         let files = parse_device_files(bytes.as_bytes()).unwrap();
+        assert!(!files[0].parent_write_denied);
+        let denied = parse_device_files(format!("denied\0{bytes}").as_bytes()).unwrap();
+        assert!(denied.iter().all(|entry| entry.parent_write_denied));
         assert_eq!(files.len(), 4);
         assert_eq!(files[0].name, " 文件 ' 名\n -> .txt ");
         assert_eq!(files[0].size, 2048);
@@ -1913,6 +1977,21 @@ mod device_files_tests {
         assert_eq!(
             file_list_error("error: device offline"),
             "error: device offline"
+        );
+    }
+
+    #[test]
+    fn deletion_requires_a_single_absolute_target() {
+        for path in ["", "/", "//", "a", "/a/..", "/./b", "/a/", "/a//b", "/a\0b"] {
+            assert!(delete_command(path, true).is_err());
+        }
+        assert_eq!(
+            delete_command("/a/it's $(id)", false).unwrap(),
+            "rm -- '/a/it'\"'\"'s $(id)' </dev/null"
+        );
+        assert_eq!(
+            delete_command("/a/b", true).unwrap(),
+            "rm -r -- '/a/b' </dev/null"
         );
     }
 

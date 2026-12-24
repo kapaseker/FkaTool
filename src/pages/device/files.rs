@@ -33,7 +33,7 @@ use crate::resource::{
     text::{self, CommonText, DeviceText},
 };
 use crate::ui::{
-    button, input, metrics, panel, scrollbar, table, theme,
+    button, dialog, input, metrics, panel, scrollbar, table, theme,
     toast::{self, TaskResult, TaskToast},
 };
 
@@ -158,6 +158,7 @@ struct MenuTarget {
     name: String,
     is_dir: bool,
     is_apk: bool,
+    parent_write_denied: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -165,6 +166,7 @@ enum FileAction {
     CopyPath,
     Install,
     Pull,
+    Delete,
 }
 
 #[derive(Clone)]
@@ -196,7 +198,7 @@ pub struct FilesTab {
     path_input: Entity<InputState>,
     input_value: Option<String>,
     error: Option<String>,
-    loading: bool,
+    loading_path: Option<String>,
     generation: u64,
     task: Option<Task<()>>,
     sort: (SortKey, bool),
@@ -204,6 +206,10 @@ pub struct FilesTab {
     transfer_queue: VecDeque<QueuedTransfer>,
     queue_running: bool,
     installing: HashSet<(String, String)>,
+    deleting: HashSet<(String, String)>,
+    delete_target: Option<MenuTarget>,
+    dialog_focus: gpui::FocusHandle,
+    cancel_focus: gpui::FocusHandle,
     menu: Option<FileMenu>,
     /// 菜单左上角（窗口坐标）：x 取右键鼠标位置，y 取被右键行的下边缘。
     menu_pos: Option<Point<Pixels>>,
@@ -242,7 +248,7 @@ impl FilesTab {
             path_input,
             input_value: None,
             error: None,
-            loading: false,
+            loading_path: None,
             generation: 0,
             task: None,
             sort: (SortKey::Name, true),
@@ -250,6 +256,10 @@ impl FilesTab {
             transfer_queue: VecDeque::new(),
             queue_running: false,
             installing: HashSet::new(),
+            deleting: HashSet::new(),
+            delete_target: None,
+            dialog_focus: cx.focus_handle(),
+            cancel_focus: cx.focus_handle(),
             menu: None,
             menu_pos: None,
             drop_hover: false,
@@ -272,10 +282,8 @@ impl FilesTab {
     }
 
     pub fn on_deactivate(&mut self) {
-        self.close_menu();
-        self.generation += 1;
-        self.task = None;
-        self.loading = false;
+        self.delete_target = None;
+        self.cancel_load();
         if let Some(serial) = self.serial.take() {
             let current = self.take_frame();
             let ancestors = std::mem::take(&mut self.ancestors);
@@ -305,9 +313,10 @@ impl FilesTab {
     }
 
     fn cancel_load(&mut self) {
+        self.close_menu();
         self.generation += 1;
         self.task = None;
-        self.loading = false;
+        self.loading_path = None;
         self.error = None;
     }
 
@@ -315,7 +324,7 @@ impl FilesTab {
     pub(super) fn show_loading_for_test(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         self.task = None;
-        self.loading = true;
+        self.loading_path = Some(self.directory.path.clone());
         self.error = None;
         cx.notify();
     }
@@ -329,6 +338,7 @@ impl FilesTab {
         if self.serial.is_none() {
             return;
         }
+        self.delete_target = None;
         self.cancel_load();
         let Some(path) = normalize_path(&self.directory.path, &path) else {
             self.error = Some(text::text(DeviceText::FilesInvalidPath).into());
@@ -361,7 +371,7 @@ impl FilesTab {
         };
         let generation = self.generation;
         self.error = None;
-        self.loading = true;
+        self.loading_path = Some(path.clone());
         cx.notify();
         let backend = self.backend.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
@@ -373,7 +383,7 @@ impl FilesTab {
                 if this.generation != generation {
                     return;
                 }
-                this.loading = false;
+                this.loading_path = None;
                 match result {
                     Ok(entries) => {
                         if this.directory.path != path {
@@ -755,6 +765,121 @@ impl FilesTab {
         .detach();
     }
 
+    fn delete_dialog(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let target = self.delete_target.as_ref()?;
+        let (title, prompt) = if target.is_dir {
+            (DeviceText::DeleteFolder, DeviceText::DeleteFolderPrompt)
+        } else {
+            (DeviceText::DeleteFile, DeviceText::DeleteFilePrompt)
+        };
+        let message = text::format(prompt, &[("name", &target.name)]);
+        let body = gpui::div()
+            .text_color(t.text)
+            .child(SharedString::from(message.clone()).test_text(message));
+        let cancel = || {
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.delete_target = None;
+                cx.notify();
+            })
+        };
+        let footer = gpui::div()
+            .flex()
+            .gap(px(metrics::GAP))
+            .child(
+                button::secondary(
+                    "files-delete-cancel",
+                    text::text(CommonText::Cancel),
+                    t,
+                    cancel(),
+                )
+                .track_focus(&self.cancel_focus),
+            )
+            .child(button::danger(
+                "files-delete-confirm",
+                text::text(CommonText::Delete),
+                t,
+                cx.listener(|this, _: &ClickEvent, window, cx| this.confirm_delete(window, cx)),
+            ));
+        let weak = cx.entity().downgrade();
+        let close = cancel();
+        Some(
+            dialog::modal(
+                cx,
+                text::text(title),
+                body,
+                Some(footer),
+                t,
+                self.dialog_focus.clone(),
+                close,
+                move |open, _, _, cx| {
+                    if !open {
+                        let _ = weak.update(cx, |this, cx| {
+                            this.delete_target = None;
+                            cx.notify();
+                        });
+                    }
+                },
+            )
+            .into_any_element(),
+        )
+    }
+
+    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(target), Some(serial)) = (self.delete_target.take(), self.serial.clone()) else {
+            return;
+        };
+        cx.notify();
+        let key = (serial, target.path);
+        if !self.deleting.insert(key.clone()) {
+            return;
+        }
+        let parent = self.directory.path.clone();
+        let detail = SharedString::from(format!("{} · {}", key.0, target.name));
+        let toast = TaskToast::start_indeterminate(
+            window,
+            cx,
+            text::text(DeviceText::Deleting),
+            detail.clone(),
+        );
+        let backend = self.backend.clone();
+        let is_dir = target.is_dir;
+        cx.spawn(async move |this, cx| {
+            let (serial, path) = key.clone();
+            let result = cx
+                .background_spawn(async move { backend.delete_file(&serial, &path, is_dir).await })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.deleting.remove(&key);
+                if let Some(toast) = toast {
+                    let (status, title, errors) = match result {
+                        Ok(()) => (TaskResult::Success, DeviceText::Deleted, Vec::new()),
+                        Err(error) => (
+                            TaskResult::Error,
+                            if is_dir {
+                                DeviceText::DeleteFolderFailed
+                            } else {
+                                DeviceText::DeleteFailed
+                            },
+                            vec![error.into()],
+                        ),
+                    };
+                    toast.finish(status, text::text(title), detail, errors, cx);
+                }
+                if this.serial.as_ref() == Some(&key.0)
+                    && this.directory.path == parent
+                    && this
+                        .loading_path
+                        .as_ref()
+                        .is_none_or(|path| path == &parent)
+                {
+                    this.reload(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn close_menu(&mut self) {
         self.menu_generation += 1;
         self.menu = None;
@@ -783,6 +908,14 @@ impl FilesTab {
         if can_install {
             actions.push(FileAction::Install);
         }
+        let pull_index = actions.len();
+        if !target.parent_write_denied
+            && !self
+                .deleting
+                .contains(&(serial.clone(), target.path.clone()))
+        {
+            actions.push(FileAction::Delete);
+        }
         self.menu = Some(FileMenu {
             target: target.clone(),
             actions,
@@ -804,9 +937,9 @@ impl FilesTab {
                 if this.menu_generation != generation || !matches!(pullable, Ok(true)) {
                     return;
                 }
-                // generation 未变则本菜单必然仍在且带 CopyPath 首项，直接追加拉取项。
+                // 异步返回的拉取项始终排在删除之前。
                 if let Some(menu) = this.menu.as_mut() {
-                    menu.actions.push(FileAction::Pull);
+                    menu.actions.insert(pull_index, FileAction::Pull);
                 }
                 cx.notify();
             });
@@ -955,6 +1088,7 @@ impl Render for FilesTab {
                 path: path.clone(),
                 name: entry.name.clone(),
                 is_dir,
+                parent_write_denied: entry.parent_write_denied,
                 is_apk: entry.permissions.starts_with('-')
                     && entry
                         .name
@@ -1010,7 +1144,13 @@ impl Render for FilesTab {
                     },
                     &t,
                 ))
-                .child(table::td(Some(MODIFIED_W), false, true, entry.modified_text, &t))
+                .child(table::td(
+                    Some(MODIFIED_W),
+                    false,
+                    true,
+                    entry.modified_text,
+                    &t,
+                ))
                 .child(table::td(Some(116.), false, true, entry.permissions, &t))
                 .test_support();
             rows.push(row.into_any_element());
@@ -1201,7 +1341,7 @@ impl Render for FilesTab {
                                 ),
                             )
                             .children(
-                                (!self.loading
+                                (self.loading_path.is_none()
                                     && self.directory.loaded
                                     && self.directory.entries.is_empty())
                                 .then(|| {
@@ -1236,13 +1376,14 @@ impl Render for FilesTab {
                                         .test_support()
                                 }),
                             )
-                            .children(self.loading.then(|| loading_overlay(&t)))
+                            .children(self.loading_path.is_some().then(|| loading_overlay(&t)))
                             .test_support(),
                     ),
             )
             .children(self.drop_hover.then(|| drop_overlay(&t)))
             .children(scrim)
             .children(menu_overlay)
+            .children(self.delete_dialog(&t, cx))
             .test_support()
     }
 }
@@ -1264,11 +1405,28 @@ fn context_menu(
         .border_color(t.border)
         .children(menu.actions.into_iter().map(|action| {
             let (id, icon, label) = match action {
-                FileAction::CopyPath => ("files-menu-copy-path", Icon::Copy, DeviceText::CopyPath),
-                FileAction::Install => ("files-menu-install", Icon::App, DeviceText::InstallApk),
-                FileAction::Pull => ("files-menu-pull", Icon::Download, DeviceText::PullTo),
+                FileAction::CopyPath => (
+                    "files-menu-copy-path",
+                    Icon::Copy,
+                    text::text(DeviceText::CopyPath),
+                ),
+                FileAction::Install => (
+                    "files-menu-install",
+                    Icon::App,
+                    text::text(DeviceText::InstallApk),
+                ),
+                FileAction::Pull => (
+                    "files-menu-pull",
+                    Icon::Download,
+                    text::text(DeviceText::PullTo),
+                ),
+                FileAction::Delete => (
+                    "files-menu-delete",
+                    Icon::Trash,
+                    text::text(CommonText::Delete),
+                ),
             };
-            let label = text::text(label);
+            let danger = matches!(action, FileAction::Delete);
             let target = menu.target.clone();
             gpui::div()
                 .id(id)
@@ -1279,9 +1437,13 @@ fn context_menu(
                 .py(px(6.))
                 .cursor_pointer()
                 .text_size(px(metrics::TEXT_MD))
-                .text_color(t.text_secondary)
+                .text_color(if danger { t.error } else { t.text_secondary })
                 .hover(|el| el.bg(t.hover))
-                .child(button::svg_icon(icon, 14., t.primary))
+                .child(button::svg_icon(
+                    icon,
+                    14.,
+                    if danger { t.error } else { t.primary },
+                ))
                 .child(SharedString::from(label).test_text(label))
                 .press_feedback(t.pressed)
                 .on_click(
@@ -1289,6 +1451,12 @@ fn context_menu(
                         FileAction::CopyPath => this.copy_path(target.clone(), window, cx),
                         FileAction::Install => this.install(target.clone(), window, cx),
                         FileAction::Pull => this.pull(target.clone(), window, cx),
+                        FileAction::Delete => {
+                            this.close_menu();
+                            this.delete_target = Some(target.clone());
+                            window.focus(&this.cancel_focus, cx);
+                            cx.notify();
+                        }
                     }),
                 )
                 .test_support()
@@ -1382,6 +1550,7 @@ mod tests {
         executor: Option<gpui_kit::gpui::BackgroundExecutor>,
         transfer: Mutex<TransferStub>,
         installs: Mutex<Vec<(String, String)>>,
+        deletes: Mutex<Vec<(String, String, bool)>>,
         calls: Mutex<Vec<(String, &'static str, String, String)>>,
         active: Arc<std::sync::atomic::AtomicUsize>,
         max_active: Arc<std::sync::atomic::AtomicUsize>,
@@ -1441,6 +1610,10 @@ mod tests {
                         file("folder.apk", true, 0, 1),
                         file("invalid.apk", false, 10, 2),
                     ]),
+                    "/readonly" => Ok(vec![DeviceFile {
+                        parent_write_denied: true,
+                        ..file("locked", false, 1, 0)
+                    }]),
                     "/missing" => Err("目录不存在".into()),
                     "/denied" => Err("权限不足".into()),
                     "/pending" => std::future::pending().await,
@@ -1612,6 +1785,26 @@ mod tests {
         fn devices(&self) -> DeviceTask<'_, Vec<DeviceInfo>> {
             unimplemented!()
         }
+        fn delete_file<'a>(
+            &self,
+            serial: &'a str,
+            path: &'a str,
+            is_dir: bool,
+        ) -> DeviceTask<'a, ()> {
+            self.deletes
+                .lock()
+                .unwrap()
+                .push((serial.into(), path.into(), is_dir));
+            let executor = self.executor.clone().unwrap();
+            Box::pin(async move {
+                executor.timer(Duration::from_secs(1)).await;
+                if is_dir {
+                    Err("Permission denied".into())
+                } else {
+                    Ok(())
+                }
+            })
+        }
         fn install_apk<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()> {
             self.installs
                 .lock()
@@ -1688,6 +1881,7 @@ mod tests {
     fn file(name: &str, is_dir: bool, size: u64, modified: i64) -> DeviceFile {
         DeviceFile {
             name: name.into(),
+            parent_write_denied: false,
             is_dir,
             size,
             modified,
@@ -1857,7 +2051,7 @@ mod tests {
             tab.read(cx).scroll.handle.set_offset(offset);
             window.render_frame(cx);
             double_click(window, "files-entry-folder-135", cx);
-            assert!(tab.read(cx).loading);
+            assert!(tab.read(cx).loading_path.is_some());
         });
         cx.run_until_parked();
         let count = backend.requests.lock().unwrap().len();
@@ -1866,20 +2060,20 @@ mod tests {
             window.click("files-sort-modified", cx);
             double_click(window, "files-parent", cx);
             assert_eq!(tab.read(cx).directory.path, "/long");
-            assert!(!tab.read(cx).loading);
+            assert!(tab.read(cx).loading_path.is_none());
             assert!(window.try_find("files-loading-overlay").is_none());
             assert!(tab.read(cx).sort == (SortKey::Size, true));
             assert_eq!(tab.read(cx).scroll.handle.offset(), offset);
             assert_eq!(backend.requests.lock().unwrap().len(), count);
             tab.update(cx, |tab, cx| tab.reload(cx));
-            assert!(tab.read(cx).loading);
+            assert!(tab.read(cx).loading_path.is_some());
         });
         cx.run_until_parked();
         drive(cx, window, |window, cx| {
             assert_eq!(tab.read(cx).scroll.handle.offset(), offset);
             assert_eq!(tab.read(cx).ancestors.len(), 1);
             double_click(window, "files-entry-folder-135", cx);
-            assert!(tab.read(cx).loading);
+            assert!(tab.read(cx).loading_path.is_some());
         });
         cx.run_until_parked();
         drive(cx, window, |_, cx| {
@@ -1934,7 +2128,7 @@ mod tests {
         drive(cx, window, |window, cx| {
             assert_eq!(tab.read(cx).directory.path, "/a");
             assert_eq!(tab.read(cx).ancestors.len(), 1);
-            assert!(!tab.read(cx).loading);
+            assert!(tab.read(cx).loading_path.is_none());
             assert!(window.try_find("files-loading-overlay").is_none());
             assert_eq!(backend.requests.lock().unwrap().len(), count);
             tab.update(cx, |tab, cx| tab.open_directory("/a/b".into(), cx));
@@ -1964,7 +2158,7 @@ mod tests {
             assert_eq!(tab.read(cx).ancestors.len(), 1);
             tab.update(cx, |tab, cx| tab.open_directory("/a".into(), cx));
             assert!(
-                tab.read(cx).loading,
+                tab.read(cx).loading_path.is_some(),
                 "a popped directory must be fetched again"
             );
         });
@@ -2013,7 +2207,7 @@ mod tests {
             assert_eq!(tab.read(cx).directory.path, "/a/b");
             double_click(window, "files-parent", cx);
             assert_eq!(tab.read(cx).directory.path, "/a");
-            assert!(!tab.read(cx).loading);
+            assert!(tab.read(cx).loading_path.is_none());
             assert_eq!(backend.requests.lock().unwrap().len(), count);
             tab.update(cx, |tab, cx| {
                 tab.on_deactivate();
@@ -2139,7 +2333,7 @@ mod tests {
         });
         cx.run_until_parked();
         drive(cx, window, |window, cx| {
-            assert!(tab.read(cx).loading);
+            assert!(tab.read(cx).loading_path.is_some());
             assert!(window.try_find("files-loading-skeleton").is_some());
             tab.update(cx, |tab, cx| {
                 tab.on_deactivate();
@@ -2148,7 +2342,7 @@ mod tests {
         });
         cx.run_until_parked();
         drive(cx, window, |_, cx| {
-            assert!(!tab.read(cx).loading);
+            assert!(tab.read(cx).loading_path.is_none());
             assert_eq!(tab.read(cx).serial.as_deref(), Some("two"));
             assert_eq!(tab.read(cx).directory.path, "/");
         });
@@ -2193,7 +2387,7 @@ mod tests {
     #[gpui_kit::test]
     fn pull_item_requires_pullable_check_to_pass(cx: &mut gpui_kit::TestAppContext) {
         let (window, _tab, backend) = setup(cx);
-        // 检查未通过（不可拉取）：菜单仍立即弹出，但只有"复制路径"、无"拉取"。
+        // 检查未通过（不可拉取）：菜单仍立即弹出，但无"拉取"。
         backend.configure(TransferStub {
             pullable: Some(Ok(false)),
             ..Default::default()
@@ -2207,13 +2401,13 @@ mod tests {
             assert!(window.try_find("files-menu-copy-path").is_some());
             assert!(window.try_find("files-menu-pull").is_none());
         });
-        // 检查失败：同样只有复制项，不新增错误提示。
+        // 检查失败：同样隐藏拉取项，不新增错误提示。
         backend.configure(TransferStub {
             pullable: Some(Err("设备离线".into())),
             ..Default::default()
         });
         drive(cx, window, |window, cx| {
-            window.click("files-menu-scrim", cx); // 先关闭上一轮残留菜单再重新右键
+            window.click("files-sort-name", cx); // 先关闭上一轮残留菜单再重新右键
         });
         drive(cx, window, |window, cx| {
             right_click(window, "files-entry-a.txt", cx);
@@ -2230,7 +2424,7 @@ mod tests {
             ..Default::default()
         });
         drive(cx, window, |window, cx| {
-            window.click("files-menu-scrim", cx); // 先关闭上一轮残留菜单再重新右键
+            window.click("files-sort-name", cx); // 先关闭上一轮残留菜单再重新右键
         });
         drive(cx, window, |window, cx| {
             right_click(window, "files-entry-a.txt", cx);
@@ -2279,6 +2473,121 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn delete_hidden_in_read_only_directory(cx: &mut gpui_kit::TestAppContext) {
+        let (window, tab, _) = setup(cx);
+        cx.update(|cx| tab.update(cx, |tab, cx| tab.navigate("/readonly".into(), cx)));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| right_click(w, "files-entry-locked", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, _| {
+            assert!(w.try_find("files-menu-copy-path").is_some());
+            assert!(w.try_find("files-menu-delete").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn delete_confirmation_and_results(cx: &mut gpui_kit::TestAppContext) {
+        let (window, tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            pullable: Some(Ok(true)),
+            ..Default::default()
+        });
+        for (row, button, title) in [
+            ("files-entry-a.txt", "files-delete-cancel", None),
+            (
+                "files-entry-a.txt",
+                "files-delete-confirm",
+                Some(DeviceText::Deleted),
+            ),
+            (
+                "files-entry-z-dir",
+                "files-delete-confirm",
+                Some(DeviceText::DeleteFolderFailed),
+            ),
+        ] {
+            drive(cx, window, |w, cx| right_click(w, row, cx));
+            cx.run_until_parked();
+            drive(cx, window, |w, cx| {
+                assert!(
+                    w.find("files-menu-delete").bounds().origin.y
+                        > w.find("files-menu-pull").bounds().origin.y
+                );
+                w.click("files-menu-delete", cx);
+            });
+            cx.run_until_parked();
+            drive(cx, window, |w, cx| {
+                assert!(tab.read(cx).cancel_focus.is_focused(w));
+                w.click(button, cx);
+            });
+            cx.run_until_parked();
+            let Some(title) = title else {
+                assert!(backend.deletes.lock().unwrap().is_empty());
+                continue;
+            };
+            let before = backend.requests.lock().unwrap().len();
+            drive(cx, window, |w, cx| {
+                assert!(w.try_find("toast-indeterminate-progress").is_some());
+                right_click(w, row, cx);
+            });
+            drive(cx, window, |w, cx| {
+                assert!(w.try_find("files-menu-copy-path").is_some());
+                assert!(w.try_find("files-menu-delete").is_none());
+                w.click("files-sort-name", cx);
+            });
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            assert_eq!(backend.requests.lock().unwrap().len(), before + 1);
+            drive(cx, window, |w, _| {
+                assert!(text::has(&text::rendered_texts(w), text::text(title)));
+            });
+        }
+        assert_eq!(
+            *backend.deletes.lock().unwrap(),
+            [
+                ("one".into(), "/a.txt".into(), false),
+                ("one".into(), "/z-dir".into(), true)
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn deletion_does_not_interrupt_navigation_or_refresh_another_device(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, tab, backend) = setup(cx);
+        for switch_device in [false, true] {
+            drive(cx, window, |w, cx| right_click(w, "files-entry-a.txt", cx));
+            drive(cx, window, |w, cx| w.click("files-menu-delete", cx));
+            drive(cx, window, |w, cx| w.click("files-delete-confirm", cx));
+            cx.run_until_parked();
+            cx.update(|cx| {
+                tab.update(cx, |tab, cx| {
+                    if switch_device {
+                        tab.on_activate("two".into(), cx);
+                    } else {
+                        tab.navigate("/pending".into(), cx);
+                    }
+                })
+            });
+            cx.run_until_parked();
+            let before = backend.requests.lock().unwrap().len();
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.run_until_parked();
+            assert_eq!(backend.requests.lock().unwrap().len(), before);
+            if !switch_device {
+                cx.update(|cx| {
+                    tab.update(cx, |tab, cx| {
+                        assert_eq!(tab.loading_path.as_deref(), Some("/pending"));
+                        tab.reload(cx);
+                    })
+                });
+                cx.run_until_parked();
+            }
+        }
+        assert_eq!(backend.deletes.lock().unwrap().len(), 2);
+    }
+
+    #[gpui_kit::test]
     fn apk_menu_actions_and_install_toast(cx: &mut gpui_kit::TestAppContext) {
         let (window, tab, backend) = setup(cx);
         cx.update(|cx| tab.update(cx, |tab, cx| tab.navigate("/apks".into(), cx)));
@@ -2293,11 +2602,11 @@ mod tests {
         });
         cx.run_until_parked();
         drive(cx, window, |window, cx| {
-            // 目录形态的 folder.apk：不可安装且检查失败，菜单仅剩"复制路径"。
+            // 目录形态的 folder.apk：不可安装且检查失败，菜单不显示安装和拉取。
             assert!(window.try_find("files-menu-copy-path").is_some());
             assert!(window.try_find("files-menu-install").is_none());
             assert!(window.try_find("files-menu-pull").is_none());
-            window.click("files-menu-scrim", cx); // 先关闭 folder.apk 的残留菜单
+            window.click("files-sort-name", cx); // 先关闭 folder.apk 的残留菜单
         });
         drive(cx, window, |window, cx| {
             right_click(window, "files-entry-demo.APK", cx);
@@ -2799,7 +3108,7 @@ mod tests {
             assert_eq!(window.find_all("toast-progress").len(), 1);
             assert_eq!(window.find_all("toast-pending").len(), 3);
             assert!(window.try_find("files-menu-pull").is_some());
-            window.click("files-menu-scrim", cx);
+            window.click("files-sort-name", cx);
             // 取消当前运行的 a.txt，不影响后续 3 个排队任务。
             window.click("toast-cancel", cx);
         });

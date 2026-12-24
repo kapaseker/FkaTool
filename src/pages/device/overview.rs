@@ -877,6 +877,9 @@ mod info_tests {
         fn pullable<'a>(&self, _: &'a str, _: &'a str) -> DeviceTask<'a, bool> {
             unimplemented!()
         }
+        fn delete_file<'a>(&self, _: &'a str, _: &'a str, _: bool) -> DeviceTask<'a, ()> {
+            unreachable!()
+        }
         fn install_apk<'a>(&self, _: &'a str, _: &'a str) -> DeviceTask<'a, ()> {
             unimplemented!()
         }

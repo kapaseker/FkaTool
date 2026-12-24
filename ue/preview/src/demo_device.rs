@@ -54,6 +54,7 @@ pub struct DemoDeviceBackend {
     pub signature: Mutex<Scenario>,
     pub disks: Mutex<Scenario>,
     pub files: Mutex<Scenario>,
+    deleted: Mutex<Vec<(String, String)>>,
     pub apps: Mutex<Scenario>,
     pub app_names_loading: Mutex<bool>,
     pub transfer_failure: Mutex<bool>,
@@ -402,7 +403,7 @@ impl DeviceBackend for DemoDeviceBackend {
         })
     }
 
-    fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
+    fn files<'a>(&'a self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
         let scenario = *self.files.lock().unwrap();
         let unplugged = self.is_unplugged();
         Box::pin(async move {
@@ -414,6 +415,19 @@ impl DeviceBackend for DemoDeviceBackend {
                 Scenario::Error => return Err("读取目录失败：权限不足".into()),
                 Scenario::Empty => return Ok(Vec::new()),
                 Scenario::Normal => {}
+            }
+            let deleted = self.deleted.lock().unwrap();
+            let removed = |path: &str| {
+                deleted.iter().any(|(device, dir)| {
+                    device == serial
+                        && (path == dir
+                            || path
+                                .strip_prefix(dir)
+                                .is_some_and(|rest| rest.starts_with('/')))
+                })
+            };
+            if removed(path) {
+                return Err("目录不存在".into());
             }
             let entries: &[(&str, bool, u64)] = match path {
                 "/" => &[
@@ -448,7 +462,11 @@ impl DeviceBackend for DemoDeviceBackend {
             Ok(entries
                 .iter()
                 .enumerate()
+                .filter(|(_, (name, _, _))| {
+                    !removed(&format!("{}/{name}", path.trim_end_matches('/')))
+                })
                 .map(|(index, &(name, is_dir, size))| DeviceFile {
+                    parent_write_denied: path == "/" || path.starts_with("/system"),
                     name: name.into(),
                     is_dir,
                     size,
@@ -481,6 +499,27 @@ impl DeviceBackend for DemoDeviceBackend {
                 // 演示规则：/data 下的路径无拉取权限，其余可拉取。
                 _ => Ok(!path.starts_with("/data")),
             }
+        })
+    }
+
+    fn delete_file<'a>(&'a self, serial: &'a str, path: &'a str, _: bool) -> DeviceTask<'a, ()> {
+        Box::pin(async move {
+            self.executor
+                .as_ref()
+                .unwrap()
+                .timer(std::time::Duration::from_secs(1))
+                .await;
+            if self.is_unplugged() {
+                return Err(unplugged_adb_error(serial));
+            }
+            if *self.transfer_failure.lock().unwrap() {
+                return Err("权限不足".into());
+            }
+            self.deleted
+                .lock()
+                .unwrap()
+                .push((serial.into(), path.into()));
+            Ok(())
         })
     }
 

@@ -101,6 +101,7 @@ pub struct DiskInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceFile {
+    pub parent_write_denied: bool,
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
@@ -297,7 +298,7 @@ pub trait DeviceBackend: Send + Sync {
         serial: &'a str,
         packages: &'a [String],
     ) -> DeviceTask<'a, Vec<Option<AppIcon>>>;
-    fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>>;
+    fn files<'a>(&'a self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>>;
     /// 打开本地文件多选对话框；取消返回空 Vec（阻塞调用，须在后台线程执行）。
     fn pick_local_files(&self) -> Vec<String>;
     /// 打开本地目录多选对话框；取消返回空 Vec（阻塞调用，须在后台线程执行）。
@@ -306,6 +307,12 @@ pub trait DeviceBackend: Send + Sync {
     fn pick_local_destination(&self) -> Option<String>;
     /// 检查设备上指定路径能否拉取（不递归预扫目录内部）。
     fn pullable<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, bool>;
+    fn delete_file<'a>(
+        &'a self,
+        serial: &'a str,
+        path: &'a str,
+        is_dir: bool,
+    ) -> DeviceTask<'a, ()>;
     fn install_apk<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()>;
     /// 将本地文件/目录批量推送到设备目录，逐项执行、单项失败继续其余项。
     fn push_files<'a>(
@@ -430,7 +437,7 @@ mod native {
             )
         }
 
-        fn files<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
+        fn files<'a>(&'a self, serial: &'a str, path: &'a str) -> DeviceTask<'a, Vec<DeviceFile>> {
             Box::pin(async move {
                 platform::list_device_files(serial, path).map_err(|err| err.to_string())
             })
@@ -451,6 +458,17 @@ mod native {
         fn pullable<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, bool> {
             Box::pin(async move {
                 platform::device_path_pullable(serial, path).map_err(|err| err.to_string())
+            })
+        }
+
+        fn delete_file<'a>(
+            &'a self,
+            serial: &'a str,
+            path: &'a str,
+            is_dir: bool,
+        ) -> DeviceTask<'a, ()> {
+            Box::pin(async move {
+                platform::delete_device_file(serial, path, is_dir).map_err(|err| err.to_string())
             })
         }
 
