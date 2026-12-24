@@ -589,7 +589,6 @@ impl FilesTab {
                             toast.begin_progress(
                                 text::text(running),
                                 transfer_detail(&job.serial, 0, 1, ""),
-                                text::text(DeviceText::TransferCancel),
                                 {
                                     let cancel = cancel.clone();
                                     move || cancel.store(true, Ordering::Relaxed)
@@ -2619,6 +2618,10 @@ mod tests {
             assert!(text::has(&texts, "b.log：同名类型冲突"));
             assert!(text::has(&texts, "one · 成功 0 项，失败 1 项"));
             assert!(!text::has(&texts, "5s"));
+            let result = window.find("toast-result").bounds();
+            let close = window.find("toast-close").bounds();
+            assert_eq!(close.right() - px(metrics::GAP_SM), result.right());
+            assert_eq!(close.bottom() - px(metrics::GAP_SM), result.bottom());
             window.click("toast-close", cx);
         });
         drive(cx, window, |window, _| {

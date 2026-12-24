@@ -45,7 +45,6 @@ enum Content {
     Progress {
         detail: SharedString,
         ratio: f32,
-        cancel_label: SharedString,
         cancel: Rc<dyn Fn()>,
         cancelling: bool,
     },
@@ -199,43 +198,50 @@ fn toast_row(message: &Message, t: &AppTokens, cx: &Context<ToastHost>) -> impl 
                     ToastKind::Info => "INFO",
                 }),
         );
+    let action_row = || gpui::div().flex().items_end().gap(px(GAP_SM));
+    let close_button = |button_id: gpui::ElementId, label, cancel: Option<Rc<dyn Fn()>>| {
+        button::icon_button(
+            button_id,
+            Icon::Close,
+            t,
+            cx.listener(move |host, _, _, cx| {
+                if let Some(cancel) = &cancel {
+                    cancel();
+                }
+                host.remove(id, cx);
+            }),
+        )
+        // 抵消图标按钮内边距，让 × 与右上角状态文字对齐。
+        .mr(-px(GAP_SM))
+        .mb(-px(GAP_SM))
+        .accessibility_label(text::text(label))
+    };
+    let details = |detail: &SharedString| {
+        gpui::div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(GAP_SM))
+            .text_size(px(TEXT_XS))
+            .text_color(t.text_weak)
+            .child(detail.clone().test_text(detail.clone()))
+    };
     let body = match &message.content {
         Content::Brief => header.into_any_element(),
-        Content::Pending { detail, cancel } => {
-            let cancel = cancel.clone();
-            gpui::div()
-                .id("toast-pending")
-                .flex()
-                .flex_col()
-                .gap(px(GAP_SM))
-                .child(header)
-                .child(
-                    gpui::div()
-                        .flex()
-                        .items_center()
-                        .gap(px(GAP_SM))
-                        .child(
-                            gpui::div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .text_size(px(TEXT_XS))
-                                .text_color(t.text_weak)
-                                .child(detail.clone().test_text(detail.clone())),
-                        )
-                        .child(button::tiny_danger_icon(
-                            ("toast-remove", id),
-                            Icon::Close,
-                            text::text(CommonText::Cancel),
-                            t,
-                            cx.listener(move |host, _, _, cx| {
-                                cancel();
-                                host.remove(id, cx);
-                            }),
-                        )),
-                )
-                .test_support()
-                .into_any_element()
-        }
+        Content::Pending { detail, cancel } => gpui::div()
+            .id("toast-pending")
+            .flex()
+            .flex_col()
+            .gap(px(GAP_SM))
+            .child(header)
+            .child(action_row().child(details(detail)).child(close_button(
+                ("toast-remove", id).into(),
+                CommonText::Cancel,
+                Some(cancel.clone()),
+            )))
+            .test_support()
+            .into_any_element(),
         Content::Indeterminate { detail } => gpui::div()
             .id("toast-indeterminate-progress")
             .flex()
@@ -254,7 +260,6 @@ fn toast_row(message: &Message, t: &AppTokens, cx: &Context<ToastHost>) -> impl 
         Content::Progress {
             detail,
             ratio,
-            cancel_label,
             cancel,
             cancelling,
         } => {
@@ -266,23 +271,13 @@ fn toast_row(message: &Message, t: &AppTokens, cx: &Context<ToastHost>) -> impl 
                 .gap(px(GAP_SM))
                 .child(header)
                 .child(
-                    gpui::div()
-                        .flex()
-                        .items_center()
-                        .gap(px(GAP_SM))
-                        .child(
-                            gpui::div()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .text_size(px(TEXT_XS))
-                                .text_color(t.text_weak)
-                                .child(detail.clone().test_text(detail.clone())),
-                        )
+                    action_row()
+                        .child(details(detail).child(progress::bar(t, *ratio, accent)))
                         .child(
                             button::tiny_danger_icon(
                                 "toast-cancel",
                                 Icon::Close,
-                                cancel_label.clone(),
+                                text::text(CommonText::Cancel),
                                 t,
                                 cx.listener(move |host, _, _, cx| {
                                     if let Some(Message {
@@ -299,7 +294,6 @@ fn toast_row(message: &Message, t: &AppTokens, cx: &Context<ToastHost>) -> impl 
                             .disabled(*cancelling),
                         ),
                 )
-                .child(progress::bar(t, *ratio, accent))
                 .test_support()
                 .into_any_element()
         }
@@ -307,54 +301,37 @@ fn toast_row(message: &Message, t: &AppTokens, cx: &Context<ToastHost>) -> impl 
             detail,
             failures,
             seconds,
-        } => {
-            gpui::div()
-                .id("toast-result")
-                .flex()
-                .flex_col()
-                .gap(px(GAP_SM))
-                .child(header)
-                .child(
-                    gpui::div()
-                        .flex()
-                        .items_center()
-                        .gap(px(GAP_SM))
-                        .text_size(px(TEXT_XS))
-                        .text_color(t.text_weak)
-                        .child(
+        } => gpui::div()
+            .id("toast-result")
+            .flex()
+            .flex_col()
+            .gap(px(GAP_SM))
+            .child(header)
+            .child(
+                action_row()
+                    .text_size(px(TEXT_XS))
+                    .text_color(t.text_weak)
+                    .child(details(detail).when(!failures.is_empty(), |el| {
+                        el.child(
                             gpui::div()
-                                .flex_1()
-                                .child(detail.clone().test_text(detail.clone())),
+                                .id("toast-failures")
+                                .max_h(px(120.))
+                                .overflow_y_scroll()
+                                .children(failures.iter().map(|line| {
+                                    gpui::div().child(line.clone().test_text(line.clone()))
+                                })),
                         )
-                        .children(seconds.map(|seconds| {
-                            let label = SharedString::from(format!("{seconds}s"));
-                            gpui::div()
-                                .font_family(t.sans.clone())
-                                .child(label.clone().test_text(label))
-                        }))
-                        .child(button::tiny(
-                            "toast-close",
-                            text::text(CommonText::Close),
-                            t,
-                            cx.listener(move |host, _, _, cx| host.remove(id, cx)),
-                        )),
-                )
-                .when(!failures.is_empty(), |el| {
-                    el.child(
+                    }))
+                    .children(seconds.map(|seconds| {
+                        let label = SharedString::from(format!("{seconds}s"));
                         gpui::div()
-                            .id("toast-failures")
-                            .max_h(px(120.))
-                            .overflow_y_scroll()
-                            .text_size(px(TEXT_XS))
-                            .text_color(t.text_weak)
-                            .children(failures.iter().map(|line| {
-                                gpui::div().child(line.clone().test_text(line.clone()))
-                            })),
-                    )
-                })
-                .test_support()
-                .into_any_element()
-        }
+                            .font_family(t.sans.clone())
+                            .child(label.clone().test_text(label))
+                    }))
+                    .child(close_button("toast-close".into(), CommonText::Close, None)),
+            )
+            .test_support()
+            .into_any_element(),
     };
     gpui::div()
         .id(("toast", id))
@@ -400,7 +377,6 @@ impl TaskToast {
         &self,
         title: impl Into<SharedString>,
         detail: impl Into<SharedString>,
-        cancel_label: impl Into<SharedString>,
         cancel: impl Fn() + 'static,
         cx: &mut App,
     ) {
@@ -411,7 +387,6 @@ impl TaskToast {
                 message.content = Content::Progress {
                     detail: detail.into(),
                     ratio: 0.,
-                    cancel_label: cancel_label.into(),
                     cancel: Rc::new(cancel),
                     cancelling: false,
                 };

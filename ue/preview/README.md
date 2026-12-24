@@ -30,6 +30,8 @@ while (!preview.ready()) await new Promise(r => setTimeout(r, 500));
 preview.set_device_scenario('wifi', 'normal'); // 直达：打开 WiFi 弹窗（含 12 条历史 IP）
 ```
 
+在 Dock 的「数据状态演示 → Toast」中点击按钮可在当前页面追加提示，连续触发可查看堆叠效果。也可调用 `preview.show_toast(scenario)`，短提示可选 `success` / `error` / `info`，任务结果可选 `done` / `failed` / `cancelled`。任务成功后倒计时关闭，失败和取消结果保留至点击 ×。
+
 设备页常用 hook（完整签名与语义见 [`src/browser.rs`](src/browser.rs)）：
 
 - `set_device_scenario(scope, state)`：直达演示态，多数 scope 自动切到设备页对应 Tab，无需先选设备。

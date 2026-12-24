@@ -1086,15 +1086,11 @@ impl PerfTab {
             )
             .child(
                 gpui::div()
-                    .text_size(px(metrics::TEXT_SM))
-                    .font_family(t.sans.clone())
                     .text_color(t.text_secondary)
                     .child(text::text(DeviceText::KillConfirmMessage)),
             )
             .child(
                 gpui::div()
-                    .text_size(px(metrics::TEXT_SM))
-                    .font_family(t.sans.clone())
                     .text_color(t.warning)
                     .child(text::text(DeviceText::KillConfirmRisk)),
             );

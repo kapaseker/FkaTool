@@ -4,7 +4,9 @@ use gpui_kit::gpui::{
     Styled, Window, hsla, px,
 };
 
-use super::metrics::{GAP, GAP_XL, PAD, PAD_X, PANEL_HEADER_H, RADIUS, TEXT_LINE_HEIGHT, TEXT_MD};
+use super::metrics::{
+    GAP, GAP_XL, PAD, PAD_X, PANEL_HEADER_H, RADIUS, TEXT_LINE_HEIGHT, TEXT_MD, TEXT_SM,
+};
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
 
@@ -105,6 +107,9 @@ pub fn modal_sized(
                         .gap(px(GAP_XL))
                         .px(px(PAD))
                         .py(px(PAD_X))
+                        .text_size(px(TEXT_SM))
+                        .font_weight(FontWeight::NORMAL)
+                        .font_family(t.sans.clone())
                         .child(body),
                 )
                 // 原型 .modal-foot 仅在正常态出现：None 时整条（含分隔线）不渲染。

@@ -377,6 +377,43 @@ pub fn ready() -> bool {
 }
 
 #[wasm_bindgen]
+pub fn show_toast(scenario: &str) {
+    use toast::{TaskResult, TaskToast};
+
+    with_preview(|pages, cx| {
+        let _ = cx.update_window(pages.window, |_, window, cx| {
+            let (result, title, detail, failures) = match scenario {
+                "success" => return toast::success(window, cx, "已复制设备序列号"),
+                "error" => return toast::error(window, cx, "连接失败，请检查设备地址"),
+                "info" => return toast::info(window, cx, "正在刷新设备列表"),
+                "done" => (
+                    TaskResult::Success,
+                    "推送完成",
+                    "emulator-5554 · 成功 3 项，失败 0 项",
+                    vec![],
+                ),
+                "failed" => (
+                    TaskResult::Error,
+                    "推送完成",
+                    "emulator-5554 · 成功 1 项，失败 2 项",
+                    vec!["report.pdf：权限不足".into(), "notes.txt：设备离线".into()],
+                ),
+                "cancelled" => (
+                    TaskResult::Cancelled,
+                    "已取消",
+                    "emulator-5554 · 已推送 1/3 项",
+                    vec![],
+                ),
+                _ => return,
+            };
+            if let Some(task) = TaskToast::start_indeterminate(window, cx, title, detail) {
+                task.finish(result, title, detail, failures, cx);
+            }
+        });
+    });
+}
+
+#[wasm_bindgen]
 pub fn set_device_scenario(scope: &str, state: &str) {
     if scope == "unplug" {
         let on = state == "on";

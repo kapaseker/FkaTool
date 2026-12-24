@@ -22,6 +22,15 @@
 <header><span id="window-title">FkaTool · GPUI 预览 <small id="build-status" role="status"></small></span><button id="minimize">最小化</button><button id="maximize" aria-pressed="false">最大化</button><button id="close">关闭</button></header>
 <p id="status" role="status">正在启动 GPUI…</p>
 <div id="states" hidden>
+  <div aria-label="Toast">
+    <label>Toast</label>
+    <button data-toast="success" disabled>成功</button>
+    <button data-toast="error" disabled>错误</button>
+    <button data-toast="info" disabled>信息</button>
+    <button data-toast="done" disabled>任务成功</button>
+    <button data-toast="failed" disabled>任务失败</button>
+    <button data-toast="cancelled" disabled>已取消</button>
+  </div>
   <div aria-label="设备列表">
     <label>设备列表</label>
     <button id="device-normal" data-scope="device" data-state="normal" aria-pressed="true" disabled>正常</button>
@@ -173,7 +182,8 @@
       if (startup) preview.set_startup_populated(startup === "filled");
       if (apk) preview.set_apk(apk);
       if (scope) preview.set_device_scenario(scope, state);
-      for (const option of button.parentElement.querySelectorAll("button")) {
+      if (button.dataset.toast) preview.show_toast(button.dataset.toast);
+      for (const option of button.parentElement.querySelectorAll("button[aria-pressed]")) {
         option.setAttribute("aria-pressed", String(option === button));
       }
       toggle.click();

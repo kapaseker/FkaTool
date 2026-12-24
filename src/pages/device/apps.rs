@@ -498,13 +498,7 @@ impl AppsTab {
                     .text_color(t.text_faint)
                     .child(action.package.clone()),
             )
-            .child(
-                gpui::div()
-                    .text_size(px(metrics::TEXT_SM))
-                    .font_family(t.sans.clone())
-                    .text_color(t.warning)
-                    .child(message),
-            );
+            .child(gpui::div().text_color(t.warning).child(message));
 
         let close = cx.listener(|this, _: &ClickEvent, _window, cx| {
             this.confirm = None;

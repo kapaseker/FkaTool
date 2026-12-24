@@ -577,8 +577,6 @@ impl StartupPage {
             )
             .child(
                 gpui::div()
-                    .text_size(px(metrics::TEXT_XS))
-                    .font_family(t.sans.clone())
                     .text_color(t.error)
                     .child(text::text(StartupText::DeleteIrreversible)),
             )
