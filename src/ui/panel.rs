@@ -64,7 +64,7 @@ pub fn meta(text: impl Into<SharedString>, t: &AppTokens) -> Div {
         .child(text.into())
 }
 
-/// 键值行（原型 `.kv`）：28px 行高、分隔线，左标签 230px 弱色，右值 11px 等宽数字或 12px 正文。
+/// 键值行（原型 `.kv`）：28px 行高、分隔线，左标签 230px 弱色，右值 等宽数字或正文。
 /// 值是任意元素：传文本即可，离屏断言文本时用 `.test_text(...)` 包一层。
 pub fn kv(label: &'static str, value: impl IntoElement, t: &AppTokens, tabular: bool) -> Div {
     gpui::div()
@@ -98,7 +98,7 @@ pub fn kv(label: &'static str, value: impl IntoElement, t: &AppTokens, tabular: 
         )
 }
 
-/// 空态文案（原型 `.ph`：11px 弱色居中）。
+/// 空态文案（原型 `.ph`：弱色居中）。
 pub fn empty(t: &AppTokens, text: impl Into<SharedString>) -> Div {
     gpui::div()
         .flex()

@@ -10,7 +10,7 @@ use gpui_kit::gpui::{
 };
 
 use super::{
-    button, dialog, scrollbar,
+    button, dialog, metrics, scrollbar,
     state::LoadState,
     status_bar::{RotPhase, ToolBadge},
     theme,
@@ -337,7 +337,7 @@ fn tag_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div 
             .items_center()
             .rounded(px(3.))
             .bg(chip_bg)
-            .text_size(px(10.))
+            .text_size(px(metrics::TEXT_XS))
             .font_family(t.sans.clone())
             .text_color(chip_fg)
             .child(format!("{}{}", item.name, mark)),
@@ -348,7 +348,7 @@ fn version_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::
     tool_cell(bottom, t).pr(px(10.)).child(
         gpui::div()
             .whitespace_nowrap()
-            .text_size(px(11.))
+            .text_size(px(metrics::TEXT_SM))
             .font_family(t.sans.clone())
             .text_color(t.text_weak)
             .child(match &item.version {
@@ -362,7 +362,7 @@ fn path_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div
     tool_cell(bottom, t).pr(px(10.)).child(
         gpui::div()
             .whitespace_nowrap()
-            .text_size(px(11.))
+            .text_size(px(metrics::TEXT_SM))
             .font_family(t.sans.clone())
             .text_color(t.text_faint)
             .child(if item.ok {
@@ -376,7 +376,7 @@ fn path_cell(item: &ToolStatus, bottom: bool, t: &theme::AppTokens) -> gpui::Div
 fn hint(text: &str, t: &theme::AppTokens) -> gpui::Div {
     gpui::div()
         .py(px(10.))
-        .text_size(px(11.))
+        .text_size(px(metrics::TEXT_SM))
         .font_family(t.sans.clone())
         .text_color(t.text_faint)
         .child(text.to_string())

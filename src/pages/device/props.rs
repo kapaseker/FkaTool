@@ -264,7 +264,7 @@ impl PropsTab {
         if self.sub == SubTab::Permissions {
             left = left.child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.sans.clone())
                     .text_color(t.text_weak)
                     .child(text::text(DeviceText::FilterProtectionLevel)),

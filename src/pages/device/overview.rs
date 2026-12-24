@@ -412,7 +412,7 @@ impl OverviewTab {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .text_size(px(11.))
+            .text_size(px(metrics::TEXT_SM))
             .text_color(t.text_weak)
             .child(heading)
             .child(bar);
@@ -557,7 +557,7 @@ fn signature_row(
     t: &theme::AppTokens,
     action: Option<AnyElement>,
 ) -> Div {
-    // 原型 .sig-row：36px 行高、12px 内边距、分隔线；标签 64px 10px 弱色。
+    // 原型 .sig-row：36px 行高、12px 内边距、分隔线；标签 64px 弱色。
     gpui::div()
         .flex()
         .items_center()
@@ -570,7 +570,7 @@ fn signature_row(
             gpui::div()
                 .w(px(64.))
                 .flex_shrink_0()
-                .text_size(px(10.))
+                .text_size(px(metrics::TEXT_XS))
                 .font_family(t.sans.clone())
                 .text_color(t.text_weak)
                 .child(label),
@@ -579,7 +579,7 @@ fn signature_row(
             gpui::div()
                 .flex_1()
                 .min_w(px(0.))
-                .text_size(px(11.))
+                .text_size(px(metrics::TEXT_SM))
                 .font_family(t.sans.clone())
                 .text_color(t.text_secondary)
                 .text_ellipsis()

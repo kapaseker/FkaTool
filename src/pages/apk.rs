@@ -930,7 +930,7 @@ fn component_row(index: usize, component: &ApkComponent, t: &theme::AppTokens) -
         .into_any_element()
 }
 
-/// 小 tag：18px 高、10px 字，颜色由调用方给出（复用工具可用性弹窗的 tag 观感）。
+/// 小 tag：18px 高，颜色由调用方给出（复用工具可用性弹窗的 tag 观感）。
 fn tag(
     id: ElementId,
     label: &'static str,

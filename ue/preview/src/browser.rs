@@ -26,7 +26,7 @@ use crate::{
     settings::SettingsPage,
     startup::StartupPage,
     ui::{
-        self, rail,
+        self, metrics, rail,
         state::LoadState,
         status_bar, toast,
         tools::{ToolReport, ToolRotation, ToolStatus, ToolsDialog},
@@ -182,6 +182,8 @@ impl Render for BrowserFrame {
             .flex()
             .flex_col()
             .size_full()
+            .text_size(gpui::px(metrics::TEXT_MD))
+            .line_height(gpui::relative(metrics::TEXT_LINE_HEIGHT))
             .bg(t.bg)
             .font_family(t.sans.clone())
             .text_color(t.text)

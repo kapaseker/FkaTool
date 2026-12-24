@@ -37,6 +37,8 @@ use crate::ui::{
     toast::{self, TaskResult, TaskToast},
 };
 
+const MODIFIED_W: f32 = 184.;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SortKey {
     Name,
@@ -886,7 +888,7 @@ impl Render for FilesTab {
                 SortKey::Modified,
                 "files-sort-modified",
                 DeviceText::FileModified,
-                Some(156.),
+                Some(MODIFIED_W),
                 false,
             ),
         ] {
@@ -941,7 +943,7 @@ impl Render for FilesTab {
                             ),
                     )
                     .child(table::td(Some(90.), true, true, "—", &t))
-                    .child(table::td(Some(156.), false, true, "", &t))
+                    .child(table::td(Some(MODIFIED_W), false, true, "", &t))
                     .child(table::td(Some(116.), false, true, "", &t))
                     .test_support()
                     .into_any_element(),
@@ -1009,7 +1011,7 @@ impl Render for FilesTab {
                     },
                     &t,
                 ))
-                .child(table::td(Some(156.), false, true, entry.modified_text, &t))
+                .child(table::td(Some(MODIFIED_W), false, true, entry.modified_text, &t))
                 .child(table::td(Some(116.), false, true, entry.permissions, &t))
                 .test_support();
             rows.push(row.into_any_element());
@@ -1333,7 +1335,7 @@ fn drop_overlay(t: &theme::AppTokens) -> impl IntoElement {
         .child(
             gpui::div()
                 .id("files-drop-hint")
-                .text_size(px(metrics::TEXT_XL))
+                .text_size(px(metrics::TEXT_2XL))
                 .text_color(t.primary)
                 .child(SharedString::from(label).test_text(label))
                 .test_support(),

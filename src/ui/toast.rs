@@ -14,7 +14,9 @@ use crate::resource::{
     text::{self, CommonText, DeviceText},
 };
 
-use super::metrics::{GAP, GAP_LG, GAP_SM, PAD, PAGE_PX, RADIUS, STATUS_H, TEXT_SM, TEXT_XS};
+use super::metrics::{
+    GAP, GAP_LG, GAP_SM, PAD, PAGE_PX, RADIUS, STATUS_H, TEXT_LINE_HEIGHT, TEXT_SM, TEXT_XS,
+};
 use super::theme::{AppTokens, app};
 use super::{button, progress};
 
@@ -147,6 +149,7 @@ impl Render for ToastHost {
         deferred(
             gpui::div()
                 .id("toast-stack")
+                .line_height(gpui::relative(TEXT_LINE_HEIGHT))
                 .absolute()
                 .bottom(px(STATUS_H + PAGE_PX - TOAST_STACK_PAD))
                 .right(px(PAGE_PX - TOAST_STACK_PAD))

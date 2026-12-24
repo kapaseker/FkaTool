@@ -69,7 +69,7 @@ impl Render for Tip {
             .border_1()
             .border_color(t.border)
             .bg(t.panel)
-            .text_size(px(11.))
+            .text_size(px(metrics::TEXT_SM))
             .font_family(t.sans.clone())
             .text_color(t.text_secondary)
             .child(self.0.clone())
@@ -486,21 +486,21 @@ impl AppsTab {
             .gap(px(8.))
             .child(
                 gpui::div()
-                    .text_size(px(12.))
+                    .text_size(px(metrics::TEXT_MD))
                     .font_family(t.sans.clone())
                     .text_color(t.text)
                     .child(action.name.clone()),
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.sans.clone())
                     .text_color(t.text_faint)
                     .child(action.package.clone()),
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.sans.clone())
                     .text_color(t.warning)
                     .child(message),

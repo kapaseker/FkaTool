@@ -4,7 +4,7 @@ use gpui_kit::gpui::{
     Styled, Window, hsla, px,
 };
 
-use super::metrics::{GAP, GAP_XL, PAD, PAD_X, PANEL_HEADER_H, RADIUS, TEXT_MD};
+use super::metrics::{GAP, GAP_XL, PAD, PAD_X, PANEL_HEADER_H, RADIUS, TEXT_LINE_HEIGHT, TEXT_MD};
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
 
@@ -59,6 +59,7 @@ pub fn modal_sized(
         .on_open_change(on_open_change)
         .popup(
             DialogPopup::new()
+                .line_height(gpui::relative(TEXT_LINE_HEIGHT))
                 .flex()
                 .flex_col()
                 .w(width)

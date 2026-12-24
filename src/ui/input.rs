@@ -8,7 +8,7 @@ use gpui_kit::gpui::{
 };
 
 use super::button::svg_icon;
-use super::metrics::{CONTROL_H, GAP, GAP_SM, RADIUS};
+use super::metrics::{CONTROL_H, GAP, GAP_SM, RADIUS, TEXT_SM};
 use super::theme::{self, AppTokens};
 use crate::resource::icons::Icon;
 
@@ -59,6 +59,7 @@ pub fn field(
         .border_1()
         .border_color(t.input_border)
         .bg(t.input_bg)
+        .text_size(px(TEXT_SM))
         .text_color(t.text)
         .children(icon.map(|icon| svg_icon(icon, 13., t.text_faint)))
         .child(gpui::div().flex_1().min_w(px(0.)).child(Input::new(input)))

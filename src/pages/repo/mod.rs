@@ -653,7 +653,7 @@ impl RepoPage {
             .border_color(t.border_row)
             .hover(|s| s.bg(t.hover))
             .child(
-                // 原型 `.lrow strong`：名称 12px/600，固定列宽。
+                // 原型 `.lrow strong`：名称 半粗体，固定列宽。
                 gpui::div()
                     .w(px(NAME_COL_W))
                     .flex_shrink_0()
@@ -678,7 +678,7 @@ impl RepoPage {
             );
 
         if !entry.is_repo_dir {
-            // 原型未覆盖此状态；chip 规格对齐 `.chip.warn`（高 19、圆角 3、10px）。
+            // 原型未覆盖此状态；chip 规格对齐 `.chip.warn`（高 19、圆角 3）。
             row = row.child(
                 gpui::div()
                     .flex()
@@ -727,7 +727,7 @@ impl RepoPage {
                     .flex_col()
                     .min_w(px(0.))
                     .child(
-                        // 原型 `.crumb`：11px，可点项 text_weak hover 琥珀，分隔符 control_border。
+                        // 原型 `.crumb`：可点项 text_weak hover 琥珀，分隔符 control_border。
                         gpui::div()
                             .id("repo-crumb")
                             .flex()
@@ -769,9 +769,9 @@ impl RepoPage {
                                 ),
                             ))
                             .child(
-                                // 原型 `.h1row h1`：页面标题 19px/600。
+                                // 原型 `.h1row h1`：页面标题 半粗体。
                                 gpui::div()
-                                    .text_size(px(metrics::TEXT_XL))
+                                    .text_size(px(metrics::TEXT_2XL))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .font_family(t.sans.clone())
                                     .text_color(t.text)
@@ -899,7 +899,7 @@ impl RepoPage {
             .child(loading_line(text::text(RepoText::LoadingBranches), t))
             .child(progress::bar(t, ratio, t.info))
             .child(
-                // 原型 `.metric-sub`：10px text_dim。
+                // 原型 `.metric-sub`：text_dim。
                 gpui::div()
                     .flex()
                     .items_center()
@@ -969,11 +969,8 @@ impl RepoPage {
                     this.select_project(path.clone(), cx);
                 });
 
-                table::row(t)
+                table::selectable_row(t, selected)
                     .id(ElementId::from(format!("project-{index}")))
-                    .when(selected, |row| {
-                        row.bg(t.selected).hover(|s| s.bg(t.selected))
-                    })
                     .cursor_pointer()
                     .press_feedback(t.pressed)
                     .on_click(click)
@@ -1053,7 +1050,7 @@ impl RepoPage {
             .border_l_1()
             .border_color(t.border_strong)
             .child(
-                // 原型 `.insp-head`：高 42、px14、border_strong 下边框、10px text_faint。
+                // 原型 `.insp-head`：高 42、px14、border_strong 下边框、text_faint。
                 gpui::div()
                     .flex()
                     .items_center()
@@ -1249,7 +1246,7 @@ impl RepoPage {
             .flex_col()
             .gap(px(metrics::GAP_XL))
             .child(
-                // 原型 `.del-item`：名称 12px/600 + mono 路径，边框 input_bg 底。
+                // 原型 `.del-item`：名称 半粗体 + mono 路径，边框 input_bg 底。
                 gpui::div()
                     .flex()
                     .flex_col()
@@ -1386,13 +1383,13 @@ fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {
 }
 
 /// 详情页 L / R / W 列宽。
-const BRANCH_W: f32 = 136.;
+const BRANCH_W: f32 = 84.;
 /// 仓库列表名称列宽（原型 `.lrow strong` 150）。
 const NAME_COL_W: f32 = 150.;
 /// 原型 git 状态行状态码列宽 44，阶梯外值。
 const STATUS_CODE_W: f32 = 44.;
 
-/// 原型 `.chip.info`：高 19、圆角 3、10px，前置 6px 圆点。
+/// 原型 `.chip.info`：高 19、圆角 3，前置 6px 圆点。
 fn chip_info(t: &theme::AppTokens, label: &'static str) -> Div {
     gpui::div()
         .flex()
@@ -1416,7 +1413,7 @@ fn chip_info(t: &theme::AppTokens, label: &'static str) -> Div {
         .child(label)
 }
 
-/// 原型 `.ph` 带图标空态：图标 22px、上下留白 36、文案 11px mono text_faint。
+/// 原型 `.ph` 带图标空态：图标 22px、上下留白 36、文案 mono text_faint。
 fn icon_empty(
     t: &theme::AppTokens,
     icon: Icon,
@@ -1470,11 +1467,15 @@ fn branch_cell(value: Option<&str>, warn: bool, t: &theme::AppTokens) -> Div {
         .text_size(px(metrics::TEXT_XS))
         .font_family(t.sans.clone())
         .text_color(if warn { t.warning } else { t.text_secondary })
-        .text_ellipsis()
         .child(
-            value
-                .unwrap_or(text::text(RepoText::BranchUnknown))
-                .to_string(),
+            gpui::div()
+                .min_w(px(0.))
+                .truncate()
+                .child(
+                    value
+                        .unwrap_or(text::text(RepoText::BranchUnknown))
+                        .to_string(),
+                ),
         )
 }
 
@@ -1659,6 +1660,14 @@ mod tests {
         // git 状态 clean：带盾牌图标的空态注册。
         cx.update(|_, cx| {
             page.update(cx, |page, cx| {
+                page.projects = LoadState::Ready(vec![RepoProject {
+                    path: "frameworks/base".into(),
+                    name: "platform/frameworks/base".into(),
+                    xml_branch: None,
+                    local_branch: None,
+                    actual_remote_branch: None,
+                    status_codes: vec![],
+                }]);
                 page.selected_project = Some("frameworks/base".into());
                 page.git_status = LoadState::Ready(vec![]);
                 cx.notify();
@@ -1667,6 +1676,7 @@ mod tests {
         cx.update(|window, cx| {
             window.render_frame(cx);
             window.render_frame(cx);
+            assert!(window.try_find("project-0").is_some());
             assert!(window.try_find("git-clean").is_some());
         });
 

@@ -106,6 +106,10 @@ fn th_inner(
 
 /// 表格行：28px、行分隔线、hover 底色。
 pub fn row(t: &AppTokens) -> Div {
+    selectable_row(t, false)
+}
+
+pub fn selectable_row(t: &AppTokens, selected: bool) -> Div {
     gpui::div()
         .flex()
         .items_center()
@@ -113,10 +117,11 @@ pub fn row(t: &AppTokens) -> Div {
         .h(px(TABLE_ROW_H))
         .border_b_1()
         .border_color(t.border_row)
-        .hover(|s| s.bg(t.hover))
+        .when(selected, |row| row.bg(t.selected))
+        .when(!selected, |row| row.hover(|s| s.bg(t.hover)))
 }
 
-/// 普通单元格。`tabular` 为数值列样式（11px、MiSans `tnum` 等宽数字）。
+/// 普通单元格。`tabular` 为数值列样式（MiSans `tnum` 等宽数字）。
 pub fn td(
     width: Option<f32>,
     right: bool,
@@ -141,8 +146,12 @@ pub fn td(
         .font_family(t.sans.clone())
         .when(tabular, |d| d.font_features(super::theme::tnum_features()))
         .text_color(t.text_secondary)
-        .text_ellipsis()
-        .child(text.clone().test_text(text.as_ref()))
+        .child(
+            gpui::div()
+                .min_w(px(0.))
+                .truncate()
+                .child(text.clone().test_text(text.as_ref())),
+        )
 }
 
 /// 表内提示（空态 / 无匹配 / 加载中）。

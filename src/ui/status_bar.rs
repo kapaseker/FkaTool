@@ -9,7 +9,7 @@ use gpui_kit::gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, ease_in_out, px,
 };
 
-use super::metrics::{ANIM_MS, GAP_SM, PAD, STATUS_H, TEXT_XS};
+use super::metrics::{ANIM_MS, GAP_SM, PAD, STATUS_H, TEXT_LINE_HEIGHT, TEXT_XS};
 use super::theme::AppTokens;
 use crate::resource::strings;
 use crate::resource::text::{self, ShellText};
@@ -67,7 +67,7 @@ pub fn status_bar(
 
     let label = gpui::div()
         .text_size(px(TEXT_XS))
-        .line_height(px(10.))
+        .line_height(gpui::relative(TEXT_LINE_HEIGHT))
         .font_family(t.sans.clone())
         .whitespace_nowrap()
         .child(label);
@@ -86,7 +86,7 @@ pub fn status_bar(
         }
     };
 
-    // 当前设备：圆点 + 状态文案/序列号，点击打开设备选择弹窗；行高与工具轮播一致（10px）。
+    // 当前设备：圆点 + 状态文案/序列号，点击打开设备选择弹窗；行高与工具轮播一致。
     let device_text = device.label;
     let device_dot = if device.connected {
         t.success
@@ -111,7 +111,7 @@ pub fn status_bar(
                 .overflow_hidden()
                 .text_ellipsis()
                 .text_size(px(TEXT_XS))
-                .line_height(px(10.))
+                .line_height(gpui::relative(TEXT_LINE_HEIGHT))
                 .font_family(t.sans.clone())
                 .whitespace_nowrap()
                 .child(device_text),

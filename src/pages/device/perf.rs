@@ -839,11 +839,12 @@ impl PerfTab {
                         }
                     }))
                     .text_color(t.text)
+                    .text_size(px(metrics::TEXT_SM))
                     .child(Input::new(&self.interval_input)),
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .text_color(t.text_faint)
                     .child("s"),
             )
@@ -857,8 +858,11 @@ impl PerfTab {
                     .cursor_pointer()
                     .press_feedback(t.pressed)
                     .on_click(toggle)
-                    .text_color(t.text_faint)
-                    .child("▾")
+                    .child(button::svg_icon(
+                        Icon::CaretDown,
+                        metrics::ICON_SM,
+                        t.text_faint,
+                    ))
                     .test_support(),
             );
         let right = gpui::div()
@@ -867,7 +871,7 @@ impl PerfTab {
             .gap(px(8.))
             .child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.sans.clone())
                     .text_color(t.text_weak)
                     .child(text::text(DeviceText::RefreshInterval)),
@@ -885,14 +889,14 @@ impl PerfTab {
             .when(self.interval_error, |d| {
                 d.child(
                     gpui::div()
-                        .text_size(px(11.))
+                        .text_size(px(metrics::TEXT_SM))
                         .text_color(t.error)
                         .child("0.1–60，步长 0.1"),
                 )
             })
             .child(
                 gpui::div()
-                    .text_size(px(10.))
+                    .text_size(px(metrics::TEXT_XS))
                     .font_family(t.sans.clone())
                     .text_color(t.text_faint)
                     .child(text::format(
@@ -1024,7 +1028,7 @@ impl PerfTab {
                     .child(list_row::dot(t.info, 6.))
                     .child(
                         gpui::div()
-                            .text_size(px(11.))
+                            .text_size(px(metrics::TEXT_SM))
                             .font_family(t.sans.clone())
                             .text_color(t.text_weak)
                             .child(text::text(DeviceText::PackagesLoading)),
@@ -1065,14 +1069,14 @@ impl PerfTab {
             .gap(px(8.))
             .child(
                 gpui::div()
-                    .text_size(px(12.))
+                    .text_size(px(metrics::TEXT_MD))
                     .font_family(t.sans.clone())
                     .text_color(t.text)
                     .child(target.args.clone()),
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.sans.clone())
                     .text_color(t.text_faint)
                     .child(text::format(
@@ -1082,14 +1086,14 @@ impl PerfTab {
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.sans.clone())
                     .text_color(t.text_secondary)
                     .child(text::text(DeviceText::KillConfirmMessage)),
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.sans.clone())
                     .text_color(t.warning)
                     .child(text::text(DeviceText::KillConfirmRisk)),
@@ -1260,14 +1264,14 @@ pub(crate) fn metric_top(
         .justify_between()
         .child(
             gpui::div()
-                .text_size(px(11.))
+                .text_size(px(metrics::TEXT_SM))
                 .font_family(t.sans.clone())
                 .text_color(t.text_weak)
                 .child(label),
         )
         .child(
             gpui::div()
-                .text_size(px(14.))
+                .text_size(px(metrics::TEXT_XL))
                 .font_family(t.sans.clone())
                 .text_color(color)
                 .child(value),
@@ -1282,9 +1286,9 @@ pub(crate) fn legend(label: &str, color: gpui::Hsla, t: &AppTokens) -> Div {
         .child(list_row::dot(color, 5.))
         .child(
             gpui::div()
-                .text_size(px(10.))
+                .text_size(px(metrics::TEXT_XS))
                 .font_family(t.sans.clone())
-                .line_height(gpui::relative(1.35))
+                .line_height(gpui::relative(metrics::TEXT_LINE_HEIGHT))
                 .text_color(t.text_faint)
                 .child(label.to_string()),
         )

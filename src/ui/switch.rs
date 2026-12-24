@@ -12,7 +12,7 @@ use gpui_kit::gpui::{
 use super::metrics::{ANIM_MS, GAP_SM, RADIUS_SM, RADIUS_XS, TEXT_SM};
 use super::theme::AppTokens;
 
-/// 开关：左侧 11px 文案 + 34×20 轨道（开启时琥珀）。S4/S5 的编辑模式与 symlink 复用。
+/// 开关：左侧 文案 + 34×20 轨道（开启时琥珀）。S4/S5 的编辑模式与 symlink 复用。
 pub fn switch(
     id: impl Into<ElementId>,
     on: bool,

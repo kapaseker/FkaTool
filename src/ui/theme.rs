@@ -1,3 +1,4 @@
+use super::metrics;
 use gpui_kit::base::{
     ColorTokens, RadiusTokens, ShadowTokens, TextStyleToken, Theme, ThemeAppearance,
     TypographyTokens,
@@ -49,10 +50,10 @@ fn c(hex: u32) -> Hsla {
     Hsla::from(rgb(hex))
 }
 
-fn style(size: f32, line_height: f32) -> TextStyleToken {
+fn style(size: f32) -> TextStyleToken {
     let mut token = TextStyleToken::default();
     token.size = px(size);
-    token.line_height = px(line_height);
+    token.line_height = px(size * metrics::TEXT_LINE_HEIGHT);
     token.weight = FontWeight::NORMAL;
     token
 }
@@ -298,12 +299,12 @@ fn typography_tokens() -> TypographyTokens {
     let mut typography = TypographyTokens::default();
     typography.sans = FONT_SANS.into();
     typography.mono = FONT_SANS.into();
-    typography.xs = style(11., 16.);
-    typography.sm = style(12., 18.);
-    typography.md = style(13., 20.);
-    typography.lg = style(16., 24.);
-    typography.xl = style(20., 28.);
-    typography.mono_md = style(11., 18.);
+    typography.xs = style(metrics::TEXT_XS);
+    typography.sm = style(metrics::TEXT_SM);
+    typography.md = style(metrics::TEXT_MD);
+    typography.lg = style(metrics::TEXT_LG);
+    typography.xl = style(metrics::TEXT_XL);
+    typography.mono_md = style(metrics::TEXT_SM);
     typography
 }
 
@@ -444,6 +445,24 @@ mod tests {
                 "浅色状态底 alpha 越界：{}",
                 bg.a
             );
+        }
+    }
+
+    #[test]
+    fn typography_follows_the_shared_scale() {
+        let t = typography_tokens();
+        let sizes = [
+            t.xs.size,
+            t.sm.size,
+            t.md.size,
+            t.lg.size,
+            t.xl.size,
+            px(metrics::TEXT_2XL),
+        ];
+        assert_eq!(sizes, [12., 14., 16., 18., 20., 22.].map(px));
+        assert_eq!(t.mono_md.size, t.sm.size);
+        for token in [t.xs, t.sm, t.md, t.lg, t.xl, t.mono_md] {
+            assert_eq!(token.line_height, token.size * metrics::TEXT_LINE_HEIGHT);
         }
     }
 

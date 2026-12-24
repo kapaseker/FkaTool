@@ -18,7 +18,7 @@ use crate::resource::{icons::Icon, strings};
 use crate::ui::state::LoadState;
 pub use crate::ui::tools::{ToolReport, ToolStatus};
 use crate::ui::tools::{ToolRotation, ToolsDialog};
-use crate::ui::{rail, status_bar, theme, title_bar, toast};
+use crate::ui::{metrics, rail, status_bar, theme, title_bar, toast};
 
 /// 常驻页面路由。无 NavStack，页内结构全部由各页面实体自己持有。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -376,6 +376,8 @@ impl gpui::Render for AppShell {
             .flex()
             .flex_col()
             .size_full()
+            .text_size(gpui::px(metrics::TEXT_MD))
+            .line_height(gpui::relative(metrics::TEXT_LINE_HEIGHT))
             .bg(t.bg)
             // Linux 的窗口管理器可能已绘制标题栏，避免出现两套窗口按钮。
             .children(

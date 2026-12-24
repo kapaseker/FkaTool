@@ -1,3 +1,4 @@
+use crate::resource::icons::Icon;
 use crate::ui::interaction::PressFeedbackExt;
 
 use std::rc::Rc;
@@ -8,7 +9,8 @@ use gpui_kit::gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, deferred, px,
 };
 
-use super::metrics::{CONTROL_H_SM, GAP, GAP_XS, RADIUS, RADIUS_SM, TEXT_SM};
+use super::button::svg_icon;
+use super::metrics::{CONTROL_H_SM, GAP, GAP_XS, ICON_SM, RADIUS, RADIUS_SM, TEXT_SM};
 use super::theme::AppTokens;
 
 /// 下拉选项回调：`(选项下标, window, cx)`。
@@ -51,13 +53,7 @@ pub fn dropdown(
                 .text_color(t.text_secondary)
                 .child(label.into()),
         )
-        .child(
-            gpui::div()
-                .text_size(px(9.))
-                .font_family(t.sans.clone())
-                .text_color(t.text_faint)
-                .child("▾"),
-        );
+        .child(svg_icon(Icon::CaretDown, ICON_SM, t.text_faint));
 
     dropdown_with_trigger(
         id,

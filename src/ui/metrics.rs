@@ -9,6 +9,7 @@ pub const CONTROL_H_SM: f32 = 26.;
 pub const TINY_H: f32 = 24.;
 pub const TABLE_ROW_H: f32 = 28.;
 pub const LIST_ROW_H: f32 = 30.;
+pub const DEVICE_TAB_H: f32 = 40.;
 pub const TAB_H: f32 = 30.;
 pub const PANEL_HEADER_H: f32 = 38.;
 pub const LIST_TOOLBAR_H: f32 = 48.;
@@ -34,15 +35,15 @@ pub const RADIUS_SM: f32 = 3.;
 pub const RADIUS_XS: f32 = 2.;
 pub const RAIL_RADIUS: f32 = 6.;
 
-/// 字号阶梯（原型 design-spec §2.3：面板题/正文 12、辅助 11、标签 10；页面标题 19）。
-pub const TEXT_XL: f32 = 19.;
-pub const TEXT_MD: f32 = 12.;
-pub const TEXT_SM: f32 = 11.;
-pub const TEXT_XS: f32 = 10.;
+/// 全局字号阶梯（逻辑像素）。
+pub const TEXT_XS: f32 = 12.;
+pub const TEXT_SM: f32 = 14.;
+pub const TEXT_MD: f32 = 16.;
+pub const TEXT_LG: f32 = 18.;
+pub const TEXT_XL: f32 = 20.;
+pub const TEXT_2XL: f32 = 22.;
 
-/// 文字行高倍数：Microsoft YaHei UI 自然行高约 1.34em（ascent 1.06 + descent 0.28），
-/// 取 1.35 与浏览器 `line-height: normal` 等价。默认 `line_height(1)` 行盒装不下完整墨迹、
-/// 基线沉底导致文字视觉偏下，flex 居中的图标也会显得靠下；文字盒包住墨迹后再居中才对。
+/// 文字行高相对于字号的倍数。
 pub const TEXT_LINE_HEIGHT: f32 = 1.35;
 
 /// 间距阶梯（原型 design-spec §2.4：4/6/8/10/12/14/18；GAP/PAD/PAD_X 沿用旧名）。

@@ -783,7 +783,6 @@ impl DevicePage {
             cx.notify();
         });
 
-        // 弹窗紧凑行：list_row::row 上下内边距各 7px，内容 34px，总高约 48px。
         let content = gpui::div()
             .flex()
             .flex_col()
@@ -791,7 +790,6 @@ impl DevicePage {
             .gap(px(metrics::GAP_XS))
             .min_w(px(0.))
             .flex_1()
-            .h(px(34.))
             .child(
                 gpui::div()
                     .flex()
@@ -896,13 +894,12 @@ impl DevicePage {
     }
 
     fn tabs_bar(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Div {
-        // 原型 .tabs：30px 条、底色 table_head_bg、1px 下边线，tab 间距 2px。
         let mut bar = gpui::div()
             .flex()
             .items_center()
-            .h(px(metrics::TAB_H))
+            .h(px(metrics::DEVICE_TAB_H))
             .px(px(metrics::PAD))
-            .gap(px(2.))
+            .gap(px(metrics::GAP_SM))
             .bg(t.table_head_bg)
             .border_b_1()
             .border_color(t.border);
@@ -938,14 +935,14 @@ impl DevicePage {
     }
 
     fn tab_button(&self, tab: Tab, t: &theme::AppTokens, cx: &mut Context<Self>) -> AnyElement {
-        // 原型 .tab：30px 满高、左右 12px、12px 字；active 主色 + 2px 下划线压住条边线。
+        // 选中下划线覆盖栏底的分隔线。
         let active = self.tab == tab;
         let on_click = cx.listener(move |this, _: &ClickEvent, _window, cx| this.set_tab(tab, cx));
         gpui::div()
             .id(ElementId::from(tab.id()))
             .relative()
             .h_full()
-            .px(px(metrics::PAD))
+            .px(px(metrics::PAD_X))
             .flex()
             .items_center()
             .cursor_pointer()
@@ -1109,7 +1106,7 @@ impl DevicePage {
             let empty_text = text::text(DeviceText::WifiHistoryEmpty);
             body = body.child(
                 gpui::div()
-                    .text_size(px(11.))
+                    .text_size(px(metrics::TEXT_SM))
                     .font_family(t.sans.clone())
                     .text_color(t.text_dim)
                     .child(SharedString::from(empty_text).test_text(empty_text)),
@@ -1141,7 +1138,7 @@ impl DevicePage {
                     .child(button::svg_icon(Icon::Wifi, 13., t.text_weak))
                     .child(
                         gpui::div()
-                            .text_size(px(11.))
+                            .text_size(px(metrics::TEXT_SM))
                             .font_family(t.sans.clone())
                             .text_ellipsis()
                             .child(address.clone()),
@@ -1242,16 +1239,16 @@ impl DevicePage {
     }
 }
 
-/// 原型 .field label：10px text_weak。
+/// 原型 .field label：text_weak。
 fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {
     gpui::div()
-        .text_size(px(10.))
+        .text_size(px(metrics::TEXT_XS))
         .font_family(t.sans.clone())
         .text_color(t.text_weak)
         .child(SharedString::from(label).test_text(label))
 }
 
-/// 原型 .ph：居中竖排占位列，11px text_weak。
+/// 原型 .ph：居中竖排占位列，text_weak。
 fn wifi_placeholder(t: &theme::AppTokens) -> Div {
     gpui::div()
         .flex()
@@ -1260,7 +1257,7 @@ fn wifi_placeholder(t: &theme::AppTokens) -> Div {
         .justify_center()
         .gap(px(8.))
         .py(px(36.))
-        .text_size(px(11.))
+        .text_size(px(metrics::TEXT_SM))
         .font_family(t.sans.clone())
         .text_color(t.text_weak)
 }
@@ -1268,7 +1265,7 @@ fn wifi_placeholder(t: &theme::AppTokens) -> Div {
 /// 占位列中的 mono 详情行。
 fn wifi_placeholder_detail(t: &theme::AppTokens, color: gpui::Hsla) -> Div {
     gpui::div()
-        .text_size(px(11.))
+        .text_size(px(metrics::TEXT_SM))
         .font_family(t.sans.clone())
         .text_color(color)
 }

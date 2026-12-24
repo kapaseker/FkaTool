@@ -504,7 +504,7 @@ impl StartupPage {
                                 pick,
                             )),
                     )
-                    // 原型 `.hint`：10px sans，位于路径 field 内（gap 6）。
+                    // 原型 `.hint`：MiSans，位于路径 field 内（gap 6）。
                     .child(
                         gpui::div()
                             .text_size(px(metrics::TEXT_XS))
@@ -652,7 +652,7 @@ fn probe(id: &'static str, element: impl IntoElement) -> impl IntoElement {
 }
 
 fn field_label(label: &'static str, t: &theme::AppTokens) -> Div {
-    // 原型 `.field label`：10px sans `#8b949e`（letter-spacing .08em 因 gpui 无字距 API 未实现）。
+    // 原型 `.field label`：MiSans `#8b949e`（letter-spacing .08em 因 gpui 无字距 API 未实现）。
     gpui::div()
         .text_size(px(metrics::TEXT_XS))
         .font_family(t.sans.clone())

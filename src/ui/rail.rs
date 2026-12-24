@@ -28,7 +28,7 @@ pub fn rail(children: Vec<AnyElement>, t: &AppTokens) -> Div {
         .children(children)
 }
 
-/// 单个 rail 项：图标 18px + 10px 文字；激活态底色 + 左侧 2px 琥珀指示条。
+/// 单个 rail 项：图标 18px + 辅助文字；激活态底色 + 左侧 2px 琥珀指示条。
 pub fn rail_item(
     id: impl Into<SharedString>,
     icon: Icon,

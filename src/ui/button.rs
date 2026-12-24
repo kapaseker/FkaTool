@@ -9,8 +9,8 @@ use gpui_kit::gpui::{
 use gpui_kit::base::TestTextExt;
 
 use super::metrics::{
-    CONTROL_H, CONTROL_H_SM, GAP, GAP_SM, ICON_LG, PAD, RADIUS, RADIUS_SM, TEXT_LINE_HEIGHT,
-    TEXT_MD, TEXT_SM, TINY_H,
+    CONTROL_H, CONTROL_H_SM, GAP, GAP_SM, ICON_LG, PAD, RADIUS, RADIUS_SM, TEXT_LG,
+    TEXT_LINE_HEIGHT, TEXT_MD, TEXT_SM, TINY_H,
 };
 use super::theme::AppTokens;
 use crate::resource::icons::Icon;
@@ -39,7 +39,7 @@ pub fn primary_icon(
     primary_base(id, t, on_click)
         .h(px(32.))
         .px(px(super::metrics::PAD_X))
-        .text_size(px(13.))
+        .text_size(px(TEXT_LG))
         .gap(px(GAP))
         .child(svg_icon(icon, ICON_LG, t.primary_fg))
         .child(label.clone().test_text(label))
@@ -270,6 +270,7 @@ pub fn danger(
         .text_color(t.error)
         .font_family(t.sans.clone())
         .text_size(px(TEXT_MD))
+        .line_height(relative(TEXT_LINE_HEIGHT))
         .cursor_pointer()
         .hover(|s| s.bg(t.error_bg).border_color(t.error_border))
         .press_feedback(t.danger_pressed)
@@ -377,9 +378,11 @@ mod tests {
                 let dy = f32::from(label.bounds().center().y - button.center().y).abs();
                 assert!(dx <= 1.0, "{tone}: 水平不居中 dx={dx}");
                 assert!(dy <= 1.0, "{tone}: 垂直不居中 dy={dy}");
-                // 行高覆盖必须生效：文字盒 = 11px * 1.35 ≈ 14.9，若仍是 11 说明被 Button 根默认覆盖。
                 let lh = f32::from(label.bounds().size.height);
-                assert!(lh > 13.0, "{tone}: line_height 覆盖未生效，文字盒高 {lh}");
+                assert!(
+                    (lh - TEXT_SM * TEXT_LINE_HEIGHT).abs() <= 1.,
+                    "{tone}: 文字盒高 {lh}"
+                );
             }
         });
     }
