@@ -948,7 +948,7 @@ impl DevicePage {
             .cursor_pointer()
             .text_size(px(metrics::TEXT_MD))
             .font_family(t.sans.clone())
-            .text_color(if active { t.primary } else { t.text_weak })
+            .text_color(if active { t.selected_fg } else { t.text_weak })
             .when(!active, |d| d.hover(|s| s.text_color(t.text_secondary)))
             .press_feedback(t.pressed)
             .on_click(on_click)
@@ -961,7 +961,7 @@ impl DevicePage {
                         .right_0()
                         .bottom(px(-1.))
                         .h(px(2.))
-                        .bg(t.primary),
+                        .bg(t.selected_fg),
                 )
             })
             .test_support()

@@ -68,11 +68,11 @@ pub struct AppTokens {
     pub chrome_bg: Hsla,
     pub rail_hover: Hsla,
     pub rail_selected: Hsla,
-    pub rail_selected_fg: Hsla,
     pub inspector_bg: Hsla,
     pub input_bg: Hsla,
     pub hover: Hsla,
     pub selected: Hsla,
+    pub selected_fg: Hsla,
     pub pressed: Hsla,
     pub primary_pressed: Hsla,
     pub danger_pressed: Hsla,
@@ -128,11 +128,11 @@ impl AppTokens {
             chrome_bg: c(0x0a0c0e),
             rail_hover: c(0x14181c),
             rail_selected: c(0x191e23),
-            rail_selected_fg: c(0xf2a93b),
             inspector_bg: c(0x0c0f11),
             input_bg: c(0x0b0e10),
             hover: c(0x14181c),
             selected: c(0x191e23),
+            selected_fg: c(0xf2a93b),
             pressed: c(0x252d35),
             primary_pressed: c(0xd99128),
             danger_pressed: c(0x542a26),
@@ -185,11 +185,11 @@ impl AppTokens {
             chrome_bg: c(0xefede8),
             rail_hover: c(0xe3e0da),
             rail_selected: c(0xf6dfb6),
-            rail_selected_fg: c(0x804600),
             inspector_bg: c(0xf2f0ea),
             input_bg: c(0xf7f6f3),
             hover: c(0xeceae4),
             selected: c(0xf0ede6),
+            selected_fg: c(0x804600),
             pressed: c(0xdcd7cc),
             primary_pressed: c(0xd99128),
             danger_pressed: c(0xff9a90).alpha(0.24),
@@ -376,7 +376,7 @@ mod tests {
         let t = AppTokens::dark();
         assert_eq!(t.rail_hover, t.hover);
         assert_eq!(t.rail_selected, t.selected);
-        assert_eq!(t.rail_selected_fg, t.primary);
+        assert_eq!(t.selected_fg, t.primary);
         assert_eq!(t.primary_fg, c(0x0d0f11));
         assert_eq!(t.error_border, c(0x6b2f2c));
     }
@@ -390,7 +390,7 @@ mod tests {
         assert_eq!(t.chrome_bg, c(0xefede8));
         assert_eq!(t.rail_hover, c(0xe3e0da));
         assert_eq!(t.rail_selected, c(0xf6dfb6));
-        assert_eq!(t.rail_selected_fg, c(0x804600));
+        assert_eq!(t.selected_fg, c(0x804600));
         assert_eq!(t.hover, c(0xeceae4));
         assert_eq!(t.selected, c(0xf0ede6));
         assert_eq!(t.border_strong, c(0xd9d4c9));

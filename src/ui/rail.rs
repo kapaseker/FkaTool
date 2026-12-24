@@ -38,7 +38,7 @@ pub fn rail_item(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let group: SharedString = id.into();
-    let fg = if active { t.rail_selected_fg } else { t.text_weak };
+    let fg = if active { t.selected_fg } else { t.text_weak };
     gpui::div()
         .id(ElementId::Name(group.clone().into()))
         .group(group.clone())
@@ -86,7 +86,7 @@ pub fn rail_item(
                     .bottom(px(11.))
                     .w(px(2.))
                     .rounded(px(RADIUS_XS))
-                    .bg(t.rail_selected_fg),
+                    .bg(t.selected_fg),
             )
         })
         .test_support()
