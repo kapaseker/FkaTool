@@ -17,6 +17,7 @@ pub enum SettingsText {
     AboutDesc,
     AboutVersion,
     AboutFont,
+    AboutFontNotice,
     ExperimentalTitle,
     RestartApp,
 }
@@ -36,6 +37,7 @@ impl SettingsText {
         SettingsText::AboutDesc,
         SettingsText::AboutVersion,
         SettingsText::AboutFont,
+        SettingsText::AboutFontNotice,
         SettingsText::ExperimentalTitle,
         SettingsText::RestartApp,
     ];
@@ -56,6 +58,7 @@ impl TextEntry for SettingsText {
             SettingsText::AboutDesc => "描述",
             SettingsText::AboutVersion => "版本号",
             SettingsText::AboutFont => "字体",
+            SettingsText::AboutFontNotice => "本软件使用 MiSans 字体，字体版权归小米所有。",
             SettingsText::ExperimentalTitle => "实验性",
             SettingsText::RestartApp => "重启应用",
         }

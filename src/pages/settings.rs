@@ -177,7 +177,8 @@ impl Render for SettingsPage {
             ))
             .child(panel::kv(
                 text::text(SettingsText::AboutFont),
-                "MiSans".test_text("MiSans"),
+                text::text(SettingsText::AboutFontNotice)
+                    .test_text(text::text(SettingsText::AboutFontNotice)),
                 &t,
                 false,
             ));
@@ -278,7 +279,10 @@ mod tests {
                 &texts,
                 env!("CARGO_PKG_DESCRIPTION")
             ));
-            assert!(crate::resource::text::has(&texts, "MiSans"));
+            assert!(crate::resource::text::has(
+                &texts,
+                "本软件使用 MiSans 字体，字体版权归小米所有。"
+            ));
             assert!(crate::resource::text::has(&texts, "重启应用"));
         })
         .unwrap();
