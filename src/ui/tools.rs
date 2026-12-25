@@ -1,22 +1,22 @@
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::DialogChangeReason;
 use gpui_kit::gpui::prelude::FluentBuilder;
 use gpui_kit::gpui::{
     self, AnyElement, App, ClickEvent, Context, FocusHandle, InteractiveElement, IntoElement,
-    ParentElement, Pixels, ScrollHandle, StatefulInteractiveElement, Styled, Task, Window, px,
-    relative,
+    ParentElement, Pixels, ScrollHandle, StatefulInteractiveElement, Styled, Window, px, relative,
 };
 
 use super::{
     button, dialog, metrics, scrollbar,
     state::LoadState,
-    status_bar::{RotPhase, ToolBadge},
+    status_bar::ToolBadge,
     theme,
 };
 use crate::resource::{
     icons::Icon,
+    strings,
     text::{self, CommonText, ShellText},
 };
 
@@ -29,14 +29,15 @@ pub struct ToolStatus {
 }
 
 impl ToolStatus {
-    /// 状态栏轮播用的一行文案：`adb 1.0.41`、缺失时 `git -`。
-    pub(crate) fn label(&self) -> String {
-        match &self.version {
-            Some(version) => text::format(
-                ShellText::ToolVersion,
-                &[("tool", self.name), ("version", version)],
-            ),
-            None => text::format(ShellText::ToolUnknown, &[("tool", self.name)]),
+    /// 状态栏右下角使用的两位大写缩写。
+    pub(crate) fn abbr(&self) -> &'static str {
+        match self.name {
+            strings::TOOL_ADB => "AD",
+            strings::TOOL_KEYTOOL => "KT",
+            strings::TOOL_APKSIGNER => "AS",
+            strings::TOOL_AAPT2 => "A2",
+            strings::TOOL_GIT => "GT",
+            _ => "??",
         }
     }
 }
@@ -50,7 +51,7 @@ impl ToolReport {
         self.items
             .iter()
             .map(|item| ToolBadge {
-                label: item.label().into(),
+                abbr: item.abbr(),
                 ok: item.ok,
             })
             .collect()
@@ -71,57 +72,6 @@ impl ToolReport {
             .collect::<Vec<_>>()
             .join(" · ");
         text::format(ShellText::ToolsDetected, &[("summary", &summary)])
-    }
-}
-
-pub struct ToolRotation {
-    pub index: usize,
-    pub phase: RotPhase,
-}
-
-/// 每个徽章在状态栏轮播位的总周期（毫秒），含淡入淡出。
-const BADGE_CYCLE_MS: u64 = 3200;
-
-impl ToolRotation {
-    pub fn new() -> Self {
-        Self {
-            index: 0,
-            phase: RotPhase::Idle,
-        }
-    }
-
-    pub fn start<V: 'static>(state: fn(&mut V) -> &mut Self, cx: &mut Context<V>) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            // 每个徽章占用轮播位的总周期恒定 = BADGE_CYCLE_MS：
-            // 静置 + 淡出（ANIM_MS）= 3200ms；淡入动画与下一段静置并行，不另占时间。
-            let delay = Duration::from_millis(BADGE_CYCLE_MS - super::metrics::ANIM_MS);
-            loop {
-                cx.background_executor().timer(delay).await;
-                if this
-                    .update(cx, |this, cx| {
-                        state(this).phase = RotPhase::FadingOut;
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_millis(super::metrics::ANIM_MS))
-                    .await;
-                if this
-                    .update(cx, |this, cx| {
-                        let state = state(this);
-                        state.index += 1;
-                        state.phase = RotPhase::FadingIn;
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
     }
 }
 

@@ -29,7 +29,7 @@ use crate::{
         self, metrics, rail,
         state::LoadState,
         status_bar, toast,
-        tools::{ToolReport, ToolRotation, ToolStatus, ToolsDialog},
+        tools::{ToolReport, ToolStatus, ToolsDialog},
     },
 };
 
@@ -61,8 +61,6 @@ struct BrowserFrame {
     settings: Entity<SettingsPage>,
     tools: LoadState<ToolReport>,
     tools_dialog: ToolsDialog,
-    rotation: ToolRotation,
-    _rotation_task: Task<()>,
     tools_task: Option<Task<()>>,
 }
 
@@ -205,8 +203,6 @@ impl Render for BrowserFrame {
             .child(status_bar::status_bar(
                 &t,
                 &badges,
-                self.rotation.index,
-                self.rotation.phase,
                 status_bar::DeviceStatus {
                     label: device_label,
                     connected: device_connected,
@@ -339,11 +335,6 @@ pub fn start() {
                                 apk,
                                 tools: LoadState::Ready(demo_tools()),
                                 tools_dialog: ToolsDialog::new(cx),
-                                rotation: ToolRotation::new(),
-                                _rotation_task: ToolRotation::start(
-                                    |frame| &mut frame.rotation,
-                                    cx,
-                                ),
                                 tools_task: None,
                             }
                         })

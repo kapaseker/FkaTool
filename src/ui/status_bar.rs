@@ -1,32 +1,20 @@
 use crate::ui::interaction::PressFeedbackExt;
 
-use std::time::Duration;
-
 use gpui_kit::TestSupportExt;
 use gpui_kit::base::Button;
 use gpui_kit::gpui::{
-    self, Animation, AnimationExt, App, ClickEvent, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, ease_in_out, px,
+    self, App, ClickEvent, InteractiveElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, px,
 };
 
-use super::metrics::{ANIM_MS, GAP_SM, PAD, STATUS_H, TEXT_LINE_HEIGHT, TEXT_XS};
+use super::metrics::{GAP, GAP_SM, PAD, RADIUS_SM, STATUS_H, TEXT_LINE_HEIGHT, TEXT_XS};
 use super::theme::AppTokens;
-use crate::resource::strings;
 use crate::resource::text::{self, ShellText};
 
-/// 状态栏左侧轮播的一项：`adb 1.0.41` 这样的标签 + 可用性。
+/// 状态栏右下角的一项工具状态：两位大写缩写 + 是否可用。
 pub struct ToolBadge {
-    pub label: SharedString,
+    pub abbr: &'static str,
     pub ok: bool,
-}
-
-/// 轮播过渡阶段。统一过渡时长 `metrics::ANIM_MS`：淡出 → 换文案与状态点 → 淡入；
-/// `Idle` 用于首次渲染，避免开机时文字从透明淡入。
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RotPhase {
-    Idle,
-    FadingOut,
-    FadingIn,
 }
 
 /// 状态栏设备区域：由设备页状态推导的文案 + 是否已连接（圆点色）。
@@ -35,58 +23,15 @@ pub struct DeviceStatus {
     pub connected: bool,
 }
 
-/// 24px 状态栏：左侧轮播各工具状态（点击打开工具可用性）、当前设备（点击打开设备弹窗）、右侧版本。
+/// 24px 状态栏：左侧当前设备（点击打开设备弹窗），右侧静态工具状态缩写（点击打开工具可用性）与版本。
 pub fn status_bar(
     t: &AppTokens,
     badges: &[ToolBadge],
-    index: usize,
-    phase: RotPhase,
     device: DeviceStatus,
     on_tools_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_device_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Div {
-    let cycle = if badges.is_empty() {
-        0
-    } else {
-        index % badges.len()
-    };
-    let (dot, label) = match badges.get(cycle) {
-        Some(badge) => (
-            if badge.ok { t.success } else { t.error },
-            badge.label.clone(),
-        ),
-        // 还没探测完：先占位显示 adb，圆点用未探测的弱色。
-        None => (
-            t.text_dim,
-            SharedString::from(text::format(
-                ShellText::ToolUnknown,
-                &[("tool", strings::TOOL_ADB)],
-            )),
-        ),
-    };
-
-    let label = gpui::div()
-        .text_size(px(TEXT_XS))
-        .line_height(gpui::relative(TEXT_LINE_HEIGHT))
-        .font_family(t.sans.clone())
-        .whitespace_nowrap()
-        .child(label);
-
-    let label = match phase {
-        RotPhase::Idle => label.into_any_element(),
-        RotPhase::FadingOut | RotPhase::FadingIn => {
-            let fading_out = phase == RotPhase::FadingOut;
-            label
-                .with_animation(
-                    format!("tool-rot-{}-{cycle}", if fading_out { "out" } else { "in" }),
-                    Animation::new(Duration::from_millis(ANIM_MS)).with_easing(ease_in_out),
-                    move |el, delta| el.opacity(if fading_out { 1. - delta } else { delta }),
-                )
-                .into_any_element()
-        }
-    };
-
-    // 当前设备：圆点 + 状态文案/序列号，点击打开设备选择弹窗；行高与工具轮播一致。
+    // 当前设备：圆点 + 状态文案/序列号，点击打开设备选择弹窗。
     let device_text = device.label;
     let device_dot = if device.connected {
         t.success
@@ -118,6 +63,55 @@ pub fn status_bar(
         )
         .test_support();
 
+    // 工具状态：探测完成前整组隐藏，可用/不可用沿用弹窗的 success/error 颜色。
+    let hover_color = t.text;
+    let tools_group = (!badges.is_empty()).then(|| {
+        let group: SharedString = "status-tools".into();
+        let label = badges
+            .iter()
+            .map(|badge| badge.abbr)
+            .collect::<Vec<_>>()
+            .join(" ");
+        Button::new("status-tools")
+            .accessibility_label(label)
+            .group(group.clone())
+            .flex()
+            .items_center()
+            // gpui_base 的 Button 默认居中，工具组是贴左开始排布。
+            .justify_start()
+            .gap(px(GAP))
+            // 按下底色与工具弹窗 tag 同高（18）并带 3px 圆角，左右留白让底色不贴字。
+            .h(px(18.))
+            .px(px(GAP_SM))
+            .rounded(px(RADIUS_SM))
+            .cursor_pointer()
+            .press_feedback(t.pressed)
+            .on_click(on_tools_click)
+            .children(badges.iter().map(|badge| {
+                let color = if badge.ok { t.success } else { t.error };
+                gpui::div()
+                    .text_size(px(TEXT_XS))
+                    .line_height(gpui::relative(TEXT_LINE_HEIGHT))
+                    .font_family(t.sans.clone())
+                    .whitespace_nowrap()
+                    .text_color(color)
+                    .group_hover(group.clone(), move |s| s.text_color(hover_color))
+                    .child(badge.abbr)
+            }))
+    });
+
+    let version = gpui::div()
+        .text_size(px(TEXT_XS))
+        .font_family(t.sans.clone())
+        .text_color(t.text_dim)
+        .child(SharedString::from(text::format(
+            ShellText::AppVersion,
+            &[
+                ("app", text::text(ShellText::AppTitle)),
+                ("version", env!("CARGO_PKG_VERSION")),
+            ],
+        )));
+
     gpui::div()
         .flex()
         .items_center()
@@ -128,56 +122,28 @@ pub fn status_bar(
         .bg(t.chrome_bg)
         .border_t_1()
         .border_color(t.border)
+        .child(device_item)
         .child(
-            // 左侧一组：工具轮播 + 当前设备（原型 gap 18px）。
             gpui::div()
                 .flex()
                 .items_center()
-                .gap(px(18.))
-                .min_w(px(0.))
-                .child(
-                    Button::new("status-tools")
-                        .flex()
-                        .items_center()
-                        // gpui_base 的 Button 默认居中，原型是贴左开始排布。
-                        .justify_start()
-                        .gap(px(GAP_SM))
-                        .h_full()
-                        .min_w(px(132.))
-                        .cursor_pointer()
-                        .text_color(t.text_dim)
-                        .hover(|s| s.text_color(t.text_secondary))
-                        .press_feedback(t.pressed)
-                        .on_click(on_tools_click)
-                        .child(gpui::div().size(px(6.)).rounded_full().bg(dot))
-                        .child(label),
-                )
-                .child(device_item),
-        )
-        .child(
-            gpui::div()
-                .text_size(px(TEXT_XS))
-                .font_family(t.sans.clone())
-                .text_color(t.text_dim)
-                .child(SharedString::from(text::format(
-                    ShellText::AppVersion,
-                    &[
-                        ("app", text::text(ShellText::AppTitle)),
-                        ("version", env!("CARGO_PKG_VERSION")),
-                    ],
-                ))),
+                // 工具组自带 6px 右内边距，与版本号之间留 6px 使末字母到版本号仍为 12px。
+                .gap(px(GAP_SM))
+                .children(tools_group)
+                .child(version),
         )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DeviceStatus, RotPhase, status_bar};
+    use super::{DeviceStatus, ToolBadge, status_bar};
     use crate::ui::theme;
     use gpui_kit::TestAppContext;
     use gpui_kit::gpui::{Context, IntoElement, Render, Window};
     use gpui_kit::test::TestWindowExt;
 
     struct Fixture {
+        badges: Vec<ToolBadge>,
         device: DeviceStatus,
     }
 
@@ -186,9 +152,7 @@ mod tests {
             let t = theme::app(cx);
             status_bar(
                 &t,
-                &[],
-                0,
-                RotPhase::Idle,
+                &self.badges,
                 DeviceStatus {
                     label: self.device.label.clone(),
                     connected: self.device.connected,
@@ -199,10 +163,15 @@ mod tests {
         }
     }
 
+    fn badge(abbr: &'static str, ok: bool) -> ToolBadge {
+        ToolBadge { abbr, ok }
+    }
+
     #[gpui_kit::test]
     fn status_bar_shows_current_device_serial(cx: &mut TestAppContext) {
         cx.update(crate::ui::init);
         let (_view, cx) = cx.add_window_view(|_, _| Fixture {
+            badges: Vec::new(),
             device: DeviceStatus {
                 label: "emulator-5554".into(),
                 connected: true,
@@ -218,6 +187,7 @@ mod tests {
     fn status_bar_shows_placeholder_without_device(cx: &mut TestAppContext) {
         cx.update(crate::ui::init);
         let (_view, cx) = cx.add_window_view(|_, _| Fixture {
+            badges: Vec::new(),
             device: DeviceStatus {
                 label: crate::resource::text::text(crate::resource::text::ShellText::DeviceNone)
                     .into(),
@@ -227,6 +197,43 @@ mod tests {
         cx.update(|window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("status-device").label(), Some("请连接设备"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn status_bar_shows_tool_abbreviations_only_when_ready(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (_view, cx) = cx.add_window_view(|_, _| Fixture {
+            badges: vec![
+                badge("AD", true),
+                badge("KT", true),
+                badge("AS", true),
+                badge("A2", false),
+                badge("GT", true),
+            ],
+            device: DeviceStatus {
+                label: "emulator-5554".into(),
+                connected: true,
+            },
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("status-tools").label(),
+                Some("AD KT AS A2 GT")
+            );
+        });
+
+        let (_view, cx) = cx.add_window_view(|_, _| Fixture {
+            badges: Vec::new(),
+            device: DeviceStatus {
+                label: "emulator-5554".into(),
+                connected: true,
+            },
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("status-tools").is_none());
         });
     }
 }

@@ -17,7 +17,7 @@ use crate::resource::text::{self, ShellText};
 use crate::resource::{icons::Icon, strings};
 use crate::ui::state::LoadState;
 pub use crate::ui::tools::{ToolReport, ToolStatus};
-use crate::ui::tools::{ToolRotation, ToolsDialog};
+use crate::ui::tools::ToolsDialog;
 use crate::ui::{metrics, rail, status_bar, theme, title_bar, toast};
 
 /// 常驻页面路由。无 NavStack，页内结构全部由各页面实体自己持有。
@@ -152,8 +152,6 @@ pub struct AppShell {
     repo_page: Entity<RepoPage>,
     settings_page: Entity<SettingsPage>,
     tools_task: Option<Task<()>>,
-    rotation: ToolRotation,
-    _rot_task: Option<Task<()>>,
     /// `--ui-test` 注入脚本句柄，丢弃即取消。
     _ui_test_task: Option<Task<()>>,
 }
@@ -183,8 +181,6 @@ impl AppShell {
                 .new(|cx| RepoPage::new(Arc::new(NativeRepoBackend::new(db.clone())), window, cx)),
             settings_page: cx.new(|cx| SettingsPage::native(db, window, cx)),
             tools_task: None,
-            rotation: ToolRotation::new(),
-            _rot_task: None,
             _ui_test_task,
         };
         this.device_page.update(cx, |page, cx| page.on_activate(cx));
@@ -204,7 +200,6 @@ impl AppShell {
         })
         .detach();
         this.refresh_tools(false, cx);
-        this._rot_task = Some(ToolRotation::start(|shell| &mut shell.rotation, cx));
         this
     }
 
@@ -406,8 +401,6 @@ impl gpui::Render for AppShell {
             .child(status_bar::status_bar(
                 &t,
                 &badges,
-                self.rotation.index,
-                self.rotation.phase,
                 status_bar::DeviceStatus {
                     label: device_label,
                     connected: device_connected,
@@ -445,7 +438,7 @@ mod tests {
         }
     }
 
-    /// 外壳文案必须走文字资源：rail 导航项与状态栏工具轮播的渲染结果。
+    /// 外壳文案必须走文字资源：rail 导航项；状态栏工具缩写与弹窗工具清单一致。
     #[test]
     fn shell_labels_come_from_text_resources() {
         assert_eq!(
@@ -460,16 +453,25 @@ mod tests {
             ["设备", "启动", "APK", "仓库", "设置"]
         );
 
-        let status = |version: Option<&str>| {
+        let abbr = |name: &'static str| {
             ToolStatus {
-                name: "adb",
-                ok: version.is_some(),
+                name,
+                ok: true,
                 path: String::new(),
-                version: version.map(str::to_string),
+                version: None,
             }
-            .label()
+            .abbr()
         };
-        assert_eq!(status(Some("1.0.41")), "adb 1.0.41");
-        assert_eq!(status(None), "adb -");
+        assert_eq!(
+            [
+                crate::resource::strings::TOOL_ADB,
+                crate::resource::strings::TOOL_KEYTOOL,
+                crate::resource::strings::TOOL_APKSIGNER,
+                crate::resource::strings::TOOL_AAPT2,
+                crate::resource::strings::TOOL_GIT,
+            ]
+            .map(abbr),
+            ["AD", "KT", "AS", "A2", "GT"]
+        );
     }
 }

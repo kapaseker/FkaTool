@@ -20,10 +20,6 @@ pub enum ShellText {
     ToolsLoading,
     /// 刷新工具后的 toast 汇总。
     ToolsDetected,
-    /// 状态栏轮播项（探测成功带版本）：`adb 1.0.41`。
-    ToolVersion,
-    /// 状态栏轮播项（无版本/未探测）：`adb -`。
-    ToolUnknown,
     Installed,
     NotInstalled,
     /// 状态栏设备区域：首次扫描未返回。
@@ -48,8 +44,6 @@ impl ShellText {
         ShellText::ToolsTitle,
         ShellText::ToolsLoading,
         ShellText::ToolsDetected,
-        ShellText::ToolVersion,
-        ShellText::ToolUnknown,
         ShellText::Installed,
         ShellText::NotInstalled,
         ShellText::DeviceConnecting,
@@ -72,8 +66,6 @@ impl TextEntry for ShellText {
             ShellText::ToolsTitle => "工具可用性",
             ShellText::ToolsLoading => "正在检测工具...",
             ShellText::ToolsDetected => "检测完成：{summary}",
-            ShellText::ToolVersion => "{tool} {version}",
-            ShellText::ToolUnknown => "{tool} -",
             ShellText::Installed => " ✓",
             ShellText::NotInstalled => " ×",
             ShellText::DeviceConnecting => "连接中",
@@ -87,8 +79,6 @@ impl TextEntry for ShellText {
         match self {
             ShellText::AppVersion => &["app", "version"],
             ShellText::ToolsDetected => &["summary"],
-            ShellText::ToolVersion => &["tool", "version"],
-            ShellText::ToolUnknown => &["tool"],
             _ => &[],
         }
     }
@@ -111,17 +101,9 @@ mod tests {
         assert_falls_back_to_zh(ShellText::ALL);
     }
 
-    /// 状态栏轮播模板的渲染结果与迁移前逐字一致。
+    /// 工具弹窗汇总模板渲染结果。
     #[test]
     fn tool_label_templates_render() {
-        assert_eq!(
-            format(
-                ShellText::ToolVersion,
-                &[("tool", "adb"), ("version", "1.0.41")]
-            ),
-            "adb 1.0.41"
-        );
-        assert_eq!(format(ShellText::ToolUnknown, &[("tool", "git")]), "git -");
         assert_eq!(
             format(ShellText::ToolsDetected, &[("summary", "adb ✓ · git ✗")]),
             "检测完成：adb ✓ · git ✗"
