@@ -23,6 +23,9 @@ pub struct DeviceStatus {
     pub connected: bool,
 }
 
+/// 工具状态缩写静置时不透明度：保留 success/error 色相，压低亮度避免抢眼；hover 恢复全不透明。
+const TOOL_BADGE_ALPHA: f32 = 0.7;
+
 /// 24px 状态栏：左侧当前设备（点击打开设备弹窗），右侧静态工具状态缩写（点击打开工具可用性）与版本。
 pub fn status_bar(
     t: &AppTokens,
@@ -63,8 +66,7 @@ pub fn status_bar(
         )
         .test_support();
 
-    // 工具状态：探测完成前整组隐藏，可用/不可用沿用弹窗的 success/error 颜色。
-    let hover_color = t.text;
+    // 工具状态：探测完成前整组隐藏，可用/不可用沿用弹窗的 success/error 颜色并降低不透明度。
     let tools_group = (!badges.is_empty()).then(|| {
         let group: SharedString = "status-tools".into();
         let label = badges
@@ -88,14 +90,14 @@ pub fn status_bar(
             .press_feedback(t.pressed)
             .on_click(on_tools_click)
             .children(badges.iter().map(|badge| {
-                let color = if badge.ok { t.success } else { t.error };
+                let base = if badge.ok { t.success } else { t.error };
                 gpui::div()
                     .text_size(px(TEXT_XS))
                     .line_height(gpui::relative(TEXT_LINE_HEIGHT))
                     .font_family(t.sans.clone())
                     .whitespace_nowrap()
-                    .text_color(color)
-                    .group_hover(group.clone(), move |s| s.text_color(hover_color))
+                    .text_color(base.alpha(TOOL_BADGE_ALPHA))
+                    .group_hover(group.clone(), move |s| s.text_color(base))
                     .child(badge.abbr)
             }))
     });
