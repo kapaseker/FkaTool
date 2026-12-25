@@ -1062,25 +1062,24 @@ impl FilesTab {
         let dir = self.directory.path.clone();
         let path = row.as_ref().map(|target| target.path.clone());
         let mut can_delete = false;
-        let mut actions = Vec::new();
+        let mut immediate = Vec::new();
         let target = if let Some(target) = row {
-            actions.push(FileAction::CopyPath);
+            immediate.push(FileAction::CopyPath);
             let key = (serial.clone(), target.path.clone());
             if target.is_apk && !self.installing.contains(&key) {
-                actions.push(FileAction::Install);
+                immediate.push(FileAction::Install);
             }
             can_delete = !target.parent_write_denied && !self.deleting.contains(&key);
             let top = self.list_top.get();
             let row_h = px(metrics::TABLE_ROW_H);
             let n = ((mouse.y - top) / row_h).max(0.).floor();
             self.menu_pos = Some(point(mouse.x, top + row_h * (n + 1.)));
-            let mut immediate = actions.clone();
             if can_delete {
                 immediate.push(FileAction::Delete);
             }
             self.menu = Some(FileMenu {
                 target: target.clone(),
-                actions: immediate,
+                actions: immediate.clone(),
             });
             cx.notify();
             target
@@ -1107,6 +1106,8 @@ impl FilesTab {
                 let Ok(access) = access else {
                     return;
                 };
+                // 纯追加：异步检查返回的项只追加到菜单末尾，已显示项的位置不变。
+                let mut actions = immediate;
                 if !actions.is_empty() {
                     if access.pull {
                         actions.push(FileAction::Pull);
@@ -1119,14 +1120,11 @@ impl FilesTab {
                             actions.push(FileAction::Select(FileOperation::Move));
                         }
                     }
-                    if can_delete {
-                        actions.push(FileAction::Delete);
-                    }
                 }
                 if access.writable
                     && let Some(paste) = paste
                 {
-                    actions.insert(0, paste);
+                    actions.push(paste);
                 }
                 if actions.is_empty() {
                     return;
@@ -1607,7 +1605,7 @@ fn context_menu(
             let (id, icon, label) = match action {
                 FileAction::CopyPath => (
                     "files-menu-copy-path",
-                    Icon::Copy,
+                    Icon::CopyPath,
                     text::text(DeviceText::CopyPath),
                 ),
                 FileAction::Install => (
@@ -2971,13 +2969,22 @@ mod tests {
         cx: &mut gpui_kit::TestAppContext,
     ) {
         let (window, tab, backend) = setup(cx);
-        drive(cx, window, |w, cx| right_click(w, "files-entry-a.txt", cx));
+        // 首帧只显示同步项（复制路径、删除）；异步项返回后追加在末尾，已有项位置不变。
+        let delete_y = drive(cx, window, |w, cx| {
+            right_click(w, "files-entry-a.txt", cx);
+            let y = |id| w.find(id).bounds().origin.y;
+            assert!(y("files-menu-copy-path") < y("files-menu-delete"));
+            assert!(w.try_find("files-menu-pull").is_none());
+            y("files-menu-delete")
+        });
         cx.run_until_parked();
         drive(cx, window, |w, cx| {
             let y = |id| w.find(id).bounds().origin.y;
+            assert_eq!(y("files-menu-delete"), delete_y);
+            assert!(y("files-menu-copy-path") < y("files-menu-delete"));
+            assert!(y("files-menu-delete") < y("files-menu-pull"));
             assert!(y("files-menu-pull") < y("files-menu-copy"));
             assert!(y("files-menu-copy") < y("files-menu-move"));
-            assert!(y("files-menu-move") < y("files-menu-delete"));
             w.click("files-menu-move", cx);
         });
         cx.update(|cx| {
@@ -2995,10 +3002,9 @@ mod tests {
             cx.run_until_parked();
             drive(cx, window, |w, cx| {
                 assert!(w.try_find("files-menu-copy-here").is_none());
-                assert!(
-                    w.find("files-menu-move-here").bounds().origin.y
-                        < w.find("files-menu-copy-path").bounds().origin.y
-                );
+                let y = |id| w.find(id).bounds().origin.y;
+                assert!(y("files-menu-copy-path") < y("files-menu-move"));
+                assert!(y("files-menu-move") < y("files-menu-move-here"));
                 w.click("files-menu-move-here", cx);
             });
             cx.run_until_parked();
@@ -3134,7 +3140,7 @@ mod tests {
             drive(cx, window, |w, cx| {
                 assert!(
                     w.find("files-menu-delete").bounds().origin.y
-                        > w.find("files-menu-pull").bounds().origin.y
+                        < w.find("files-menu-pull").bounds().origin.y
                 );
                 w.click("files-menu-delete", cx);
             });
