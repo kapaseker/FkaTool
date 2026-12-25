@@ -8,10 +8,10 @@ use crate::{
     apk::example,
     device::{
         AppIcon, AppInventoryReporter, AppInventoryUpdate, DeviceBackend, DeviceFile, DeviceInfo,
-        DevicePermission, DeviceProp, DeviceState, DeviceTask, DiskInfo, InstalledApp, MemCategory,
-        ProcessApps, ProcessDetail, ProcessInfo, PullSource, RestartOutcome, RestartableApp,
-        RuntimeInfo, SignatureInfo, StopOutcome, TransferCancel, TransferFailure, TransferProgress,
-        TransferReport, TransferReporter,
+        DevicePermission, DeviceProp, DeviceState, DeviceTask, DiskInfo, FileAccess, FileOperation,
+        FileOutcome, InstalledApp, MemCategory, ProcessApps, ProcessDetail, ProcessInfo,
+        PullSource, RestartOutcome, RestartableApp, RuntimeInfo, SignatureInfo, StopOutcome,
+        TransferCancel, TransferFailure, TransferProgress, TransferReport, TransferReporter,
     },
 };
 
@@ -54,7 +54,7 @@ pub struct DemoDeviceBackend {
     pub signature: Mutex<Scenario>,
     pub disks: Mutex<Scenario>,
     pub files: Mutex<Scenario>,
-    deleted: Mutex<Vec<(String, String)>>,
+    trees: Mutex<HashMap<String, HashMap<String, DeviceFile>>>,
     pub apps: Mutex<Scenario>,
     pub app_names_loading: Mutex<bool>,
     pub transfer_failure: Mutex<bool>,
@@ -127,6 +127,66 @@ impl DemoDeviceBackend {
             Ok(report)
         })
     }
+}
+
+fn in_tree(path: &str, root: &str) -> bool {
+    path == root
+        || path
+            .strip_prefix(root)
+            .is_some_and(|suffix| suffix.starts_with('/'))
+}
+
+fn demo_writable(dir: &str) -> bool {
+    in_tree(dir, "/sdcard")
+}
+
+fn demo_tree() -> HashMap<String, DeviceFile> {
+    let mut tree = HashMap::new();
+    let mut add = |dir: &str, entries: &[(&str, bool, u64)]| {
+        for (index, &(name, is_dir, size)) in entries.iter().enumerate() {
+            tree.insert(
+                format!("{}/{name}", dir.trim_end_matches('/')),
+                DeviceFile {
+                    parent_write_denied: !demo_writable(dir),
+                    name: name.into(),
+                    is_dir,
+                    size,
+                    modified: 1_795_551_000 + index as i64 * 60,
+                    modified_text: format!("2026-11-24 10:{index:02}:00"),
+                    permissions: if is_dir { "drwxr-xr-x" } else { "-rw-r--r--" }.into(),
+                },
+            );
+        }
+    };
+    add(
+        "/",
+        &[
+            ("sdcard", true, 0),
+            ("data", true, 0),
+            ("system", true, 0),
+            (".hidden", false, 128),
+        ],
+    );
+    add(
+        "/sdcard",
+        &[
+            ("Download", true, 0),
+            ("DCIM", true, 0),
+            ("Documents", true, 0),
+            ("说明.txt", false, 2048),
+        ],
+    );
+    add(
+        "/sdcard/Download",
+        &[
+            ("demo.apk", false, 14_680_064),
+            ("invalid.apk", false, 1024),
+            ("文件 名称.txt", false, 256),
+        ],
+    );
+    add("/sdcard/DCIM", &[("Camera", true, 0)]);
+    add("/system", &[("build.prop", false, 8765), ("app", true, 0)]);
+    tree
 }
 
 impl DeviceBackend for DemoDeviceBackend {
@@ -416,64 +476,18 @@ impl DeviceBackend for DemoDeviceBackend {
                 Scenario::Empty => return Ok(Vec::new()),
                 Scenario::Normal => {}
             }
-            let deleted = self.deleted.lock().unwrap();
-            let removed = |path: &str| {
-                deleted.iter().any(|(device, dir)| {
-                    device == serial
-                        && (path == dir
-                            || path
-                                .strip_prefix(dir)
-                                .is_some_and(|rest| rest.starts_with('/')))
-                })
-            };
-            if removed(path) {
-                return Err("目录不存在".into());
+            if path == "/data" {
+                return Err("无法访问 /data：权限不足".into());
             }
-            let entries: &[(&str, bool, u64)] = match path {
-                "/" => &[
-                    ("sdcard", true, 0),
-                    ("data", true, 0),
-                    ("system", true, 0),
-                    (".hidden", false, 128),
-                ],
-                "/sdcard" => &[
-                    ("Download", true, 0),
-                    ("DCIM", true, 0),
-                    ("Documents", true, 0),
-                    ("说明.txt", false, 2048),
-                ],
-                "/sdcard/Download" => &[
-                    ("demo.apk", false, 14_680_064),
-                    ("invalid.apk", false, 1024),
-                    ("文件 名称.txt", false, 256),
-                ],
-                "/sdcard/DCIM" => &[("Camera", true, 0)],
-                "/system" => &[("build.prop", false, 8765), ("app", true, 0)],
-                "/data" => return Err("无法访问 /data：权限不足".into()),
-                "/sdcard/Documents" | "/sdcard/DCIM/Camera" | "/system/app" => &[],
-                "/sdcard/说明.txt"
-                | "/sdcard/Download/demo.apk"
-                | "/sdcard/Download/invalid.apk"
-                | "/system/build.prop"
-                | "/.hidden"
-                | "/sdcard/Download/文件 名称.txt" => return Err("目标不是目录".into()),
-                _ => return Err("目录不存在".into()),
-            };
-            Ok(entries
+            let mut trees = self.trees.lock().unwrap();
+            let tree = trees.entry(serial.into()).or_insert_with(demo_tree);
+            if path != "/" && !tree.get(path).ok_or("目录不存在")?.is_dir {
+                return Err("目标不是目录".into());
+            }
+            Ok(tree
                 .iter()
-                .enumerate()
-                .filter(|(_, (name, _, _))| {
-                    !removed(&format!("{}/{name}", path.trim_end_matches('/')))
-                })
-                .map(|(index, &(name, is_dir, size))| DeviceFile {
-                    parent_write_denied: path == "/" || path.starts_with("/system"),
-                    name: name.into(),
-                    is_dir,
-                    size,
-                    modified: 1_795_551_000 + index as i64 * 60,
-                    modified_text: format!("2026-11-24 10:{index:02}:00"),
-                    permissions: if is_dir { "drwxr-xr-x" } else { "-rw-r--r--" }.into(),
-                })
+                .filter(|(key, _)| key.rsplit_once('/').unwrap().0 == path.trim_end_matches('/'))
+                .map(|(_, file)| file.clone())
                 .collect())
         })
     }
@@ -490,15 +504,81 @@ impl DeviceBackend for DemoDeviceBackend {
         Some("C:\\Demo\\Downloads".into())
     }
 
-    fn pullable<'a>(&self, _: &'a str, path: &'a str) -> DeviceTask<'a, bool> {
+    fn file_access<'a>(
+        &self,
+        _: &'a str,
+        dir: &'a str,
+        path: Option<&'a str>,
+    ) -> DeviceTask<'a, FileAccess> {
         let scenario = *self.files.lock().unwrap();
         Box::pin(async move {
             match scenario {
                 Scenario::Loading => pending().await,
-                Scenario::Error => Err("设备连接中断，无法确认拉取资格".into()),
-                // 演示规则：/data 下的路径无拉取权限，其余可拉取。
-                _ => Ok(!path.starts_with("/data")),
+                Scenario::Error => Err("设备连接中断，无法确认文件权限".into()),
+                _ => {
+                    let readable = path.is_some_and(|p| !p.starts_with("/data"));
+                    Ok(FileAccess {
+                        pull: readable,
+                        copy: readable,
+                        writable: demo_writable(dir),
+                    })
+                }
             }
+        })
+    }
+
+    fn transfer_file<'a>(
+        &'a self,
+        serial: &'a str,
+        source: &'a str,
+        dir: &'a str,
+        op: FileOperation,
+        overwrite: bool,
+    ) -> DeviceTask<'a, FileOutcome> {
+        Box::pin(async move {
+            self.executor
+                .as_ref()
+                .unwrap()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
+            if self.is_unplugged() {
+                return Err(unplugged_adb_error(serial));
+            }
+            if *self.transfer_failure.lock().unwrap() || !demo_writable(dir) {
+                return Err("权限不足".into());
+            }
+            let mut trees = self.trees.lock().unwrap();
+            let tree = trees.entry(serial.into()).or_insert_with(demo_tree);
+            let file = tree.get(source).ok_or("源文件不存在")?;
+            let dst = format!("{}/{}", dir.trim_end_matches('/'), file.name);
+            if in_tree(&dst, source) || in_tree(source, &dst) {
+                return Err("不能操作源路径自身或其子目录".into());
+            }
+            let mut copies = Vec::new();
+            for (path, entry) in tree.iter().filter(|(path, _)| in_tree(path, source)) {
+                let key = format!("{dst}{}", &path[source.len()..]);
+                if tree
+                    .get(&key)
+                    .is_some_and(|other| other.is_dir != entry.is_dir)
+                {
+                    return Err("目标位置存在同名但类型不同的文件或文件夹".into());
+                }
+                copies.push((
+                    key,
+                    DeviceFile {
+                        parent_write_denied: false,
+                        ..entry.clone()
+                    },
+                ));
+            }
+            if tree.contains_key(&dst) && !overwrite {
+                return Ok(FileOutcome::Conflict);
+            }
+            tree.extend(copies);
+            if op == FileOperation::Move {
+                tree.retain(|path, _| !in_tree(path, source));
+            }
+            Ok(FileOutcome::Complete)
         })
     }
 
@@ -515,10 +595,12 @@ impl DeviceBackend for DemoDeviceBackend {
             if *self.transfer_failure.lock().unwrap() {
                 return Err("权限不足".into());
             }
-            self.deleted
+            self.trees
                 .lock()
                 .unwrap()
-                .push((serial.into(), path.into()));
+                .entry(serial.into())
+                .or_insert_with(demo_tree)
+                .retain(|key, _| !in_tree(key, path));
             Ok(())
         })
     }

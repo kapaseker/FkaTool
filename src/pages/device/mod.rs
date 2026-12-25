@@ -367,13 +367,18 @@ impl DevicePage {
         self.refresh_devices(cx);
     }
 
+    fn clear_device_state(&self, cx: &mut Context<Self>) {
+        self.apps.update(cx, |tab, _| tab.clear_device());
+        self.files.update(cx, |tab, _| tab.clear_pending());
+    }
+
     fn select_device(&mut self, serial: String, cx: &mut Context<Self>) {
         // 再次点击已选中的设备不做任何处理；取消选择仅在设备离线时发生。
         if self.selected.as_deref() == Some(serial.as_str()) {
             return;
         }
         self.stop_polling(cx);
-        self.apps.update(cx, |tab, _| tab.clear_device());
+        self.clear_device_state(cx);
         // 手动点选 = 用户主动意愿：写入记忆，仅下次启动时用于自动恢复。
         self.backend.save_setting(LAST_DEVICE_KEY, &serial);
         self.selected = Some(serial);
@@ -392,7 +397,7 @@ impl DevicePage {
         self.preview_autoselect = false;
         if self.selected.take().is_some() {
             self.stop_polling(cx);
-            self.apps.update(cx, |tab, _| tab.clear_device());
+            self.clear_device_state(cx);
         }
         cx.notify();
     }
@@ -431,7 +436,7 @@ impl DevicePage {
                     .is_some_and(|serial| self.online_device(serial).is_some());
                 if !keep && self.selected.is_some() {
                     self.stop_polling(cx);
-                    self.apps.update(cx, |tab, _| tab.clear_device());
+                    self.clear_device_state(cx);
                     self.selected = None;
                 }
                 // 仅启动后的首个扫描结果尝试恢复记忆设备；不在场则不降级补选。
@@ -470,7 +475,7 @@ impl DevicePage {
                 self.remember_pending = false;
                 self.devices = LoadState::Failed(error);
                 self.stop_polling(cx);
-                self.apps.update(cx, |tab, _| tab.clear_device());
+                self.clear_device_state(cx);
                 self.selected = None;
             }
         }

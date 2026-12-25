@@ -874,8 +874,23 @@ mod info_tests {
         fn pick_local_destination(&self) -> Option<String> {
             unimplemented!()
         }
-        fn pullable<'a>(&self, _: &'a str, _: &'a str) -> DeviceTask<'a, bool> {
-            unimplemented!()
+        fn file_access<'a>(
+            &self,
+            _: &'a str,
+            _: &'a str,
+            _: Option<&'a str>,
+        ) -> DeviceTask<'a, crate::device::FileAccess> {
+            unreachable!()
+        }
+        fn transfer_file<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+            _: &'a str,
+            _: crate::device::FileOperation,
+            _: bool,
+        ) -> DeviceTask<'a, crate::device::FileOutcome> {
+            unreachable!()
         }
         fn delete_file<'a>(&self, _: &'a str, _: &'a str, _: bool) -> DeviceTask<'a, ()> {
             unreachable!()

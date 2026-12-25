@@ -2,6 +2,7 @@ use super::{apk::read_apk_fingerprint, new_command};
 pub use crate::device::{
     DeviceInfo, DevicePermission, DeviceProp, DeviceState, DiskInfo, SignatureInfo, WifiInfo,
 };
+use crate::device::{FileAccess, FileOperation, FileOutcome};
 use crate::resource::text::{self, DeviceText};
 use anyhow::{Context, Result, anyhow, bail};
 use log::{debug, warn};
@@ -544,24 +545,77 @@ pub fn pick_local_destination() -> Option<String> {
 /// `Ok(false)` 表示该路径不具备拉取资格（类型 / 权限），
 /// `Err` 表示检查本身失败（设备离线、adb 不可用等），二者在调用方都按不可拉取处理。
 pub fn device_path_pullable(serial: &str, path: &str) -> Result<bool> {
-    if !path.starts_with('/') || path.contains('\0') {
+    Ok(device_file_access(serial, "/", Some(path))?.pull)
+}
+
+fn quoted_path(path: &str) -> Result<String> {
+    if !path.starts_with('/')
+        || path.contains('\0')
+        || (path != "/"
+            && path[1..]
+                .split('/')
+                .any(|part| matches!(part, "" | "." | "..")))
+    {
         bail!(text::text(DeviceText::FilesInvalidPath));
     }
-    let quoted = path.replace('\'', "'\"'\"'");
+    Ok(format!("'{}'", path.replace('\'', "'\"'\"'")))
+}
+
+fn file_shell(serial: &str, script: &str) -> Result<String> {
+    let out = new_command("adb")
+        .args(["-s", serial, "shell", "-T", script])
+        .output()?;
+    let error = String::from_utf8_lossy(&out.stderr);
+    if !error.trim().is_empty() {
+        bail!("{}", error.trim());
+    }
+    if !out.status.success() {
+        bail!("adb: {}", out.status);
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+pub fn device_file_access(serial: &str, dir: &str, path: Option<&str>) -> Result<FileAccess> {
+    let dir = quoted_path(dir)?;
+    let path = path.map(quoted_path).transpose()?.unwrap_or_default();
+    let flags = file_shell(
+        serial,
+        &format!(
+            r#"d={dir}; p={path}
+if [ -w "$d" ] && [ -x "$d" ]; then printf w; fi
+if [ -L "$p" ]; then printf l
+elif [ -r "$p" ] && {{ [ -f "$p" ] || {{ [ -d "$p" ] && [ -x "$p" ]; }}; }}; then printf r; fi"#
+        ),
+    )?;
+    Ok(FileAccess {
+        pull: flags.contains('r'),
+        copy: flags.contains(['l', 'r']),
+        writable: flags.contains('w'),
+    })
+}
+
+pub fn transfer_device_file(
+    serial: &str,
+    source: &str,
+    dir: &str,
+    op: FileOperation,
+    overwrite: bool,
+) -> Result<FileOutcome> {
+    if source == "/" {
+        bail!(text::text(DeviceText::FilesInvalidPath));
+    }
     let script = format!(
-        "p='{quoted}'; if [ -L \"$p\" ]; then exit 1; fi; if [ -d \"$p\" ]; then [ -r \"$p\" ] && [ -x \"$p\" ]; else [ -f \"$p\" ] && [ -r \"$p\" ]; fi"
+        "src={}\ndir={}\nmoving={}\noverwrite={}\n{}",
+        quoted_path(source)?,
+        quoted_path(dir)?,
+        op == FileOperation::Move,
+        overwrite,
+        include_str!("transfer.sh").replace("\r\n", "\n")
     );
-    let output = new_command("adb")
-        .args(["-s", serial, "shell", "-T", &script])
-        .output()
-        .context(text::text(DeviceText::FilesReadFailed))?;
-    match output.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        code => Err(anyhow!(
-            "{}: adb exit {code:?}",
-            text::text(DeviceText::FilesReadFailed)
-        )),
+    match file_shell(serial, &script)?.as_str() {
+        "conflict" => Ok(FileOutcome::Conflict),
+        "complete" => Ok(FileOutcome::Complete),
+        _ => bail!(text::text(DeviceText::FilesUnsupported)),
     }
 }
 
@@ -586,30 +640,15 @@ pub fn install_local_apk(serial: &str, path: &Path) -> Result<()> {
 }
 
 fn delete_command(path: &str, is_dir: bool) -> Result<String> {
-    if !path.starts_with('/')
-        || path.contains('\0')
-        || path[1..]
-            .split('/')
-            .any(|part| matches!(part, "" | "." | ".."))
-    {
+    if path == "/" {
         bail!(text::text(DeviceText::FilesInvalidPath));
     }
-    let quoted = path.replace('\'', "'\"'\"'");
     let rm = if is_dir { "rm -r" } else { "rm" };
-    Ok(format!("{rm} -- '{quoted}' </dev/null"))
+    Ok(format!("{rm} -- {} </dev/null", quoted_path(path)?))
 }
 
 pub fn delete_device_file(serial: &str, path: &str, is_dir: bool) -> Result<()> {
-    let output = new_command("adb")
-        .args(["-s", serial, "shell", "-T", &delete_command(path, is_dir)?])
-        .output()?;
-    let error = String::from_utf8_lossy(&output.stderr);
-    if !error.trim().is_empty() {
-        bail!("{}", error.trim());
-    }
-    if !output.status.success() {
-        bail!("adb: {}", output.status);
-    }
+    file_shell(serial, &delete_command(path, is_dir)?)?;
     Ok(())
 }
 
@@ -1863,6 +1902,182 @@ wifi_sta_factory_mac_address=aa:bb:cc:dd:ee:ff";
 #[cfg(test)]
 mod device_files_tests {
     use super::*;
+
+    #[test]
+    fn file_operations_reject_unsafe_paths_before_adb() {
+        for bad in ["", "relative", "/a/../b", "/a/.", "/a//b", "/a\0b"] {
+            assert!(quoted_path(bad).is_err());
+        }
+        assert_eq!(quoted_path("/a'b $(id)").unwrap(), "'/a'\"'\"'b $(id)'");
+        assert!(transfer_device_file("", "/", "/tmp", FileOperation::Move, true).is_err());
+    }
+
+    struct TestDir<'a> {
+        serial: &'a str,
+        path: String,
+    }
+
+    impl<'a> TestDir<'a> {
+        fn new(serial: &'a str, parent: &str) -> Self {
+            let prefix = format!("{parent}/fka-copy-");
+            let path = file_shell(serial, &format!("mktemp -d {prefix}XXXXXX")).unwrap();
+            let suffix = path.strip_prefix(&prefix).unwrap();
+            assert!(suffix.len() == 6 && suffix.bytes().all(|c| c.is_ascii_alphanumeric()));
+            Self { serial, path }
+        }
+
+        fn run(&self, cmd: &str) -> String {
+            file_shell(self.serial, &format!("cd '{}' && {cmd}", self.path)).unwrap()
+        }
+    }
+
+    impl Drop for TestDir<'_> {
+        fn drop(&mut self) {
+            if let Err(error) = delete_device_file(self.serial, &self.path, true) {
+                if !std::thread::panicking() {
+                    panic!("cleanup {}: {error}", self.path);
+                }
+                eprintln!("cleanup {}: {error}", self.path);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires FKA_TEST_DEVICE with separate shared storage without symlinks"]
+    fn device_move_across_filesystems_preserves_sources_on_partial_merge() {
+        let serial = std::env::var("FKA_TEST_DEVICE").unwrap();
+        let src = TestDir::new(&serial, "/data/local/tmp");
+        let dst = TestDir::new(&serial, "/sdcard/Download");
+        assert_ne!(src.run("stat -c %d ."), dst.run("stat -c %d ."));
+        let move_item = |name: &str, overwrite| {
+            transfer_device_file(
+                &serial,
+                &format!("{}/{name}", src.path),
+                &dst.path,
+                FileOperation::Move,
+                overwrite,
+            )
+        };
+        src.run("echo payload > plain && ln -s missing link && mkdir -p tree/sub && echo first > tree/file && echo second > tree/sub/file && ln -s file tree/sub/link");
+        assert_eq!(move_item("plain", false).unwrap(), FileOutcome::Complete);
+        src.run("test ! -e plain");
+        assert_eq!(dst.run("cat plain"), "payload");
+        assert!(move_item("link", false).is_err());
+        assert_eq!(src.run("readlink link"), "missing");
+        dst.run("mkdir -p tree/sub && echo keep > tree/keep && echo old > tree/file");
+        assert_eq!(move_item("tree", false).unwrap(), FileOutcome::Conflict);
+        assert!(move_item("tree", true).is_err());
+        assert_eq!(dst.run("cat tree/file"), "first");
+        assert_eq!(dst.run("cat tree/keep"), "keep");
+        assert_eq!(
+            src.run("cat tree/file tree/sub/file && readlink tree/sub/link")
+                .lines()
+                .collect::<Vec<_>>(),
+            ["first", "second", "file"]
+        );
+    }
+
+    #[test]
+    #[ignore = "requires FKA_TEST_DEVICE running as non-root shell"]
+    fn device_move_reports_delete_failure_after_copy() {
+        let serial = std::env::var("FKA_TEST_DEVICE").unwrap();
+        let tmp = TestDir::new(&serial, "/data/local/tmp");
+        tmp.run("mkdir src dst && echo new > src/file && echo old > dst/file && chmod 555 src");
+        let result = transfer_device_file(
+            &serial,
+            &format!("{}/src/file", tmp.path),
+            &format!("{}/dst", tmp.path),
+            FileOperation::Move,
+            true,
+        );
+        tmp.run("chmod 755 src");
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("复制成功，但删除源文件失败")
+        );
+        assert_eq!(tmp.run("cat dst/file"), "new");
+        assert_eq!(tmp.run("cat src/file"), "new");
+    }
+
+    #[test]
+    #[ignore = "requires FKA_TEST_DEVICE running as non-root shell"]
+    fn device_copy_rechecks_source_and_permissions_at_execution() {
+        let serial = std::env::var("FKA_TEST_DEVICE").unwrap();
+        let tmp = TestDir::new(&serial, "/data/local/tmp");
+        let source = format!("{}/file", tmp.path);
+        let dest = format!("{}/dst", tmp.path);
+        let access = || device_file_access(&serial, &tmp.path, Some(&source)).unwrap();
+        let copy = || transfer_device_file(&serial, &source, &dest, FileOperation::Copy, false);
+        tmp.run("mkdir dst && echo initial > file && chmod 000 file");
+        let unreadable = access();
+        assert!(!unreadable.copy && unreadable.writable);
+        tmp.run("chmod 644 file");
+        assert!(access().copy);
+        tmp.run("rm file");
+        assert!(copy().unwrap_err().to_string().contains("源文件不存在"));
+        tmp.run("test ! -e dst/file && echo original > file");
+        assert!(access().copy);
+        tmp.run("echo changed > file");
+        assert_eq!(copy().unwrap(), FileOutcome::Complete);
+        assert_eq!(tmp.run("cat dst/file"), "changed");
+        tmp.run("chmod 555 dst");
+        let writable = device_file_access(&serial, &dest, None);
+        let result = transfer_device_file(&serial, &source, &dest, FileOperation::Move, true);
+        tmp.run("chmod 755 dst");
+        assert!(!writable.unwrap().writable);
+        assert!(result.is_err());
+        assert_eq!(tmp.run("cat file"), "changed");
+    }
+
+    #[test]
+    #[ignore = "requires FKA_TEST_DEVICE and a writable /data/local/tmp"]
+    fn copies_and_moves_temporary_device_entries() {
+        let serial = std::env::var("FKA_TEST_DEVICE").unwrap();
+        let tmp = TestDir::new(&serial, "/data/local/tmp");
+        let root = &tmp.path;
+        let run = |cmd: &str| tmp.run(cmd);
+        run(
+            r#"mkdir -p a/tree/sub b/tree/sub c && echo new > a/tree/sub/.file && echo old > b/tree/sub/.file && echo keep > b/tree/keep && ln -s missing a/tree/link && ln -s keep b/tree/link && touch "a/it's here" && ln -s a/tree alias"#,
+        );
+        let transfer = |source: &str, dir: &str, op, overwrite| {
+            transfer_device_file(
+                &serial,
+                &format!("{root}/{source}"),
+                &format!("{root}/{dir}"),
+                op,
+                overwrite,
+            )
+        };
+        use FileOperation::*;
+        use FileOutcome::*;
+        let access =
+            device_file_access(&serial, &root, Some(&format!("{root}/a/tree/link"))).unwrap();
+        assert!(access.copy && access.writable && !access.pull);
+        assert!(transfer("a/tree", "alias", Copy, false).is_err());
+        assert_eq!(transfer("a/tree", "b", Move, false).unwrap(), Conflict);
+        assert_eq!(run("cat b/tree/sub/.file"), "old");
+        run("mkdir b/tree/sub/conflict && touch a/tree/sub/conflict");
+        assert!(
+            transfer("a/tree", "b", Move, true)
+                .unwrap_err()
+                .to_string()
+                .contains("类型不同")
+        );
+        assert_eq!(run("cat a/tree/sub/.file"), "new");
+        run("rmdir b/tree/sub/conflict");
+        assert_eq!(transfer("a/tree", "b", Move, true).unwrap(), Complete);
+        assert_eq!(
+            run("test ! -e a/tree && cat b/tree/keep b/tree/sub/.file && readlink b/tree/link")
+                .lines()
+                .collect::<Vec<_>>(),
+            ["keep", "new", "missing"]
+        );
+        assert_eq!(transfer("a/it's here", "b", Copy, false).unwrap(), Complete);
+        assert_eq!(transfer("a/it's here", "c", Move, false).unwrap(), Complete);
+        run(r#"test -f "b/it's here" && test -f "c/it's here" && test ! -e "a/it's here""#);
+    }
 
     #[test]
     #[ignore = "requires FKA_TEST_DEVICE and a writable /data/local/tmp"]

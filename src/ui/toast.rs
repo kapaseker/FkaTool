@@ -448,6 +448,10 @@ impl TaskToast {
         });
     }
 
+    pub(crate) fn dismiss(self, cx: &mut App) {
+        let _ = self.host.update(cx, |host, cx| host.remove(self.id, cx));
+    }
+
     pub(crate) fn finish(
         self,
         result: TaskResult,

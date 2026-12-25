@@ -100,6 +100,25 @@ pub struct DiskInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileAccess {
+    pub pull: bool,
+    pub copy: bool,
+    pub writable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileOperation {
+    Copy,
+    Move,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FileOutcome {
+    Complete,
+    Conflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceFile {
     pub parent_write_denied: bool,
     pub name: String,
@@ -305,8 +324,20 @@ pub trait DeviceBackend: Send + Sync {
     fn pick_local_folders(&self) -> Vec<String>;
     /// 打开本地目录单选对话框（拉取目的地）；取消返回 None（阻塞调用）。
     fn pick_local_destination(&self) -> Option<String>;
-    /// 检查设备上指定路径能否拉取（不递归预扫目录内部）。
-    fn pullable<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, bool>;
+    fn file_access<'a>(
+        &self,
+        serial: &'a str,
+        dir: &'a str,
+        path: Option<&'a str>,
+    ) -> DeviceTask<'a, FileAccess>;
+    fn transfer_file<'a>(
+        &'a self,
+        serial: &'a str,
+        source: &'a str,
+        dir: &'a str,
+        op: FileOperation,
+        overwrite: bool,
+    ) -> DeviceTask<'a, FileOutcome>;
     fn delete_file<'a>(
         &'a self,
         serial: &'a str,
@@ -455,9 +486,28 @@ mod native {
             platform::pick_local_destination()
         }
 
-        fn pullable<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, bool> {
+        fn file_access<'a>(
+            &self,
+            serial: &'a str,
+            dir: &'a str,
+            path: Option<&'a str>,
+        ) -> DeviceTask<'a, FileAccess> {
             Box::pin(async move {
-                platform::device_path_pullable(serial, path).map_err(|err| err.to_string())
+                platform::device_file_access(serial, dir, path).map_err(|e| e.to_string())
+            })
+        }
+
+        fn transfer_file<'a>(
+            &'a self,
+            serial: &'a str,
+            source: &'a str,
+            dir: &'a str,
+            op: FileOperation,
+            overwrite: bool,
+        ) -> DeviceTask<'a, FileOutcome> {
+            Box::pin(async move {
+                platform::transfer_device_file(serial, source, dir, op, overwrite)
+                    .map_err(|e| e.to_string())
             })
         }
 

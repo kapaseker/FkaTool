@@ -25,8 +25,8 @@ use gpui_kit::gpui::{
 use gpui_kit::{AppContext, TestSupportExt};
 
 use crate::device::{
-    DeviceBackend, DeviceFile, PullSource, TransferDirection, TransferFailure, TransferProgress,
-    TransferReport, TransferReporter,
+    DeviceBackend, DeviceFile, FileOperation, FileOutcome, PullSource, TransferDirection,
+    TransferFailure, TransferProgress, TransferReport, TransferReporter,
 };
 use crate::resource::{
     icons::Icon,
@@ -151,7 +151,7 @@ fn show_transfer_result(
     );
 }
 
-/// 右键目标（菜单同步弹出，"拉取"项待 pullable 资格检查通过后追加）。
+/// 文件行的右键操作目标。
 #[derive(Clone)]
 struct MenuTarget {
     path: String,
@@ -166,6 +166,8 @@ enum FileAction {
     CopyPath,
     Install,
     Pull,
+    Select(FileOperation),
+    Paste(FileOperation),
     Delete,
 }
 
@@ -173,6 +175,11 @@ enum FileAction {
 struct FileMenu {
     target: MenuTarget,
     actions: Vec<FileAction>,
+}
+
+enum Confirmation {
+    Delete(MenuTarget),
+    Overwrite,
 }
 
 enum QueuedSource {
@@ -207,7 +214,9 @@ pub struct FilesTab {
     queue_running: bool,
     installing: HashSet<(String, String)>,
     deleting: HashSet<(String, String)>,
-    delete_target: Option<MenuTarget>,
+    confirmation: Option<Confirmation>,
+    pending: Option<(FileOperation, MenuTarget)>,
+    transferring: bool,
     dialog_focus: gpui::FocusHandle,
     cancel_focus: gpui::FocusHandle,
     menu: Option<FileMenu>,
@@ -257,7 +266,9 @@ impl FilesTab {
             queue_running: false,
             installing: HashSet::new(),
             deleting: HashSet::new(),
-            delete_target: None,
+            confirmation: None,
+            pending: None,
+            transferring: false,
             dialog_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
             menu: None,
@@ -282,7 +293,7 @@ impl FilesTab {
     }
 
     pub fn on_deactivate(&mut self) {
-        self.delete_target = None;
+        self.confirmation = None;
         self.cancel_load();
         if let Some(serial) = self.serial.take() {
             let current = self.take_frame();
@@ -338,7 +349,7 @@ impl FilesTab {
         if self.serial.is_none() {
             return;
         }
-        self.delete_target = None;
+        self.confirmation = None;
         self.cancel_load();
         let Some(path) = normalize_path(&self.directory.path, &path) else {
             self.error = Some(text::text(DeviceText::FilesInvalidPath).into());
@@ -765,20 +776,34 @@ impl FilesTab {
         .detach();
     }
 
-    fn delete_dialog(&self, t: &theme::AppTokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let target = self.delete_target.as_ref()?;
-        let (title, prompt) = if target.is_dir {
-            (DeviceText::DeleteFolder, DeviceText::DeleteFolderPrompt)
-        } else {
-            (DeviceText::DeleteFile, DeviceText::DeleteFilePrompt)
+    fn confirmation_dialog(
+        &self,
+        t: &theme::AppTokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (target, title, prompt) = match self.confirmation.as_ref()? {
+            Confirmation::Overwrite => {
+                let (_, target) = self.pending.as_ref()?;
+                let prompt = if target.is_dir {
+                    DeviceText::MergePrompt
+                } else {
+                    DeviceText::OverwritePrompt
+                };
+                (target, DeviceText::Overwrite, prompt)
+            }
+            Confirmation::Delete(t) if t.is_dir => {
+                (t, DeviceText::DeleteFolder, DeviceText::DeleteFolderPrompt)
+            }
+            Confirmation::Delete(t) => (t, DeviceText::DeleteFile, DeviceText::DeleteFilePrompt),
         };
+        let overwrite = title == DeviceText::Overwrite;
         let message = text::format(prompt, &[("name", &target.name)]);
         let body = gpui::div()
             .text_color(t.text)
             .child(SharedString::from(message.clone()).test_text(message));
         let cancel = || {
             cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.delete_target = None;
+                this.confirmation = None;
                 cx.notify();
             })
         };
@@ -787,7 +812,11 @@ impl FilesTab {
             .gap(px(metrics::GAP))
             .child(
                 button::secondary(
-                    "files-delete-cancel",
+                    if overwrite {
+                        "files-overwrite-cancel"
+                    } else {
+                        "files-delete-cancel"
+                    },
                     text::text(CommonText::Cancel),
                     t,
                     cancel(),
@@ -795,10 +824,26 @@ impl FilesTab {
                 .track_focus(&self.cancel_focus),
             )
             .child(button::danger(
-                "files-delete-confirm",
-                text::text(CommonText::Delete),
+                if overwrite {
+                    "files-overwrite-confirm"
+                } else {
+                    "files-delete-confirm"
+                },
+                if overwrite {
+                    text::text(DeviceText::Overwrite)
+                } else {
+                    text::text(CommonText::Delete)
+                },
                 t,
-                cx.listener(|this, _: &ClickEvent, window, cx| this.confirm_delete(window, cx)),
+                cx.listener(
+                    |this, _: &ClickEvent, window, cx| match this.confirmation.take() {
+                        Some(Confirmation::Overwrite) => this.paste(true, window, cx),
+                        Some(Confirmation::Delete(target)) => {
+                            this.confirm_delete(target, window, cx)
+                        }
+                        None => {}
+                    },
+                ),
             ));
         let weak = cx.entity().downgrade();
         let close = cancel();
@@ -814,7 +859,7 @@ impl FilesTab {
                 move |open, _, _, cx| {
                     if !open {
                         let _ = weak.update(cx, |this, cx| {
-                            this.delete_target = None;
+                            this.confirmation = None;
                             cx.notify();
                         });
                     }
@@ -824,8 +869,8 @@ impl FilesTab {
         )
     }
 
-    fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(target), Some(serial)) = (self.delete_target.take(), self.serial.clone()) else {
+    fn confirm_delete(&mut self, target: MenuTarget, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(serial) = self.serial.clone() else {
             return;
         };
         cx.notify();
@@ -880,6 +925,120 @@ impl FilesTab {
         .detach();
     }
 
+    pub(super) fn clear_pending(&mut self) {
+        self.pending = None;
+        self.confirmation = None;
+        self.close_menu();
+    }
+
+    fn paste_action(&self) -> Option<FileAction> {
+        let (op, target) = self.pending.as_ref()?;
+        let dir = &self.directory.path;
+        let dest = normalize_path(dir, &target.name)?;
+        if self.transferring
+            || target.path == dest
+            || is_ancestor(&target.path, &dest)
+            || is_ancestor(&dest, &target.path)
+        {
+            return None;
+        }
+        Some(FileAction::Paste(*op))
+    }
+
+    fn paste(&mut self, overwrite: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu();
+        let (Some(serial), Some((op, target))) = (self.serial.clone(), self.pending.clone()) else {
+            return;
+        };
+        if self.paste_action().is_none() {
+            return;
+        }
+        self.transferring = true;
+        cx.notify();
+        let dir = self.directory.path.clone();
+        let (progress, done, failed) = match op {
+            FileOperation::Copy => (
+                DeviceText::CopyingFile,
+                DeviceText::FileCopied,
+                DeviceText::FileCopyFailed,
+            ),
+            FileOperation::Move => (
+                DeviceText::MovingFile,
+                DeviceText::FileMoved,
+                DeviceText::FileMoveFailed,
+            ),
+        };
+        let detail = SharedString::from(format!("{serial} · {}", target.name));
+        let toast =
+            TaskToast::start_indeterminate(window, cx, text::text(progress), detail.clone());
+        let backend = self.backend.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let device = serial.clone();
+            let source = target.path.clone();
+            let destination = dir.clone();
+            let result = cx
+                .background_spawn(async move {
+                    backend
+                        .transfer_file(&device, &source, &destination, op, overwrite)
+                        .await
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.transferring = false;
+                cx.notify();
+                let active = this.serial.as_ref() == Some(&serial);
+                let (status, title, errors) = match result {
+                    Ok(FileOutcome::Conflict) => {
+                        if let Some(toast) = toast {
+                            toast.dismiss(cx);
+                        }
+                        if active
+                            && this.directory.path == dir
+                            && this.loading_path.is_none()
+                            && this.pending.is_some()
+                        {
+                            this.close_menu();
+                            this.confirmation = Some(Confirmation::Overwrite);
+                            window.focus(&this.cancel_focus, cx);
+                        }
+                        return;
+                    }
+                    Ok(FileOutcome::Complete) => {
+                        this.pending = None;
+                        (TaskResult::Success, done, Vec::new())
+                    }
+                    Err(error) => (TaskResult::Error, failed, vec![error.into()]),
+                };
+                if let Some(toast) = toast {
+                    toast.finish(status, text::text(title), detail, errors, cx);
+                }
+                let parent = normalize_path(&target.path, "..").unwrap();
+                let dest = normalize_path(&dir, &target.name).unwrap();
+                let affected = |path: &str| {
+                    path == dir
+                        || path == dest
+                        || is_ancestor(&dest, path)
+                        || (op == FileOperation::Move
+                            && (path == parent
+                                || path == target.path
+                                || is_ancestor(&target.path, path)))
+                };
+                if active {
+                    this.ancestors
+                        .retain(|frame| !affected(&frame.directory.path));
+                    if affected(&this.directory.path) && this.loading_path.is_none() {
+                        this.reload(cx);
+                    }
+                } else if let Some(session) = this.remembered.get_mut(&serial) {
+                    session
+                        .ancestors
+                        .retain(|frame| !affected(&frame.directory.path));
+                }
+            });
+        })
+        .detach();
+    }
+
     fn close_menu(&mut self) {
         self.menu_generation += 1;
         self.menu = None;
@@ -893,54 +1052,87 @@ impl FilesTab {
         toast::success(window, cx, text::text(CommonText::Copied));
     }
 
-    fn open_menu(&mut self, target: MenuTarget, mouse: Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_menu(&mut self, row: Option<MenuTarget>, mouse: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
         };
-        self.menu_generation += 1;
+        self.close_menu();
         let generation = self.menu_generation;
-        let can_install = target.is_apk
-            && !self
-                .installing
-                .contains(&(serial.clone(), target.path.clone()));
-        // "复制路径"无设备依赖，同步入菜单；"拉取"待 pullable 检查通过后追加。
-        let mut actions = vec![FileAction::CopyPath];
-        if can_install {
-            actions.push(FileAction::Install);
-        }
-        let pull_index = actions.len();
-        if !target.parent_write_denied
-            && !self
-                .deleting
-                .contains(&(serial.clone(), target.path.clone()))
-        {
-            actions.push(FileAction::Delete);
-        }
-        self.menu = Some(FileMenu {
-            target: target.clone(),
-            actions,
-        });
-        // 菜单左上角：x 跟随鼠标，y 取被右键行的下边缘。行等高（TABLE_ROW_H），
-        // 由列表容器顶边（canvas 实测，含滚动偏移）与鼠标 y 反推所在行的底边。
-        let row_h = px(metrics::TABLE_ROW_H);
-        let top = self.list_top.get();
-        let n = ((mouse.y - top) / row_h).max(0.).floor();
-        self.menu_pos = Some(point(mouse.x, top + row_h * (n + 1.)));
-        cx.notify();
+        let paste = self.paste_action();
+        let dir = self.directory.path.clone();
+        let path = row.as_ref().map(|target| target.path.clone());
+        let mut can_delete = false;
+        let mut actions = Vec::new();
+        let target = if let Some(target) = row {
+            actions.push(FileAction::CopyPath);
+            let key = (serial.clone(), target.path.clone());
+            if target.is_apk && !self.installing.contains(&key) {
+                actions.push(FileAction::Install);
+            }
+            can_delete = !target.parent_write_denied && !self.deleting.contains(&key);
+            let top = self.list_top.get();
+            let row_h = px(metrics::TABLE_ROW_H);
+            let n = ((mouse.y - top) / row_h).max(0.).floor();
+            self.menu_pos = Some(point(mouse.x, top + row_h * (n + 1.)));
+            let mut immediate = actions.clone();
+            if can_delete {
+                immediate.push(FileAction::Delete);
+            }
+            self.menu = Some(FileMenu {
+                target: target.clone(),
+                actions: immediate,
+            });
+            cx.notify();
+            target
+        } else {
+            if paste.is_none() || self.loading_path.is_some() || !self.directory.loaded {
+                return;
+            }
+            let Some((_, source)) = &self.pending else {
+                return;
+            };
+            source.clone()
+        };
         let backend = self.backend.clone();
-        let path = target.path.clone();
         cx.spawn(async move |this, cx| {
-            let pullable = cx
-                .background_spawn(async move { backend.pullable(&serial, &path).await })
+            let access = cx
+                .background_spawn(async move {
+                    backend.file_access(&serial, &dir, path.as_deref()).await
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.menu_generation != generation || !matches!(pullable, Ok(true)) {
+                if this.menu_generation != generation {
                     return;
                 }
-                // 异步返回的拉取项始终排在删除之前。
-                if let Some(menu) = this.menu.as_mut() {
-                    menu.actions.insert(pull_index, FileAction::Pull);
+                let Ok(access) = access else {
+                    return;
+                };
+                if !actions.is_empty() {
+                    if access.pull {
+                        actions.push(FileAction::Pull);
+                    }
+                    if !this.transferring {
+                        if access.copy {
+                            actions.push(FileAction::Select(FileOperation::Copy));
+                        }
+                        if can_delete && access.writable {
+                            actions.push(FileAction::Select(FileOperation::Move));
+                        }
+                    }
+                    if can_delete {
+                        actions.push(FileAction::Delete);
+                    }
                 }
+                if access.writable
+                    && let Some(paste) = paste
+                {
+                    actions.insert(0, paste);
+                }
+                if actions.is_empty() {
+                    return;
+                }
+                this.menu_pos.get_or_insert(mouse);
+                this.menu = Some(FileMenu { target, actions });
                 cx.notify();
             });
         })
@@ -1051,6 +1243,7 @@ impl Render for FilesTab {
             rows.push(
                 table::row(&t)
                     .id("files-parent")
+                    .on_aux_click(|_, _, cx| cx.stop_propagation())
                     .cursor_pointer()
                     .press_feedback(t.pressed)
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -1095,6 +1288,8 @@ impl Render for FilesTab {
                         .rsplit_once('.')
                         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("apk")),
             };
+            let cut =
+                matches!(&self.pending, Some((FileOperation::Move, source)) if source.path == path);
             let click_path = path.clone();
             let row = table::row(&t)
                 .id(SharedString::from(format!("files-entry-{}", entry.name)))
@@ -1105,7 +1300,8 @@ impl Render for FilesTab {
                     }
                 }))
                 .on_aux_click(cx.listener(move |this, event: &ClickEvent, _window, cx| {
-                    this.open_menu(menu_target.clone(), event.position(), cx);
+                    cx.stop_propagation();
+                    this.open_menu(Some(menu_target.clone()), event.position(), cx);
                 }))
                 .child(
                     gpui::div()
@@ -1116,6 +1312,7 @@ impl Render for FilesTab {
                         .flex()
                         .items_center()
                         .gap(px(metrics::GAP_SM))
+                        .when(cut, |cell| cell.opacity(0.5))
                         .child(button::svg_icon(
                             if is_dir { Icon::Folder } else { Icon::File },
                             14.,
@@ -1302,6 +1499,9 @@ impl Render for FilesTab {
                     .child(
                         gpui::div()
                             .id("files-directory-view")
+                            .on_aux_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                                this.open_menu(None, event.position(), cx)
+                            }))
                             .relative()
                             .flex()
                             .flex_col()
@@ -1383,7 +1583,7 @@ impl Render for FilesTab {
             .children(self.drop_hover.then(|| drop_overlay(&t)))
             .children(scrim)
             .children(menu_overlay)
-            .children(self.delete_dialog(&t, cx))
+            .children(self.confirmation_dialog(&t, cx))
             .test_support()
     }
 }
@@ -1420,6 +1620,26 @@ fn context_menu(
                     Icon::Download,
                     text::text(DeviceText::PullTo),
                 ),
+                FileAction::Select(FileOperation::Copy) => (
+                    "files-menu-copy",
+                    Icon::Copy,
+                    text::text(DeviceText::FileCopy),
+                ),
+                FileAction::Select(FileOperation::Move) => (
+                    "files-menu-move",
+                    Icon::Forward,
+                    text::text(DeviceText::FileMove),
+                ),
+                FileAction::Paste(FileOperation::Copy) => (
+                    "files-menu-copy-here",
+                    Icon::Copy,
+                    text::text(DeviceText::CopyHere),
+                ),
+                FileAction::Paste(FileOperation::Move) => (
+                    "files-menu-move-here",
+                    Icon::Forward,
+                    text::text(DeviceText::MoveHere),
+                ),
                 FileAction::Delete => (
                     "files-menu-delete",
                     Icon::Trash,
@@ -1451,9 +1671,15 @@ fn context_menu(
                         FileAction::CopyPath => this.copy_path(target.clone(), window, cx),
                         FileAction::Install => this.install(target.clone(), window, cx),
                         FileAction::Pull => this.pull(target.clone(), window, cx),
+                        FileAction::Select(op) => {
+                            this.close_menu();
+                            this.pending = Some((op, target.clone()));
+                            cx.notify();
+                        }
+                        FileAction::Paste(_) => this.paste(false, window, cx),
                         FileAction::Delete => {
                             this.close_menu();
-                            this.delete_target = Some(target.clone());
+                            this.confirmation = Some(Confirmation::Delete(target.clone()));
                             window.focus(&this.cancel_focus, cx);
                             cx.notify();
                         }
@@ -1518,7 +1744,9 @@ impl super::DeviceFailure for FilesTab {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{DevicePage, Tab};
     use super::*;
+    use crate::demo_device::DemoDeviceBackend;
     use crate::device::*;
     use gpui_kit::gpui::InputEvent as _;
     use gpui_kit::gpui::{
@@ -1549,6 +1777,7 @@ mod tests {
         requests: Mutex<Vec<(String, String)>>,
         executor: Option<gpui_kit::gpui::BackgroundExecutor>,
         transfer: Mutex<TransferStub>,
+        operations: Mutex<Vec<(String, String, FileOperation, bool)>>,
         installs: Mutex<Vec<(String, String)>>,
         deletes: Mutex<Vec<(String, String, bool)>>,
         calls: Mutex<Vec<(String, &'static str, String, String)>>,
@@ -1644,7 +1873,12 @@ mod tests {
             stub.picks.push("destination");
             stub.destination.clone()
         }
-        fn pullable<'a>(&self, _: &'a str, _: &'a str) -> DeviceTask<'a, bool> {
+        fn file_access<'a>(
+            &self,
+            _: &'a str,
+            dir: &'a str,
+            _: Option<&'a str>,
+        ) -> DeviceTask<'a, FileAccess> {
             let result = self
                 .transfer
                 .lock()
@@ -1652,7 +1886,44 @@ mod tests {
                 .pullable
                 .clone()
                 .unwrap_or(Ok(true));
-            Box::pin(async move { result })
+            Box::pin(async move {
+                result.map(|pull| FileAccess {
+                    pull,
+                    copy: pull,
+                    writable: dir != "/readonly",
+                })
+            })
+        }
+        fn transfer_file<'a>(
+            &'a self,
+            _: &'a str,
+            source: &'a str,
+            dir: &'a str,
+            op: FileOperation,
+            overwrite: bool,
+        ) -> DeviceTask<'a, FileOutcome> {
+            Box::pin(async move {
+                self.operations
+                    .lock()
+                    .unwrap()
+                    .push((source.into(), dir.into(), op, overwrite));
+                match dir {
+                    "/busy" => {
+                        self.executor
+                            .as_ref()
+                            .unwrap()
+                            .timer(Duration::from_secs(1))
+                            .await;
+                        Ok(FileOutcome::Complete)
+                    }
+                    "/conflict" if !overwrite => Ok(FileOutcome::Conflict),
+                    "/fail" if op == FileOperation::Move => {
+                        Err("复制成功，但删除源文件失败".into())
+                    }
+                    "/fail" => Err("权限不足".into()),
+                    _ => Ok(FileOutcome::Complete),
+                }
+            })
         }
         fn push_files<'a>(
             &self,
@@ -2472,6 +2743,357 @@ mod tests {
         });
     }
 
+    fn menu_click(
+        cx: &mut gpui_kit::TestAppContext,
+        window: AnyWindowHandle,
+        row: &'static str,
+        action: &'static str,
+    ) {
+        drive(cx, window, |w, cx| right_click(w, row, cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| w.click(action, cx));
+        cx.run_until_parked();
+    }
+
+    fn demo_files(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (AnyWindowHandle, Entity<DevicePage>, Arc<DemoDeviceBackend>) {
+        let mut demo = DemoDeviceBackend::default();
+        demo.executor = Some(cx.executor().clone());
+        let backend = Arc::new(demo);
+        cx.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::ui::init(cx);
+        });
+        let (window, page) = crate::test_window::open_test_window(
+            cx,
+            Some(size(px(1100.), px(700.))),
+            |window, cx| cx.new(|cx| DevicePage::new(backend.clone(), window, cx)),
+        );
+        cx.update(|cx| {
+            page.update(cx, |page, cx| {
+                page.set_tab(Tab::Files, cx);
+                page.select_device("emulator-5554".into(), cx);
+            })
+        });
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| {
+            double_click(w, "files-entry-sdcard", cx)
+        });
+        cx.run_until_parked();
+        (window, page, backend)
+    }
+
+    #[gpui_kit::test]
+    fn device_switch_and_disconnect_clear_pending_even_off_tab(cx: &mut gpui_kit::TestAppContext) {
+        let (window, page, backend) = demo_files(cx);
+        let tab = cx.update(|cx| page.read(cx).files.clone());
+        menu_click(cx, window, "files-entry-说明.txt", "files-menu-move");
+        cx.update(|cx| {
+            page.update(cx, |page, cx| {
+                page.set_tab(Tab::Props, cx);
+                assert!(tab.read(cx).pending.is_some());
+                page.select_device("demo-device-02".into(), cx);
+                assert!(tab.read(cx).pending.is_none());
+                page.set_tab(Tab::Files, cx);
+            })
+        });
+        cx.run_until_parked();
+        menu_click(cx, window, "files-entry-system", "files-menu-copy");
+        cx.update(|cx| {
+            page.update(cx, |page, cx| {
+                assert!(tab.read(cx).pending.is_some());
+                *backend.unplugged.lock().unwrap() = true;
+                page.refresh_devices(cx);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(page.read(cx).selected.is_none());
+            assert!(tab.read(cx).pending.is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn demo_move_refreshes_both_directories_and_isolates_devices(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, page, _) = demo_files(cx);
+        menu_click(cx, window, "files-entry-Download", "files-menu-move");
+        drive(cx, window, |w, cx| {
+            double_click(w, "files-entry-Documents", cx)
+        });
+        cx.run_until_parked();
+        menu_click(cx, window, "files-empty-message", "files-menu-move-here");
+        drive(cx, window, |w, _| {
+            assert!(text::has(
+                &text::rendered_texts(w),
+                text::text(DeviceText::MovingFile)
+            ))
+        });
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| {
+            let texts = text::rendered_texts(w);
+            assert!(text::has(&texts, text::text(DeviceText::FileMoved)));
+            assert!(text::has(&texts, "emulator-5554 · Download"));
+            double_click(w, "files-entry-Download", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| {
+            for id in [
+                "files-entry-demo.apk",
+                "files-entry-invalid.apk",
+                "files-entry-文件 名称.txt",
+            ] {
+                w.find(id);
+            }
+            double_click(w, "files-parent", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| double_click(w, "files-parent", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, _| {
+            w.find("files-entry-Documents");
+            assert!(w.try_find("files-entry-Download").is_none());
+        });
+        cx.update(|cx| {
+            page.update(cx, |page, cx| {
+                page.select_device("demo-device-02".into(), cx)
+            })
+        });
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| {
+            double_click(w, "files-entry-sdcard", cx)
+        });
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| {
+            w.find("files-entry-Download");
+            double_click(w, "files-entry-Documents", cx);
+        });
+        cx.run_until_parked();
+        drive(cx, window, |w, _| {
+            assert!(w.try_find("files-empty-message").is_some())
+        });
+    }
+
+    #[gpui_kit::test]
+    fn demo_copy_failure_shows_reason_and_retry_keeps_source(cx: &mut gpui_kit::TestAppContext) {
+        let (window, page, backend) = demo_files(cx);
+        let tab = cx.update(|cx| page.read(cx).files.clone());
+        menu_click(cx, window, "files-entry-说明.txt", "files-menu-copy");
+        drive(cx, window, |w, cx| double_click(w, "files-entry-DCIM", cx));
+        cx.run_until_parked();
+        for fail in [true, false] {
+            *backend.transfer_failure.lock().unwrap() = fail;
+            menu_click(cx, window, "files-entry-Camera", "files-menu-copy-here");
+            drive(cx, window, |w, _| {
+                assert!(text::has(
+                    &text::rendered_texts(w),
+                    text::text(DeviceText::CopyingFile)
+                ))
+            });
+            cx.executor().advance_clock(Duration::from_millis(500));
+            cx.run_until_parked();
+            drive(cx, window, |w, cx| {
+                let texts = text::rendered_texts(w);
+                assert!(text::has(&texts, "emulator-5554 · 说明.txt"));
+                assert_eq!(tab.read(cx).pending.is_some(), fail);
+                assert_eq!(w.try_find("files-entry-说明.txt").is_none(), fail);
+                if fail {
+                    assert!(text::has(&texts, text::text(DeviceText::FileCopyFailed)));
+                    assert!(text::has(&texts, "权限不足"));
+                    w.click("toast-close", cx);
+                } else {
+                    assert!(text::has(&texts, text::text(DeviceText::FileCopied)));
+                }
+            });
+        }
+        drive(cx, window, |w, cx| double_click(w, "files-parent", cx));
+        cx.run_until_parked();
+        cx.update(|cx| tab.update(cx, |tab, cx| tab.reload(cx)));
+        cx.run_until_parked();
+        drive(cx, window, |w, _| {
+            assert!(w.try_find("files-entry-说明.txt").is_some())
+        });
+    }
+
+    #[gpui_kit::test]
+    fn menu_permissions_and_reselection_replace_source_and_intent(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, tab, backend) = setup(cx);
+        backend.configure(TransferStub {
+            pullable: Some(Ok(false)),
+            ..Default::default()
+        });
+        drive(cx, window, |w, cx| right_click(w, "files-entry-a.txt", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| {
+            assert!(w.try_find("files-menu-copy").is_none());
+            w.click("files-menu-move", cx);
+        });
+        backend.configure(TransferStub::default());
+        menu_click(cx, window, "files-entry-z-dir", "files-menu-copy");
+        cx.update(|cx| tab.update(cx, |tab, cx| tab.reload(cx)));
+        cx.run_until_parked();
+        cx.update(|cx| tab.update(cx, |tab, cx| tab.navigate("/empty".into(), cx)));
+        cx.run_until_parked();
+        menu_click(cx, window, "files-empty-message", "files-menu-copy-here");
+        assert_eq!(
+            *backend.operations.lock().unwrap(),
+            vec![("/z-dir".into(), "/empty".into(), FileOperation::Copy, false)]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn move_delete_failure_preserves_selection_and_reports_partial_success(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, tab, _) = setup(cx);
+        menu_click(cx, window, "files-entry-a.txt", "files-menu-move");
+        cx.update(|cx| tab.update(cx, |tab, cx| tab.navigate("/fail".into(), cx)));
+        cx.run_until_parked();
+        menu_click(cx, window, "files-entry-z-dir", "files-menu-move-here");
+        drive(cx, window, |w, cx| {
+            let texts = text::rendered_texts(w);
+            assert!(text::has(&texts, text::text(DeviceText::FileMoveFailed)));
+            assert!(!text::has(&texts, text::text(DeviceText::FileMoved)));
+            assert!(text::has(&texts, "复制成功，但删除源文件失败"));
+            assert!(
+                matches!(&tab.read(cx).pending, Some((FileOperation::Move, source)) if source.path == "/a.txt")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn move_uses_current_directory_and_clears_after_confirmation(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, tab, backend) = setup(cx);
+        drive(cx, window, |w, cx| right_click(w, "files-entry-a.txt", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| {
+            let y = |id| w.find(id).bounds().origin.y;
+            assert!(y("files-menu-pull") < y("files-menu-copy"));
+            assert!(y("files-menu-copy") < y("files-menu-move"));
+            assert!(y("files-menu-move") < y("files-menu-delete"));
+            w.click("files-menu-move", cx);
+        });
+        cx.update(|cx| {
+            tab.update(cx, |tab, cx| {
+                assert!(tab.paste_action().is_none());
+                tab.on_deactivate();
+                tab.on_activate("one".into(), cx);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| tab.update(cx, |tab, cx| tab.navigate("/conflict".into(), cx)));
+        cx.run_until_parked();
+        for button in ["files-overwrite-cancel", "files-overwrite-confirm"] {
+            drive(cx, window, |w, cx| right_click(w, "files-entry-z-dir", cx));
+            cx.run_until_parked();
+            drive(cx, window, |w, cx| {
+                assert!(w.try_find("files-menu-copy-here").is_none());
+                assert!(
+                    w.find("files-menu-move-here").bounds().origin.y
+                        < w.find("files-menu-copy-path").bounds().origin.y
+                );
+                w.click("files-menu-move-here", cx);
+            });
+            cx.run_until_parked();
+            drive(cx, window, |w, cx| w.click(button, cx));
+            cx.run_until_parked();
+        }
+        cx.update(|cx| assert!(tab.read(cx).pending.is_none()));
+        let ops = backend.operations.lock().unwrap();
+        assert_eq!(ops.len(), 3);
+        assert_eq!(
+            ops[2],
+            (
+                "/a.txt".into(),
+                "/conflict".into(),
+                FileOperation::Move,
+                true
+            )
+        );
+    }
+
+    #[gpui_kit::test]
+    fn blank_menu_requires_valid_destination_and_copy_is_single_use(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (window, tab, backend) = setup(cx);
+        drive(cx, window, |w, cx| right_click(w, "files-entry-z-dir", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| w.click("files-menu-copy", cx));
+        for (path, allowed) in [
+            ("/z-dir", false),
+            ("/z-dir/sub", false),
+            ("/readonly", false),
+            ("/fail", true),
+            ("/empty", true),
+            ("/empty", false),
+        ] {
+            cx.update(|cx| tab.update(cx, |tab, cx| tab.navigate(path.into(), cx)));
+            cx.run_until_parked();
+            drive(cx, window, |w, cx| {
+                right_click(
+                    w,
+                    if path == "/empty" {
+                        "files-empty-message"
+                    } else {
+                        "files-directory-view"
+                    },
+                    cx,
+                )
+            });
+            cx.run_until_parked();
+            drive(cx, window, |w, cx| {
+                assert_eq!(
+                    w.try_find("files-context-menu").is_some(),
+                    allowed,
+                    "{path}"
+                );
+                if allowed {
+                    assert!(w.try_find("files-menu-copy-path").is_none());
+                    w.click("files-menu-copy-here", cx);
+                }
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(backend.operations.lock().unwrap().len(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn running_copy_blocks_new_operations_but_allows_navigation(cx: &mut gpui_kit::TestAppContext) {
+        let (window, tab, backend) = setup(cx);
+        drive(cx, window, |w, cx| right_click(w, "files-entry-a.txt", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| w.click("files-menu-copy", cx));
+        cx.update(|cx| tab.update(cx, |tab, cx| tab.navigate("/busy".into(), cx)));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| right_click(w, "files-entry-a.txt", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| w.click("files-menu-copy-here", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| double_click(w, "files-entry-z-dir", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| right_click(w, "files-entry-a.txt", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| {
+            assert_eq!(tab.read(cx).directory.path, "/busy/z-dir");
+            assert!(w.try_find("files-menu-copy-path").is_some());
+            for id in ["files-menu-copy", "files-menu-move", "files-menu-copy-here"] {
+                assert!(w.try_find(id).is_none());
+            }
+        });
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update(|cx| assert!(tab.read(cx).pending.is_none()));
+        assert_eq!(backend.operations.lock().unwrap().len(), 1);
+    }
+
     #[gpui_kit::test]
     fn delete_hidden_in_read_only_directory(cx: &mut gpui_kit::TestAppContext) {
         let (window, tab, _) = setup(cx);
@@ -2481,6 +3103,8 @@ mod tests {
         cx.run_until_parked();
         drive(cx, window, |w, _| {
             assert!(w.try_find("files-menu-copy-path").is_some());
+            assert!(w.try_find("files-menu-copy").is_some());
+            assert!(w.try_find("files-menu-move").is_none());
             assert!(w.try_find("files-menu-delete").is_none());
         });
     }

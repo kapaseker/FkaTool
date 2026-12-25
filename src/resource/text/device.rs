@@ -48,6 +48,19 @@ pub enum DeviceText {
     FilesDenied,
     // 文件右键菜单
     CopyPath,
+    FileCopy,
+    FileMove,
+    CopyHere,
+    MoveHere,
+    CopyingFile,
+    MovingFile,
+    FileCopied,
+    FileMoved,
+    FileCopyFailed,
+    FileMoveFailed,
+    Overwrite,
+    OverwritePrompt,
+    MergePrompt,
     // 文件传输（推送 / 拉取）
     PushDir,
     PushFile,
@@ -304,6 +317,19 @@ impl DeviceText {
         DeviceText::FilesNotDirectory,
         DeviceText::FilesDenied,
         DeviceText::CopyPath,
+        DeviceText::FileCopy,
+        DeviceText::FileMove,
+        DeviceText::CopyHere,
+        DeviceText::MoveHere,
+        DeviceText::CopyingFile,
+        DeviceText::MovingFile,
+        DeviceText::FileCopied,
+        DeviceText::FileMoved,
+        DeviceText::FileCopyFailed,
+        DeviceText::FileMoveFailed,
+        DeviceText::Overwrite,
+        DeviceText::OverwritePrompt,
+        DeviceText::MergePrompt,
         DeviceText::PushDir,
         DeviceText::PushFile,
         DeviceText::PullTo,
@@ -550,6 +576,21 @@ impl TextEntry for DeviceText {
             DeviceText::FilesNotDirectory => "目标不是目录",
             DeviceText::FilesDenied => "权限不足",
             DeviceText::CopyPath => "复制路径",
+            DeviceText::FileCopy => "复制",
+            DeviceText::FileMove => "移动",
+            DeviceText::CopyHere => "复制到这里",
+            DeviceText::MoveHere => "移动到这里",
+            DeviceText::CopyingFile => "正在复制…",
+            DeviceText::MovingFile => "正在移动…",
+            DeviceText::FileCopied => "复制成功",
+            DeviceText::FileMoved => "移动成功",
+            DeviceText::FileCopyFailed => "复制失败",
+            DeviceText::FileMoveFailed => "移动失败",
+            DeviceText::Overwrite => "覆盖",
+            DeviceText::OverwritePrompt => "目标位置已存在「{name}」，是否覆盖？",
+            DeviceText::MergePrompt => {
+                "是否合并到已有文件夹「{name}」？同名文件将被覆盖，其他文件会保留。"
+            }
             DeviceText::FilesUnsupported => "设备返回了无法识别的文件信息",
             DeviceText::TabPerf => "性能",
             // 文件传输
@@ -785,7 +826,10 @@ impl TextEntry for DeviceText {
 
     fn params(self) -> &'static [&'static str] {
         match self {
-            DeviceText::DeleteFilePrompt | DeviceText::DeleteFolderPrompt => &["name"],
+            DeviceText::OverwritePrompt
+            | DeviceText::MergePrompt
+            | DeviceText::DeleteFilePrompt
+            | DeviceText::DeleteFolderPrompt => &["name"],
             DeviceText::SignatureBytes => &["copied", "total"],
             DeviceText::SignatureBytesUnknown => &["copied"],
             DeviceText::WifiDeleteFailed => &["error"],
