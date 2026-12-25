@@ -27,6 +27,7 @@ impl AssetSource for Assets {
             "icon_close.svg" => Some(image::ICON_CLOSE),
             "icon_input_clear.svg" => Some(image::ICON_INPUT_CLEAR),
             "icon_copy.svg" => Some(image::ICON_COPY),
+            "icon_copy-path.svg" => Some(image::ICON_COPY_PATH),
             "icon_cpu.svg" => Some(image::ICON_CPU),
             "icon_database.svg" => Some(image::ICON_DATABASE),
             "icon_disk.svg" => Some(image::ICON_DISK),
