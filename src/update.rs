@@ -405,12 +405,21 @@ mod native {
         format!("fkatool_{version}-1_amd64.deb")
     }
 
-    fn get(url: &str, timeout: Duration) -> Result<ureq::http::Response<ureq::Body>, String> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+    fn agent(timeout: Duration) -> ureq::Agent {
+        // ureq 默认用 Rustls，而本 crate 只启用了 native-tls，必须显式指定。
+        ureq::Agent::config_builder()
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .provider(ureq::tls::TlsProvider::NativeTls)
+                    .build(),
+            )
             .timeout_global(Some(timeout))
             .build()
-            .into();
-        agent
+            .into()
+    }
+
+    fn get(url: &str, timeout: Duration) -> Result<ureq::http::Response<ureq::Body>, String> {
+        agent(timeout)
             .get(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/vnd.github+json")
@@ -638,6 +647,15 @@ mod native {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn https_agent_uses_native_tls() {
+            let agent = agent(Duration::from_secs(1));
+            assert_eq!(
+                agent.config().tls_config().provider(),
+                ureq::tls::TlsProvider::NativeTls
+            );
+        }
 
         #[test]
         fn parse_release_picks_matching_asset() {
