@@ -26,13 +26,16 @@ pub struct DeviceStatus {
 /// 工具状态缩写静置时不透明度：保留 success/error 色相，压低亮度避免抢眼；hover 恢复全不透明。
 const TOOL_BADGE_ALPHA: f32 = 0.7;
 
-/// 24px 状态栏：左侧当前设备（点击打开设备弹窗），右侧静态工具状态缩写（点击打开工具可用性）与版本。
+/// 24px 状态栏：左侧当前设备（点击打开设备弹窗），右侧静态工具状态缩写（点击打开工具可用性）、
+/// 版本号与更新提示（有新版本已下载时显示，点击打开安装确认弹窗）。
 pub fn status_bar(
     t: &AppTokens,
     badges: &[ToolBadge],
     device: DeviceStatus,
     on_tools_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_device_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    update_version: Option<SharedString>,
+    on_update_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Div {
     // 当前设备：圆点 + 状态文案/序列号，点击打开设备选择弹窗。
     let device_text = device.label;
@@ -114,6 +117,29 @@ pub fn status_bar(
             ],
         )));
 
+    let update_hint = update_version.map(|version| {
+        let label = SharedString::from(text::format(
+            ShellText::UpdateAvailable,
+            &[("version", version.as_ref())],
+        ));
+        gpui::div()
+            .id("status-update")
+            .aria_label(label.clone())
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .text_size(px(TEXT_XS))
+            .line_height(gpui::relative(TEXT_LINE_HEIGHT))
+            .font_family(t.sans.clone())
+            .whitespace_nowrap()
+            .text_color(t.primary)
+            .hover(|s| s.text_color(t.primary_hover))
+            .press_feedback(t.pressed)
+            .on_click(on_update_click)
+            .child(label)
+            .test_support()
+    });
+
     gpui::div()
         .flex()
         .items_center()
@@ -132,7 +158,8 @@ pub fn status_bar(
                 // 工具组自带 6px 右内边距，与版本号之间留 6px 使末字母到版本号仍为 12px。
                 .gap(px(GAP_SM))
                 .children(tools_group)
-                .child(version),
+                .child(version)
+                .children(update_hint),
         )
 }
 
@@ -147,6 +174,7 @@ mod tests {
     struct Fixture {
         badges: Vec<ToolBadge>,
         device: DeviceStatus,
+        update: Option<gpui_kit::gpui::SharedString>,
     }
 
     impl Render for Fixture {
@@ -160,6 +188,8 @@ mod tests {
                     connected: self.device.connected,
                 },
                 |_, _, _| {},
+                |_, _, _| {},
+                self.update.clone(),
                 |_, _, _| {},
             )
         }
@@ -178,6 +208,7 @@ mod tests {
                 label: "emulator-5554".into(),
                 connected: true,
             },
+            update: None,
         });
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -195,6 +226,7 @@ mod tests {
                     .into(),
                 connected: false,
             },
+            update: None,
         });
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -217,13 +249,11 @@ mod tests {
                 label: "emulator-5554".into(),
                 connected: true,
             },
+            update: None,
         });
         cx.update(|window, cx| {
             window.render_frame(cx);
-            assert_eq!(
-                window.find("status-tools").label(),
-                Some("AD KT AS A2 GT")
-            );
+            assert_eq!(window.find("status-tools").label(), Some("AD KT AS A2 GT"));
         });
 
         let (_view, cx) = cx.add_window_view(|_, _| Fixture {
@@ -232,10 +262,31 @@ mod tests {
                 label: "emulator-5554".into(),
                 connected: true,
             },
+            update: None,
         });
         cx.update(|window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("status-tools").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn status_bar_shows_update_hint_only_when_downloaded(cx: &mut TestAppContext) {
+        cx.update(crate::ui::init);
+        let (_view, cx) = cx.add_window_view(|_, _| Fixture {
+            badges: Vec::new(),
+            device: DeviceStatus {
+                label: "emulator-5554".into(),
+                connected: true,
+            },
+            update: Some("0.3.0".into()),
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("status-update").label(),
+                Some("有新版本 v0.3.0")
+            );
         });
     }
 }

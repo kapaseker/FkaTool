@@ -25,9 +25,12 @@ mod settings;
 mod startup;
 #[path = "../../../src/ui/mod.rs"]
 mod ui;
+#[path = "../../../src/update.rs"]
+mod update;
 
 mod browser;
 mod demo_apk;
 mod demo_db;
 mod demo_device;
 mod demo_launcher;
+mod demo_update;

@@ -15,6 +15,7 @@ use crate::{
     demo_db::{DemoRepoBackend, Git, Manifest},
     demo_device::{DemoDeviceBackend, DetailScenario, OverviewScenario, Scenario},
     demo_launcher::DemoLauncherBackend,
+    demo_update::DemoUpdateBackend,
     device_page::{DevicePage, Tab},
     repo::RepoPage,
     resource::{
@@ -31,6 +32,7 @@ use crate::{
         status_bar, toast,
         tools::{ToolReport, ToolStatus, ToolsDialog},
     },
+    update::{RetryKind, UpdateController, UpdateState},
 };
 
 #[wasm_bindgen]
@@ -59,6 +61,7 @@ struct BrowserFrame {
     startup: Entity<StartupPage>,
     apk: Entity<ApkPage>,
     settings: Entity<SettingsPage>,
+    update: Entity<UpdateController>,
     tools: LoadState<ToolReport>,
     tools_dialog: ToolsDialog,
     tools_task: Option<Task<()>>,
@@ -176,6 +179,12 @@ impl Render for BrowserFrame {
             |frame| &mut frame.tools_dialog,
             refresh,
         );
+        let update_version = self
+            .update
+            .read(cx)
+            .pending_version()
+            .map(gpui::SharedString::from);
+        let update_dialog = self.update.update(cx, |update, cx| update.dialog(&t, cx));
         gpui::div()
             .flex()
             .flex_col()
@@ -213,9 +222,16 @@ impl Render for BrowserFrame {
                         .device
                         .update(cx, |page, cx| page.open_dialog(window, cx));
                 }),
+                update_version,
+                cx.listener(|frame, _, window, cx| {
+                    frame
+                        .update
+                        .update(cx, |update, cx| update.open_install_dialog(window, cx));
+                }),
             ))
             .children(device_dialogs)
             .children(tools_dialog)
+            .children(update_dialog)
     }
 }
 
@@ -303,11 +319,15 @@ pub fn start() {
                     gpui_kit::init(cx);
                     ui::init(cx);
                     gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                        let update = cx.new(|cx| {
+                            UpdateController::new(std::sync::Arc::new(DemoUpdateBackend), cx)
+                        });
                         let settings = cx.new(|cx| {
                             let saved = load_setting("fkatool.theme").ok().flatten();
                             SettingsPage::new(
                                 saved.as_deref(),
                                 |mode| save_setting("fkatool.theme", mode).is_ok(),
+                                update.clone(),
                                 window,
                                 cx,
                             )
@@ -329,6 +349,7 @@ pub fn start() {
                             BrowserFrame {
                                 page: Page::Device,
                                 settings,
+                                update,
                                 device,
                                 repo,
                                 startup,
@@ -634,6 +655,38 @@ pub fn set_git(scenario: &str) {
     update_page(|backend, page, cx| {
         backend.set_git(scenario);
         page.refresh_git_status(cx);
+    });
+}
+
+#[wasm_bindgen]
+pub fn set_update_scenario(state: &str) {
+    let state = match state {
+        "idle" => UpdateState::Idle,
+        "checking" => UpdateState::Checking,
+        "uptodate" => UpdateState::UpToDate,
+        "downloading" => UpdateState::Downloading {
+            version: "0.3.0".into(),
+            ratio: Some(0.45),
+        },
+        "ready" => UpdateState::Ready {
+            version: "0.3.0".into(),
+        },
+        "installing" => UpdateState::Installing {
+            version: "0.3.0".into(),
+        },
+        "failed" => UpdateState::Failed {
+            message: "GitHub 返回 HTTP 403".into(),
+            retry: RetryKind::Check,
+        },
+        _ => return,
+    };
+    with_preview(|pages, cx| {
+        pages.frame.update(cx, |frame, cx| {
+            frame.switch_page(Page::Settings, cx);
+            frame
+                .update
+                .update(cx, |update, cx| update.preview_set_state(state, cx));
+        });
     });
 }
 

@@ -15,7 +15,7 @@ name = "fkatool"
 maintainer = "kapaseker <kapaseker@users.noreply.github.com>"
 section = "devel"
 priority = "optional"
-depends = "$auto, libglib2.0-bin, xdg-utils, libvulkan1, libxkbcommon-x11-0, libwayland-client0, fonts-noto-cjk"
+depends = "$auto, libglib2.0-bin, xdg-utils, libvulkan1, libxkbcommon-x11-0, libwayland-client0, fonts-noto-cjk, pkexec"
 assets = [
     ["target/release/fka_tool", "usr/bin/fkatool", "755"],
     ["packaging/linux/fkatool.desktop", "usr/share/applications/fkatool.desktop", "644"],
@@ -37,7 +37,10 @@ log = "=0.4.35"
 quick-xml = "=0.43.0"
 rfd = "=0.18.0"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
+serde_json = "=1.0.158"
+sha2 = "=0.11.3"
 tempfile = "=3.27.0"
+ureq = { version = "=3.6.1", default-features = false, features = ["native-tls", "gzip"] }
 
 [dev-dependencies]
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11", "test-support"] }

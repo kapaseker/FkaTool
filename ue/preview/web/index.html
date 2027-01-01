@@ -132,6 +132,16 @@
     <button id="wifi-connecting" data-scope="wifi" data-state="connecting" aria-pressed="false" disabled>正在连接</button>
     <button id="wifi-error" data-scope="wifi" data-state="error" aria-pressed="false" disabled>错误</button>
   </div>
+  <div aria-label="软件更新">
+    <label>软件更新</label>
+    <button id="update-idle" data-update="idle" aria-pressed="false" disabled>未检查</button>
+    <button id="update-checking" data-update="checking" aria-pressed="false" disabled>检查中</button>
+    <button id="update-uptodate" data-update="uptodate" aria-pressed="true" disabled>已是最新</button>
+    <button id="update-downloading" data-update="downloading" aria-pressed="false" disabled>下载中</button>
+    <button id="update-ready" data-update="ready" aria-pressed="false" disabled>已下载</button>
+    <button id="update-installing" data-update="installing" aria-pressed="false" disabled>安装中</button>
+    <button id="update-failed" data-update="failed" aria-pressed="false" disabled>失败</button>
+  </div>
   <div aria-label="设备信息">
     <label>设备信息</label>
     <button id="overview-normal" data-scope="overview" data-state="normal" aria-pressed="true" disabled>正常</button>
@@ -175,13 +185,14 @@
   };
   for (const button of buttons) {
     button.onclick = () => {
-      const { list, manifest, git, startup, apk, scope, state } = button.dataset;
+      const { list, manifest, git, startup, apk, scope, state, update } = button.dataset;
       if (list) preview.set_populated(list === "filled");
       if (manifest) preview.set_manifest(manifest);
       if (git) preview.set_git(git);
       if (startup) preview.set_startup_populated(startup === "filled");
       if (apk) preview.set_apk(apk);
       if (scope) preview.set_device_scenario(scope, state);
+      if (update) preview.set_update_scenario(update);
       if (button.dataset.toast) preview.show_toast(button.dataset.toast);
       for (const option of button.parentElement.querySelectorAll("button[aria-pressed]")) {
         option.setAttribute("aria-pressed", String(option === button));

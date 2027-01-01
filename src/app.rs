@@ -1,8 +1,10 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::AppContext;
 use gpui_kit::gpui::{
-    self, AnyElement, Context, Entity, IntoElement, ParentElement, Styled, Task, Window, px,
+    self, AnyElement, Context, Entity, IntoElement, ParentElement, SharedString, Styled, Task,
+    Window, px,
 };
 
 use crate::apk::NativeApkBackend;
@@ -16,9 +18,13 @@ use crate::repository::NativeRepoBackend;
 use crate::resource::text::{self, ShellText};
 use crate::resource::{icons::Icon, strings};
 use crate::ui::state::LoadState;
-pub use crate::ui::tools::{ToolReport, ToolStatus};
 use crate::ui::tools::ToolsDialog;
+pub use crate::ui::tools::{ToolReport, ToolStatus};
 use crate::ui::{metrics, rail, status_bar, theme, title_bar, toast};
+use crate::update::{NativeUpdateBackend, UpdateController};
+
+/// 运行期间自动检查更新的间隔。
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// 常驻页面路由。无 NavStack，页内结构全部由各页面实体自己持有。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -151,7 +157,9 @@ pub struct AppShell {
     apk_page: Entity<ApkPage>,
     repo_page: Entity<RepoPage>,
     settings_page: Entity<SettingsPage>,
+    update_controller: Entity<UpdateController>,
     tools_task: Option<Task<()>>,
+    _update_timer: Option<Task<()>>,
     /// `--ui-test` 注入脚本句柄，丢弃即取消。
     _ui_test_task: Option<Task<()>>,
 }
@@ -164,6 +172,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Self {
         let _ui_test_task = ui_test.and_then(|scenario| crate::ui_test::run(scenario, window, cx));
+        let update_controller =
+            cx.new(|cx| UpdateController::new(Arc::new(NativeUpdateBackend), cx));
+        cx.observe(&update_controller, |_, _, cx| cx.notify())
+            .detach();
         let mut this = Self {
             page: Page::Device,
             tools: LoadState::Idle,
@@ -179,8 +191,11 @@ impl AppShell {
             apk_page: cx.new(|_| ApkPage::new(Arc::new(NativeApkBackend))),
             repo_page: cx
                 .new(|cx| RepoPage::new(Arc::new(NativeRepoBackend::new(db.clone())), window, cx)),
-            settings_page: cx.new(|cx| SettingsPage::native(db, window, cx)),
+            settings_page: cx
+                .new(|cx| SettingsPage::native(db, update_controller.clone(), window, cx)),
+            update_controller,
             tools_task: None,
+            _update_timer: None,
             _ui_test_task,
         };
         this.device_page.update(cx, |page, cx| page.on_activate(cx));
@@ -200,6 +215,23 @@ impl AppShell {
         })
         .detach();
         this.refresh_tools(false, cx);
+        // 启动检查一次，之后运行期间每两小时检查一次。
+        this.update_controller
+            .update(cx, |update, cx| update.check(false, cx));
+        this._update_timer = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(UPDATE_CHECK_INTERVAL).await;
+                let alive = this
+                    .update(cx, |this, cx| {
+                        this.update_controller
+                            .update(cx, |update, cx| update.check(false, cx));
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        }));
         this
     }
 
@@ -366,6 +398,14 @@ impl gpui::Render for AppShell {
             |shell| &mut shell.tools_dialog,
             refresh,
         );
+        let update_version = self
+            .update_controller
+            .read(cx)
+            .pending_version()
+            .map(SharedString::from);
+        let update_dialog = self
+            .update_controller
+            .update(cx, |controller, cx| controller.dialog(&t, cx));
 
         gpui::div()
             .flex()
@@ -410,9 +450,15 @@ impl gpui::Render for AppShell {
                     this.device_page
                         .update(cx, |page, cx| page.open_dialog(window, cx));
                 }),
+                update_version,
+                cx.listener(|this, _, window, cx| {
+                    this.update_controller
+                        .update(cx, |update, cx| update.open_install_dialog(window, cx));
+                }),
             ))
             .children(device_dialogs)
             .children(tools_dialog)
+            .children(update_dialog)
     }
 }
 

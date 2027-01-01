@@ -29,6 +29,8 @@ pub enum ShellText {
     /// 状态栏设备区域：有设备但未选中。
     DeviceSelect,
     ErrAdbMissing,
+    /// 状态栏版本号后的更新提示。
+    UpdateAvailable,
 }
 
 impl ShellText {
@@ -50,6 +52,7 @@ impl ShellText {
         ShellText::DeviceNone,
         ShellText::DeviceSelect,
         ShellText::ErrAdbMissing,
+        ShellText::UpdateAvailable,
     ];
 }
 
@@ -72,6 +75,7 @@ impl TextEntry for ShellText {
             ShellText::DeviceNone => "请连接设备",
             ShellText::DeviceSelect => "选择你的设备",
             ShellText::ErrAdbMissing => "设备连接工具不可用，请在「工具可用性」中检查",
+            ShellText::UpdateAvailable => "有新版本 v{version}",
         }
     }
 
@@ -79,6 +83,7 @@ impl TextEntry for ShellText {
         match self {
             ShellText::AppVersion => &["app", "version"],
             ShellText::ToolsDetected => &["summary"],
+            ShellText::UpdateAvailable => &["version"],
             _ => &[],
         }
     }

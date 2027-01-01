@@ -20,4 +20,5 @@ pub mod resource;
 pub(crate) mod test_window;
 pub mod ui;
 pub mod ui_test;
+pub mod update;
 pub mod util;
