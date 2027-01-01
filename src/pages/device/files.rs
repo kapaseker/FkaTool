@@ -90,26 +90,24 @@ fn transfer_ratio(done: usize, total: usize, fraction: Option<(u64, u64)>) -> f3
     ((done as f32 + frac) / total as f32).clamp(0., 1.)
 }
 
-fn transfer_detail(serial: &str, done: usize, total: usize, current: &str) -> String {
+fn transfer_detail(done: usize, total: usize, current: &str) -> String {
     if current.is_empty() {
-        format!("{serial}\n{done}/{total}")
+        format!("{done}/{total}")
     } else {
-        let progress = text::format(
+        text::format(
             DeviceText::TransferProgressFmt,
             &[
                 ("done", &done.to_string()),
                 ("total", &total.to_string()),
                 ("current", current),
             ],
-        );
-        format!("{serial}\n{progress}")
+        )
     }
 }
 
 fn show_transfer_result(
     toast: TaskToast,
     direction: TransferDirection,
-    serial: &str,
     report: TransferReport,
     cx: &mut App,
 ) {
@@ -142,13 +140,7 @@ fn show_transfer_result(
             .into()
         })
         .collect();
-    toast.finish(
-        result,
-        text::text(title),
-        format!("{serial} · {summary}"),
-        failures,
-        cx,
-    );
+    toast.finish(result, text::text(title), summary, failures, cx);
 }
 
 /// 文件行的右键操作目标。
@@ -164,6 +156,7 @@ struct MenuTarget {
 #[derive(Clone, Copy)]
 enum FileAction {
     CopyPath,
+    NewFolder,
     Install,
     Pull,
     Select(FileOperation),
@@ -219,6 +212,11 @@ pub struct FilesTab {
     transferring: bool,
     dialog_focus: gpui::FocusHandle,
     cancel_focus: gpui::FocusHandle,
+    folder_input: Entity<InputState>,
+    folder_focus: gpui::FocusHandle,
+    /// 新建文件夹的目标父目录；Some 表示新建文件夹弹窗打开。
+    new_folder: Option<String>,
+    folder_error: Option<String>,
     menu: Option<FileMenu>,
     /// 菜单左上角（窗口坐标）：x 取右键鼠标位置，y 取被右键行的下边缘。
     menu_pos: Option<Point<Pixels>>,
@@ -248,6 +246,19 @@ impl FilesTab {
             },
         )
         .detach();
+        let folder_input =
+            cx.new(|cx| input::state(window, cx, text::text(DeviceText::NewFolderPlaceholder)));
+        input::style(&folder_input, cx);
+        cx.subscribe_in(
+            &folder_input,
+            window,
+            |this, _, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) && this.folder_error.take().is_some() {
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
         Self {
             backend,
             serial: None,
@@ -271,6 +282,10 @@ impl FilesTab {
             transferring: false,
             dialog_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
+            folder_input,
+            folder_focus: cx.focus_handle(),
+            new_folder: None,
+            folder_error: None,
             menu: None,
             menu_pos: None,
             drop_hover: false,
@@ -294,6 +309,8 @@ impl FilesTab {
 
     pub fn on_deactivate(&mut self) {
         self.confirmation = None;
+        self.new_folder = None;
+        self.folder_error = None;
         self.cancel_load();
         if let Some(serial) = self.serial.take() {
             let current = self.take_frame();
@@ -566,15 +583,11 @@ impl FilesTab {
                 }
             };
             let removed = Arc::new(AtomicBool::new(false));
-            let toast = TaskToast::start_pending(
-                window,
-                cx,
-                format!("{} · {serial} · {name}", text::text(label)),
-                {
+            let toast =
+                TaskToast::start_pending(window, cx, format!("{} · {name}", text::text(label)), {
                     let removed = removed.clone();
                     move || removed.store(true, Ordering::Relaxed)
-                },
-            );
+                });
             self.transfer_queue.push_back(QueuedTransfer {
                 direction,
                 serial: serial.clone(),
@@ -609,7 +622,7 @@ impl FilesTab {
                         if let Some(toast) = &job.toast {
                             toast.begin_progress(
                                 text::text(running),
-                                transfer_detail(&job.serial, 0, 1, ""),
+                                transfer_detail(0, 1, ""),
                                 {
                                     let cancel = cancel.clone();
                                     move || cancel.store(true, Ordering::Relaxed)
@@ -633,7 +646,6 @@ impl FilesTab {
                 let poll = cx.spawn({
                     let latest = latest.clone();
                     let toast = job.toast.clone();
-                    let serial = job.serial.clone();
                     async move |cx| {
                         loop {
                             cx.background_executor()
@@ -648,7 +660,6 @@ impl FilesTab {
                             cx.update(|cx| {
                                 toast.progress(
                                     transfer_detail(
-                                        &serial,
                                         progress.done,
                                         progress.total,
                                         &progress.current,
@@ -719,7 +730,7 @@ impl FilesTab {
                         && this.serial.as_deref() == Some(job.serial.as_str())
                         && this.directory.path == job.target_dir;
                     if let Some(toast) = job.toast.clone() {
-                        show_transfer_result(toast, direction, &job.serial, report, cx);
+                        show_transfer_result(toast, direction, report, cx);
                     }
                     if refreshed {
                         this.reload(cx);
@@ -742,7 +753,7 @@ impl FilesTab {
         if !self.installing.insert(key.clone()) {
             return;
         }
-        let detail = SharedString::from(format!("{} · {}", key.0, target.name));
+        let detail = SharedString::from(target.name);
         let toast = TaskToast::start_indeterminate(
             window,
             cx,
@@ -869,6 +880,82 @@ impl FilesTab {
         )
     }
 
+    fn new_folder_dialog(
+        &self,
+        t: &theme::AppTokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.new_folder.as_ref()?;
+        let body = gpui::div()
+            .flex()
+            .flex_col()
+            .gap(px(metrics::GAP_SM))
+            .child(
+                gpui::div()
+                    .text_size(px(metrics::TEXT_XS))
+                    .font_family(t.sans.clone())
+                    .text_color(t.text_weak)
+                    .child(text::text(DeviceText::NewFolderNameLabel)),
+            )
+            .child(input::field(
+                "files-new-folder-name",
+                &self.folder_input,
+                Some(Icon::Folder),
+                t,
+                cx,
+            ))
+            .children(self.folder_error.as_ref().map(|error| {
+                gpui::div()
+                    .id("files-new-folder-error")
+                    .text_size(px(metrics::TEXT_SM))
+                    .text_color(t.error)
+                    .child(SharedString::from(error.clone()).test_text(error.clone()))
+                    .test_support()
+            }));
+        let cancel = || cx.listener(|this, _: &ClickEvent, _window, cx| this.close_new_folder(cx));
+        let cancel_button = cancel();
+        let footer = gpui::div()
+            .flex()
+            .gap(px(metrics::GAP))
+            .child(button::secondary(
+                "files-new-folder-cancel",
+                text::text(CommonText::Cancel),
+                t,
+                cancel_button,
+            ))
+            .child(button::primary(
+                "files-new-folder-confirm",
+                text::text(DeviceText::NewFolder),
+                t,
+                cx.listener(|this, _: &ClickEvent, window, cx| this.confirm_new_folder(window, cx)),
+            ));
+        let entity = cx.entity().clone();
+        let on_confirm = move |_event: &ClickEvent, window: &mut Window, cx: &mut App| -> bool {
+            entity.update(cx, |this, cx| this.confirm_new_folder(window, cx));
+            false
+        };
+        let weak = cx.entity().downgrade();
+        let close = cancel();
+        Some(
+            dialog::modal(
+                cx,
+                text::text(DeviceText::NewFolder),
+                body,
+                Some(footer),
+                t,
+                self.folder_focus.clone(),
+                close,
+                move |open, _, _, cx| {
+                    if !open {
+                        let _ = weak.update(cx, |this, cx| this.close_new_folder(cx));
+                    }
+                },
+            )
+            .on_ok(on_confirm)
+            .into_any_element(),
+        )
+    }
+
     fn confirm_delete(&mut self, target: MenuTarget, window: &mut Window, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
@@ -879,7 +966,7 @@ impl FilesTab {
             return;
         }
         let parent = self.directory.path.clone();
-        let detail = SharedString::from(format!("{} · {}", key.0, target.name));
+        let detail = SharedString::from(target.name.clone());
         let toast = TaskToast::start_indeterminate(
             window,
             cx,
@@ -928,6 +1015,8 @@ impl FilesTab {
     pub(super) fn clear_pending(&mut self) {
         self.pending = None;
         self.confirmation = None;
+        self.new_folder = None;
+        self.folder_error = None;
         self.close_menu();
     }
 
@@ -968,7 +1057,7 @@ impl FilesTab {
                 DeviceText::FileMoveFailed,
             ),
         };
-        let detail = SharedString::from(format!("{serial} · {}", target.name));
+        let detail = SharedString::from(target.name.clone());
         let toast =
             TaskToast::start_indeterminate(window, cx, text::text(progress), detail.clone());
         let backend = self.backend.clone();
@@ -1052,6 +1141,77 @@ impl FilesTab {
         toast::success(window, cx, text::text(CommonText::Copied));
     }
 
+    fn open_new_folder(&mut self, dir: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_menu();
+        self.new_folder = Some(dir);
+        self.folder_error = None;
+        self.folder_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        window.focus(&self.folder_focus, cx);
+        cx.notify();
+    }
+
+    fn close_new_folder(&mut self, cx: &mut Context<Self>) {
+        self.new_folder = None;
+        self.folder_error = None;
+        cx.notify();
+    }
+
+    fn confirm_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(dir), Some(serial)) = (self.new_folder.clone(), self.serial.clone()) else {
+            return;
+        };
+        let value = self.folder_input.read(cx).value().to_string();
+        let Some(path) = new_folder_path(&dir, &value) else {
+            self.folder_error = Some(text::text(DeviceText::NewFolderInvalidName).into());
+            cx.notify();
+            return;
+        };
+        let name = path.rsplit('/').next().unwrap_or("").to_string();
+        self.new_folder = None;
+        self.folder_error = None;
+        cx.notify();
+        let detail = SharedString::from(name);
+        let toast = TaskToast::start_indeterminate(
+            window,
+            cx,
+            text::text(DeviceText::CreatingFolder),
+            detail.clone(),
+        );
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let device = serial.clone();
+            let target = path.clone();
+            let result = cx
+                .background_spawn(async move { backend.create_dir(&device, &target).await })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(toast) = toast {
+                    let (status, title, errors) = match result {
+                        Ok(()) => (TaskResult::Success, DeviceText::FolderCreated, Vec::new()),
+                        Err(error) => (
+                            TaskResult::Error,
+                            DeviceText::FolderCreateFailed,
+                            vec![error.into()],
+                        ),
+                    };
+                    toast.finish(status, text::text(title), detail, errors, cx);
+                }
+                if this.serial.as_ref() == Some(&serial)
+                    && this.directory.path == dir
+                    && this
+                        .loading_path
+                        .as_ref()
+                        .is_none_or(|current| current == &dir)
+                {
+                    this.reload(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn open_menu(&mut self, row: Option<MenuTarget>, mouse: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(serial) = self.serial.clone() else {
             return;
@@ -1084,13 +1244,16 @@ impl FilesTab {
             cx.notify();
             target
         } else {
-            if paste.is_none() || self.loading_path.is_some() || !self.directory.loaded {
+            if self.loading_path.is_some() || !self.directory.loaded {
                 return;
             }
-            let Some((_, source)) = &self.pending else {
-                return;
-            };
-            source.clone()
+            MenuTarget {
+                path: dir.clone(),
+                name: String::new(),
+                is_dir: true,
+                is_apk: false,
+                parent_write_denied: false,
+            }
         };
         let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
@@ -1121,6 +1284,9 @@ impl FilesTab {
                         }
                     }
                 }
+                if access.writable {
+                    actions.push(FileAction::NewFolder);
+                }
                 if access.writable
                     && let Some(paste) = paste
                 {
@@ -1144,6 +1310,14 @@ fn is_ancestor(parent: &str, path: &str) -> bool {
             || path
                 .strip_prefix(parent)
                 .is_some_and(|suffix| suffix.starts_with('/')))
+}
+
+fn new_folder_path(parent: &str, input: &str) -> Option<String> {
+    let name = input.trim();
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
+        return None;
+    }
+    normalize_path(parent, name)
 }
 
 fn normalize_path(current: &str, input: &str) -> Option<String> {
@@ -1582,6 +1756,7 @@ impl Render for FilesTab {
             .children(scrim)
             .children(menu_overlay)
             .children(self.confirmation_dialog(&t, cx))
+            .children(self.new_folder_dialog(&t, cx))
             .test_support()
     }
 }
@@ -1607,6 +1782,11 @@ fn context_menu(
                     "files-menu-copy-path",
                     Icon::CopyPath,
                     text::text(DeviceText::CopyPath),
+                ),
+                FileAction::NewFolder => (
+                    "files-menu-new-folder",
+                    Icon::Add,
+                    text::text(DeviceText::NewFolder),
                 ),
                 FileAction::Install => (
                     "files-menu-install",
@@ -1667,6 +1847,9 @@ fn context_menu(
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| match action {
                         FileAction::CopyPath => this.copy_path(target.clone(), window, cx),
+                        FileAction::NewFolder => {
+                            this.open_new_folder(target.path.clone(), window, cx)
+                        }
                         FileAction::Install => this.install(target.clone(), window, cx),
                         FileAction::Pull => this.pull(target.clone(), window, cx),
                         FileAction::Select(op) => {
@@ -1778,6 +1961,7 @@ mod tests {
         operations: Mutex<Vec<(String, String, FileOperation, bool)>>,
         installs: Mutex<Vec<(String, String)>>,
         deletes: Mutex<Vec<(String, String, bool)>>,
+        creates: Mutex<Vec<(String, String)>>,
         calls: Mutex<Vec<(String, &'static str, String, String)>>,
         active: Arc<std::sync::atomic::AtomicUsize>,
         max_active: Arc<std::sync::atomic::AtomicUsize>,
@@ -2074,6 +2258,20 @@ mod tests {
                 }
             })
         }
+        fn create_dir<'a>(&'a self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()> {
+            self.creates
+                .lock()
+                .unwrap()
+                .push((serial.into(), path.into()));
+            let exists = path.ends_with("/exists");
+            Box::pin(async move {
+                if exists {
+                    Err(text::text(DeviceText::FolderExists).into())
+                } else {
+                    Ok(())
+                }
+            })
+        }
         fn install_apk<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()> {
             self.installs
                 .lock()
@@ -2232,6 +2430,13 @@ mod tests {
         );
         assert_eq!(format_size(0), "0 B");
         assert_eq!(format_size(2048), "2.0 KiB");
+        assert_eq!(
+            new_folder_path("/sdcard", " 新目录 "),
+            Some("/sdcard/新目录".into())
+        );
+        assert_eq!(new_folder_path("/", "a/b"), None);
+        assert_eq!(new_folder_path("/", ".."), None);
+        assert_eq!(new_folder_path("/", "  "), None);
     }
 
     #[gpui_kit::test]
@@ -2783,6 +2988,34 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn demo_create_folder_refreshes_and_reports_conflicts(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _page, _backend) = demo_files(cx);
+        for (name, created) in [("新目录", true), ("新目录", false)] {
+            drive(cx, window, |w, cx| {
+                right_click(w, "files-directory-view", cx)
+            });
+            cx.run_until_parked();
+            drive(cx, window, |w, cx| w.click("files-menu-new-folder", cx));
+            drive(cx, window, |w, cx| {
+                w.click("files-new-folder-name", cx);
+                w.input(name, cx);
+                w.click("files-new-folder-confirm", cx);
+            });
+            cx.run_until_parked();
+            drive(cx, window, |w, _cx| {
+                if created {
+                    w.find("files-entry-新目录");
+                } else {
+                    assert!(text::has(
+                        &text::rendered_texts(w),
+                        text::text(DeviceText::FolderCreateFailed)
+                    ));
+                }
+            });
+        }
+    }
+
+    #[gpui_kit::test]
     fn device_switch_and_disconnect_clear_pending_even_off_tab(cx: &mut gpui_kit::TestAppContext) {
         let (window, page, backend) = demo_files(cx);
         let tab = cx.update(|cx| page.read(cx).files.clone());
@@ -2834,7 +3067,7 @@ mod tests {
         drive(cx, window, |w, cx| {
             let texts = text::rendered_texts(w);
             assert!(text::has(&texts, text::text(DeviceText::FileMoved)));
-            assert!(text::has(&texts, "emulator-5554 · Download"));
+            assert!(text::has(&texts, "Download"));
             double_click(w, "files-entry-Download", cx);
         });
         cx.run_until_parked();
@@ -2895,7 +3128,7 @@ mod tests {
             cx.run_until_parked();
             drive(cx, window, |w, cx| {
                 let texts = text::rendered_texts(w);
-                assert!(text::has(&texts, "emulator-5554 · 说明.txt"));
+                assert!(text::has(&texts, "说明.txt"));
                 assert_eq!(tab.read(cx).pending.is_some(), fail);
                 assert_eq!(w.try_find("files-entry-说明.txt").is_none(), fail);
                 if fail {
@@ -2929,6 +3162,7 @@ mod tests {
         cx.run_until_parked();
         drive(cx, window, |w, cx| {
             assert!(w.try_find("files-menu-copy").is_none());
+            assert!(w.try_find("files-menu-new-folder").is_some());
             w.click("files-menu-move", cx);
         });
         backend.configure(TransferStub::default());
@@ -3033,13 +3267,13 @@ mod tests {
         drive(cx, window, |w, cx| right_click(w, "files-entry-z-dir", cx));
         cx.run_until_parked();
         drive(cx, window, |w, cx| w.click("files-menu-copy", cx));
-        for (path, allowed) in [
-            ("/z-dir", false),
-            ("/z-dir/sub", false),
-            ("/readonly", false),
-            ("/fail", true),
-            ("/empty", true),
-            ("/empty", false),
+        for (path, paste_allowed, writable) in [
+            ("/z-dir", false, true),
+            ("/z-dir/sub", false, true),
+            ("/readonly", false, false),
+            ("/fail", true, true),
+            ("/empty", true, true),
+            ("/empty", false, true),
         ] {
             cx.update(|cx| tab.update(cx, |tab, cx| tab.navigate(path.into(), cx)));
             cx.run_until_parked();
@@ -3058,17 +3292,103 @@ mod tests {
             drive(cx, window, |w, cx| {
                 assert_eq!(
                     w.try_find("files-context-menu").is_some(),
-                    allowed,
+                    paste_allowed || writable,
                     "{path}"
                 );
-                if allowed {
-                    assert!(w.try_find("files-menu-copy-path").is_none());
+                assert_eq!(
+                    w.try_find("files-menu-new-folder").is_some(),
+                    writable,
+                    "{path}"
+                );
+                assert_eq!(
+                    w.try_find("files-menu-copy-here").is_some(),
+                    paste_allowed,
+                    "{path}"
+                );
+                assert!(w.try_find("files-menu-copy-path").is_none());
+                if paste_allowed {
                     w.click("files-menu-copy-here", cx);
                 }
             });
             cx.run_until_parked();
         }
         assert_eq!(backend.operations.lock().unwrap().len(), 2);
+    }
+
+    #[gpui_kit::test]
+    fn new_folder_dialog_validates_name_and_creates_folder(cx: &mut gpui_kit::TestAppContext) {
+        let (window, _tab, backend) = setup(cx);
+        drive(cx, window, |w, cx| {
+            right_click(w, "files-directory-view", cx)
+        });
+        cx.run_until_parked();
+        drive(cx, window, |w, cx| w.click("files-menu-new-folder", cx));
+        drive(cx, window, |w, cx| {
+            assert!(w.try_find("files-new-folder-name").is_some());
+            // 空名称：留在弹窗并提示，不调用后端。
+            w.click("files-new-folder-confirm", cx);
+        });
+        drive(cx, window, |w, cx| {
+            assert!(w.try_find("files-new-folder-error").is_some());
+            assert!(w.try_find("files-new-folder-name").is_some());
+            assert!(backend.creates.lock().unwrap().is_empty());
+            // 含 / 的名称同样拒绝。
+            w.click("files-new-folder-name", cx);
+            w.input("bad/name", cx);
+        });
+        drive(cx, window, |w, cx| w.click("files-new-folder-confirm", cx));
+        drive(cx, window, |w, cx| {
+            assert!(w.try_find("files-new-folder-error").is_some());
+            assert!(backend.creates.lock().unwrap().is_empty());
+            w.click("files-new-folder-name", cx);
+            w.press("ctrl-a", cx);
+            w.input("新目录", cx);
+        });
+        drive(cx, window, |w, cx| w.click("files-new-folder-confirm", cx));
+        cx.run_until_parked();
+        drive(cx, window, |w, _cx| {
+            assert!(w.try_find("files-new-folder-name").is_none());
+            assert!(text::has(
+                &text::rendered_texts(w),
+                text::text(DeviceText::FolderCreated)
+            ));
+        });
+        assert_eq!(
+            *backend.creates.lock().unwrap(),
+            [("one".into(), "/新目录".into())]
+        );
+        // 取消不创建；重名失败走错误 toast。
+        for (name, title) in [
+            (None, None),
+            (Some("exists"), Some(DeviceText::FolderCreateFailed)),
+        ] {
+            drive(cx, window, |w, cx| {
+                right_click(w, "files-directory-view", cx)
+            });
+            cx.run_until_parked();
+            drive(cx, window, |w, cx| w.click("files-menu-new-folder", cx));
+            if let Some(name) = name {
+                drive(cx, window, |w, cx| {
+                    w.click("files-new-folder-name", cx);
+                    w.input(name, cx);
+                    w.click("files-new-folder-confirm", cx);
+                });
+                cx.run_until_parked();
+                drive(cx, window, |w, _cx| {
+                    assert!(text::has(
+                        &text::rendered_texts(w),
+                        text::text(title.unwrap())
+                    ));
+                });
+            } else {
+                drive(cx, window, |w, cx| w.click("files-new-folder-cancel", cx));
+                drive(cx, window, |w, _cx| {
+                    assert!(w.try_find("files-new-folder-name").is_none());
+                });
+            }
+        }
+        assert_eq!(backend.creates.lock().unwrap().len(), 2);
+        assert_eq!(backend.creates.lock().unwrap()[1].1, "/exists");
     }
 
     #[gpui_kit::test]
@@ -3112,6 +3432,7 @@ mod tests {
             assert!(w.try_find("files-menu-copy").is_some());
             assert!(w.try_find("files-menu-move").is_none());
             assert!(w.try_find("files-menu-delete").is_none());
+            assert!(w.try_find("files-menu-new-folder").is_none());
         });
     }
 
@@ -3434,7 +3755,9 @@ mod tests {
         });
         cx.run_until_parked();
         drive(cx, window, |window, cx| {
-            let position = window.find("files-entry-folder-005").bounds().center();
+            // 行菜单会盖住该行中部，滚轮落在菜单左侧的遮罩上。
+            let bounds = window.find("files-entry-folder-005").bounds();
+            let position = point(bounds.origin.x + px(8.), bounds.center().y);
             window.dispatch_event(
                 gpui::ScrollEvent {
                     position,
@@ -3555,7 +3878,7 @@ mod tests {
             assert_eq!(window.find_all("toast-result").len(), 1);
             let texts = text::rendered_texts(window);
             assert!(text::has(&texts, "b.log：同名类型冲突"));
-            assert!(text::has(&texts, "one · 成功 0 项，失败 1 项"));
+            assert!(text::has(&texts, "成功 0 项，失败 1 项"));
             assert!(!text::has(&texts, "5s"));
             let result = window.find("toast-result").bounds();
             let close = window.find("toast-close").bounds();
@@ -3723,10 +4046,7 @@ mod tests {
                 &text::rendered_texts(window),
                 text::text(DeviceText::TransferPending)
             ));
-            assert!(text::has(
-                &text::rendered_texts(window),
-                "推送 · one · b.log"
-            ));
+            assert!(text::has(&text::rendered_texts(window), "推送 · b.log"));
 
             // 传输中推送按钮不再禁用，可再次发起并入队；右键菜单也提供拉取。
             window.click("files-push-file", cx);

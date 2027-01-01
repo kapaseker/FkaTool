@@ -605,6 +605,40 @@ impl DeviceBackend for DemoDeviceBackend {
         })
     }
 
+    fn create_dir<'a>(&'a self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()> {
+        Box::pin(async move {
+            if self.is_unplugged() {
+                return Err(unplugged_adb_error(serial));
+            }
+            let (parent, name) = path.rsplit_once('/').ok_or("路径无效")?;
+            let parent = if parent.is_empty() { "/" } else { parent };
+            if !demo_writable(parent) {
+                return Err("权限不足".into());
+            }
+            let mut trees = self.trees.lock().unwrap();
+            let tree = trees.entry(serial.into()).or_insert_with(demo_tree);
+            if tree.contains_key(path) {
+                return Err("目标位置已存在同名文件或文件夹".into());
+            }
+            if parent != "/" && !tree.get(parent).is_some_and(|entry| entry.is_dir) {
+                return Err("目录不存在".into());
+            }
+            tree.insert(
+                path.into(),
+                DeviceFile {
+                    parent_write_denied: false,
+                    name: name.into(),
+                    is_dir: true,
+                    size: 0,
+                    modified: 1_795_551_000,
+                    modified_text: "2026-11-24 10:00:00".into(),
+                    permissions: "drwxr-xr-x".into(),
+                },
+            );
+            Ok(())
+        })
+    }
+
     fn install_apk<'a>(&self, _: &'a str, path: &'a str) -> DeviceTask<'a, ()> {
         let executor = self.executor.clone().unwrap();
         Box::pin(async move {

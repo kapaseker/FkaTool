@@ -652,6 +652,30 @@ pub fn delete_device_file(serial: &str, path: &str, is_dir: bool) -> Result<()> 
     Ok(())
 }
 
+fn mkdir_command(path: &str) -> Result<String> {
+    if path == "/" {
+        bail!(text::text(DeviceText::FilesInvalidPath));
+    }
+    Ok(format!("mkdir -- {} </dev/null", quoted_path(path)?))
+}
+
+fn mkdir_error(error: anyhow::Error) -> anyhow::Error {
+    let lower = error.to_string().to_ascii_lowercase();
+    if lower.contains("permission denied") {
+        anyhow!(text::text(DeviceText::FilesDenied))
+    } else if lower.contains("file exists") {
+        anyhow!(text::text(DeviceText::FolderExists))
+    } else {
+        error
+    }
+}
+
+pub fn create_device_dir(serial: &str, path: &str) -> Result<()> {
+    file_shell(serial, &mkdir_command(path)?)
+        .map(|_| ())
+        .map_err(mkdir_error)
+}
+
 pub fn install_device_apk(serial: &str, path: &str) -> Result<()> {
     if !path.starts_with('/') || path.contains('\0') {
         bail!(text::text(DeviceText::FilesInvalidPath));
@@ -2207,6 +2231,29 @@ mod device_files_tests {
         assert_eq!(
             delete_command("/a/b", true).unwrap(),
             "rm -r -- '/a/b' </dev/null"
+        );
+    }
+
+    #[test]
+    fn folder_creation_requires_a_single_absolute_target() {
+        for path in ["", "/", "//", "a", "/a/..", "/./b", "/a/", "/a//b", "/a\0b"] {
+            assert!(mkdir_command(path).is_err());
+        }
+        assert_eq!(
+            mkdir_command("/a/it's $(id)").unwrap(),
+            "mkdir -- '/a/it'\"'\"'s $(id)' </dev/null"
+        );
+        assert_eq!(
+            mkdir_error(anyhow!("mkdir: '/a/b': Permission denied")).to_string(),
+            text::text(DeviceText::FilesDenied)
+        );
+        assert_eq!(
+            mkdir_error(anyhow!("mkdir: '/a/b': File exists")).to_string(),
+            text::text(DeviceText::FolderExists)
+        );
+        assert_eq!(
+            mkdir_error(anyhow!("error: device offline")).to_string(),
+            "error: device offline"
         );
     }
 

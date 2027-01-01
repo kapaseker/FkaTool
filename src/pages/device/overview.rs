@@ -895,6 +895,9 @@ mod info_tests {
         fn delete_file<'a>(&self, _: &'a str, _: &'a str, _: bool) -> DeviceTask<'a, ()> {
             unreachable!()
         }
+        fn create_dir<'a>(&self, _: &'a str, _: &'a str) -> DeviceTask<'a, ()> {
+            unreachable!()
+        }
         fn install_apk<'a>(&self, _: &'a str, _: &'a str) -> DeviceTask<'a, ()> {
             unimplemented!()
         }

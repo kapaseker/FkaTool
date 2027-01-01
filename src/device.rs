@@ -344,6 +344,8 @@ pub trait DeviceBackend: Send + Sync {
         path: &'a str,
         is_dir: bool,
     ) -> DeviceTask<'a, ()>;
+    /// 在设备上新建单个文件夹（父目录必须已存在）。
+    fn create_dir<'a>(&'a self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()>;
     fn install_apk<'a>(&self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()>;
     /// 将本地文件/目录批量推送到设备目录，逐项执行、单项失败继续其余项。
     fn push_files<'a>(
@@ -519,6 +521,12 @@ mod native {
         ) -> DeviceTask<'a, ()> {
             Box::pin(async move {
                 platform::delete_device_file(serial, path, is_dir).map_err(|err| err.to_string())
+            })
+        }
+
+        fn create_dir<'a>(&'a self, serial: &'a str, path: &'a str) -> DeviceTask<'a, ()> {
+            Box::pin(async move {
+                platform::create_device_dir(serial, path).map_err(|err| err.to_string())
             })
         }
 
